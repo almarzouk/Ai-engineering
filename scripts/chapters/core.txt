@@ -1823,6 +1823,60 @@ if __name__ == "__main__":
     assert not list(chunks_for_page(3, ""))
     print(" ".join(f"{item['page']}:{item['word_start']}" for item in chunks))
 ---
+04|pdf-table-rows|Document Processing|PDF Table Extraction & Header Checks|تحقق من حدود جدول فاتورة ورأسه قبل تفسير قيم الأعمدة.|https://github.com/jsvine/pdfplumber
+يصف PDF خلايا الجدول عبر مواضع النص والخطوط، وقد لا يحمل مخطط صفوف قابلاً للقراءة مباشرة. يستطيع pdfplumber البحث عن حدود الخلايا وتجميع النص. يجب فحص رأس الجدول وعدد الأعمدة قبل استخدام النتائج في الحساب، لأن تخطيطاً آخر قد ينتج شكلاً مختلفاً.
+تتلقى شركة فاتورة فيها وصف وأسعار تحت رؤوس واضحة. عند استخراج الجدول يستطيع التطبيق مطابقة الأعمدة قبل قراءة الأعداد. إذا اكتشف رأساً مختلفاً، يرسل الصفحة للمراجعة بدل إسناد السعر إلى الكمية.
+نزّل العينة أو شغّل المثال ضمن نسخة المستودع. استعمل first page ثم extract_table للتعرف على جدول مرسوم بخطوط. اقارن رأس الجدول بالعقد قبل تمرير الصف الأول إلى معالجة المبالغ.
+python3 example.py|Service 42.00
+from pathlib import Path
+import pdfplumber
+
+if __name__ == "__main__":
+    sample = Path(__file__).resolve().parents[2] / "datasets" / "invoice-processing" / "invoice-table.pdf"
+    with pdfplumber.open(sample) as document:
+        rows = document.pages[0].extract_table()
+    assert rows[0] == ["Item", "Net EUR"]
+    assert all(len(row) == 2 for row in rows)
+    print(*rows[1])
+---
+04|ocr-image-rendering|Document Processing|Rasterizing a Page for OCR|حوّل صفحة صورة داخل PDF إلى PNG بدقة معلنة واحفظ الارتباط برقم الصفحة.|https://pymupdf.readthedocs.io/en/latest/recipes-images.html
+Rasterization تحوّل الصفحة إلى شبكة بكسلات. تعمل محركات OCR على صورة الصفحة عادة، بينما يحفظ التطبيق موضع النص في المستند قبل التصيير. رفع الدقة يزيد عدد البكسلات وتكلفة التشغيل، وقد يساعد على قراءة حروف صغيرة في حالات محددة.
+يتلقى فريق الفواتير مسحاً ضوئياً لصورة فاتورة. تعرض الصفحة نصاً مرئياً دون طبقة حروف. يصيّر العامل الصفحة وحدها ويخزن رقمها، ثم يتولى المحرك التعرف. إذا كانت صورة القراءة ضعيفة، يمكن إحالة الحقول إلى المراجعة.
+افتح عينة PDF وحدّد الصفحة الأولى، ثم اطلب صورة PNG عند 150 DPI. افحص غياب النص المضمّن مع وجود البكسلات. في التطبيق أضف حدود عدد الصفحات وحجم الصورة قبل إرسالها إلى محرك OCR.
+python3 example.py|page 1 rendered as PNG
+from pathlib import Path
+import pymupdf
+
+if __name__ == "__main__":
+    sample = Path(__file__).resolve().parents[2] / "datasets" / "invoice-processing" / "invoice-scan.pdf"
+    with pymupdf.open(sample) as document:
+        page = document[0]
+        assert not page.get_text().strip()
+        image = page.get_pixmap(dpi=150, alpha=False).tobytes("png")
+        assert image.startswith(b"\x89PNG\r\n\x1a\n")
+    print("page 1 rendered as PNG")
+---
+04|invoice-field-accuracy|Document Processing|Field Accuracy & Missing Invoice Values|قيّم تطابق الحقول المالية بعد التطبيع وأظهر الحقول الغائبة منفصلة عن الخاطئة.|https://docs.python.org/3/library/decimal.html
+يقارن Exact Match الحقل المتوقع بقيمته بعد تطبيع معلن. تختلف كتابة 42.0 و42.00، لكنهما قد تمثلان نفس قيمة Decimal في حقل مالي. الحقل الغائب لا يملك قيمة للحساب، بينما الحقل الخاطئ موجود لكنه لا يطابق المرجع.
+قد يتعرف OCR على إجمالي 42.00 ثم يترك الضريبة فارغة. يحتاج تقرير جودة الاستخراج إلى إظهار نوع الإخفاق لكل حقل كي يساعد على ضبط الدقة أو تحسين قاعدة القراءة. يظل الحفاظ على الأثر الأصلي ضرورياً لعملية المراجعة.
+استخدم مرجعاً محدداً لكل حقل، واعرض حالته ضمن التقرير. تقارن العينة حقولاً مالية سبق التحقق من صيغها، وتفصل الغياب عن الخطأ في القيمة. اختبر هذه الحالات بمبالغ اصطناعية.
+python3 example.py|matched missing wrong
+from decimal import Decimal
+
+def grade(expected: dict[str, str], extracted: dict[str, str]) -> dict[str, str]:
+    result = {}
+    for key, value in expected.items():
+        if key not in extracted:
+            result[key] = "missing"
+        else:
+            result[key] = "matched" if Decimal(extracted[key]) == Decimal(value) else "wrong"
+    return result
+
+if __name__ == "__main__":
+    fields = grade({"net": "42.00", "tax": "8.00", "total": "50.00"}, {"net": "42.0", "total": "58.00"})
+    assert fields["net"] == "matched"
+    print(*fields.values())
+---
 05|vector-baseline|Embeddings & Vector Databases|Vector Search Baseline|رتّب مرشحين ثم اختبر أثر عزل بيانات كل عميل.|https://github.com/pgvector/pgvector
 Embedding قائمة أرقام يصدرها نموذج مدرّب حين يمثل نصاً. ترتيب المرشحين يعتمد على توافق تمثيل السؤال والمستند ومقياس القرب. الفهرس التقريبي يختصر وقت البحث على حساب احتمال تفويت بعض النتائج.
 في دليل سياسات مشترك قد تكون سياسة شركة أخرى أقرب إلى صياغة السؤال من سياسة العميل الحالي. طبّق حدود الوصول كجزء من الاسترجاع، واختبر غياب المرشح غير المصرح به من مجموعة النتائج.

@@ -4853,6 +4853,221 @@
       "answer": "بالصفحة وإزاحة الكلمات داخلها وفق القاعدة المعلنة، وهي مستقلة عن إزاحة البايتات."
     },
     {
+      "id": "pdf-table-rows",
+      "stage": "04-invoice-csv",
+      "url": "curriculum/04-invoice-csv/pdf-table-rows.html",
+      "title": "PDF Table Extraction & Header Checks",
+      "objective": "تحقق من حدود جدول فاتورة ورأسه قبل تفسير قيم الأعمدة.",
+      "concept": "يصف PDF خلايا الجدول عبر مواضع النص والخطوط، وقد لا يحمل مخطط صفوف قابلاً للقراءة مباشرة. يستطيع pdfplumber البحث عن حدود الخلايا وتجميع النص. يجب فحص رأس الجدول وعدد الأعمدة قبل استخدام النتائج في الحساب، لأن تخطيطاً آخر قد ينتج شكلاً مختلفاً.",
+      "use": "تتلقى شركة فاتورة فيها وصف وأسعار تحت رؤوس واضحة. عند استخراج الجدول يستطيع التطبيق مطابقة الأعمدة قبل قراءة الأعداد. إذا اكتشف رأساً مختلفاً، يرسل الصفحة للمراجعة بدل إسناد السعر إلى الكمية.",
+      "practice": "نزّل العينة أو شغّل المثال ضمن نسخة المستودع. استعمل first page ثم extract_table للتعرف على جدول مرسوم بخطوط. اقارن رأس الجدول بالعقد قبل تمرير الصف الأول إلى معالجة المبالغ.",
+      "reference": "https://github.com/jsvine/pdfplumber",
+      "command": "python3 example.py",
+      "output": "Service 42.00",
+      "code": "from pathlib import Path\nimport pdfplumber\n\nif __name__ == \"__main__\":\n    sample = Path(__file__).resolve().parents[2] / \"datasets\" / \"invoice-processing\" / \"invoice-table.pdf\"\n    with pdfplumber.open(sample) as document:\n        rows = document.pages[0].extract_table()\n    assert rows[0] == [\"Item\", \"Net EUR\"]\n    assert all(len(row) == 2 for row in rows)\n    print(*rows[1])\n",
+      "example": "examples/pdf-table-rows/example.py",
+      "requirements": "examples/pdf-table-rows/requirements.txt",
+      "prerequisites": [
+        "page-chunking"
+      ],
+      "exercises": [
+        {
+          "id": "pdf-table-rows-1",
+          "prompt": "استخرج الصف الأول وتحقق من قيمتي رأس الجدول."
+        },
+        {
+          "id": "pdf-table-rows-2",
+          "prompt": "اقرأ الصف التالي وتحقق من المبلغ وفق اسم العمود."
+        },
+        {
+          "id": "pdf-table-rows-3",
+          "prompt": "استبدل قيمة الرأس المتوقعة في اختبار وتأكد من رفض الجدول قبل تحويل أرقامه."
+        }
+      ],
+      "mistake": "إذا أعاد extract_table قيمة None فافحص هل الصفحة تحمل صورة أو حدوداً مختلفة للجدول. لا تمرر الناتج إلى حساب حتى يتحقق وجود جدول ورأس صالح.",
+      "comparison": "قراءة كل رقم حسب ترتيب النص قد تخلط الأعمدة. استخراج الخلايا يحدد البنية، وفحص الرأس يضبط تفسير البيانات.",
+      "solutions": [
+        "اقرأ rows[0] وأكّد [\"Item\",\"Net EUR\"].",
+        "اقرأ rows[1] وتوقع [\"Service\",\"42.00\"].",
+        "اكتب assert لرأس مختلف، وشغّل المثال وتحقق من توقفه قبل استهلاك النتيجة المالية."
+      ],
+      "quiz": [
+        {
+          "label": "ما المرجع لمعنى الرقم 42.00؟",
+          "good": "رأس العمود الموافق",
+          "wrong": [
+            "رقم الصفحة وحده",
+            "آخر محرف في الملف"
+          ],
+          "explanation": "الرأس يحدد نوع الحقل، والصف يحدد بيانات البند."
+        },
+        {
+          "label": "هل ينتج extract_table جدولاً صحيحاً دائماً؟",
+          "good": "يجب فحص وجود الجدول وبنيته",
+          "wrong": [
+            "نعم مع أي PDF",
+            "نعم إذا كان الاسم ينتهي بـ PDF"
+          ],
+          "explanation": "قد لا توجد حدود واضحة أو طبقة نص. امتداد الملف وحده لا يكفي."
+        },
+        {
+          "label": "متى تطبق قواعد المبلغ؟",
+          "good": "بعد قبول بنية الجدول",
+          "wrong": [
+            "قبل قراءة الرأس",
+            "عند كل محرف ظاهر"
+          ],
+          "explanation": "عقد البنية يقلل ربط أرقام صحيحة بأعمدة خاطئة."
+        }
+      ],
+      "solution": "افصل فحص بنية الصف عن حساب المبلغ.",
+      "question": "لماذا تثبت رأس الجدول قبل استخراج أرقام الأعمدة؟",
+      "answer": "قد تختلف مواضع الأعمدة بين أشكال PDF وتصبح القيم المنفصلة مضللة."
+    },
+    {
+      "id": "ocr-image-rendering",
+      "stage": "04-invoice-csv",
+      "url": "curriculum/04-invoice-csv/ocr-image-rendering.html",
+      "title": "Rasterizing a Page for OCR",
+      "objective": "حوّل صفحة صورة داخل PDF إلى PNG بدقة معلنة واحفظ الارتباط برقم الصفحة.",
+      "concept": "Rasterization تحوّل الصفحة إلى شبكة بكسلات. تعمل محركات OCR على صورة الصفحة عادة، بينما يحفظ التطبيق موضع النص في المستند قبل التصيير. رفع الدقة يزيد عدد البكسلات وتكلفة التشغيل، وقد يساعد على قراءة حروف صغيرة في حالات محددة.",
+      "use": "يتلقى فريق الفواتير مسحاً ضوئياً لصورة فاتورة. تعرض الصفحة نصاً مرئياً دون طبقة حروف. يصيّر العامل الصفحة وحدها ويخزن رقمها، ثم يتولى المحرك التعرف. إذا كانت صورة القراءة ضعيفة، يمكن إحالة الحقول إلى المراجعة.",
+      "practice": "افتح عينة PDF وحدّد الصفحة الأولى، ثم اطلب صورة PNG عند 150 DPI. افحص غياب النص المضمّن مع وجود البكسلات. في التطبيق أضف حدود عدد الصفحات وحجم الصورة قبل إرسالها إلى محرك OCR.",
+      "reference": "https://pymupdf.readthedocs.io/en/latest/recipes-images.html",
+      "command": "python3 example.py",
+      "output": "page 1 rendered as PNG",
+      "code": "from pathlib import Path\nimport pymupdf\n\nif __name__ == \"__main__\":\n    sample = Path(__file__).resolve().parents[2] / \"datasets\" / \"invoice-processing\" / \"invoice-scan.pdf\"\n    with pymupdf.open(sample) as document:\n        page = document[0]\n        assert not page.get_text().strip()\n        image = page.get_pixmap(dpi=150, alpha=False).tobytes(\"png\")\n        assert image.startswith(b\"\\x89PNG\\r\\n\\x1a\\n\")\n    print(\"page 1 rendered as PNG\")\n",
+      "example": "examples/ocr-image-rendering/example.py",
+      "requirements": "examples/ocr-image-rendering/requirements.txt",
+      "prerequisites": [
+        "pdf-table-rows"
+      ],
+      "exercises": [
+        {
+          "id": "ocr-image-rendering-1",
+          "prompt": "ارسم صفحة العينة وتحقق من توقيع PNG."
+        },
+        {
+          "id": "ocr-image-rendering-2",
+          "prompt": "غيّر دقة التصيير وقارن أبعاد الصورة في Pixmap."
+        },
+        {
+          "id": "ocr-image-rendering-3",
+          "prompt": "جرّب الصفحة النصية في mixed-pages.pdf وأثبت أن صورة الصفحة قد تُنشأ حتى عند وجود طبقة نص."
+        }
+      ],
+      "mistake": "إذا استهلك المحرك وقتاً طويلاً، افحص مساحة الصورة الناتجة لا حجم الملف المضغوط فقط. الدقة والصفحة الكبيرة قد تنتجان صورة ضخمة.",
+      "comparison": "قراءة الحروف المباشرة أبسط للصفحة النصية. تصيير صفحة صورة يتيح OCR. تحديد دقة وحدود الأبعاد يدعم تشغيل عدة مهام.",
+      "solutions": [
+        "استخرج image من المختبر وأكد البداية PNG المحددة.",
+        "اطبع pixmap.width وpixmap.height عند 150 ثم 100 DPI وقارن العددين.",
+        "افتح mixed-pages.pdf وجرّب التصيير للصفحة الأولى ثم افحص get_text. وجود صورة مشتقة لا يدل على غياب الحروف."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا ينتج get_pixmap؟",
+          "good": "صورة مؤشرها بكسلات",
+          "wrong": [
+            "نص الحقول تلقائياً",
+            "ملف فاتورة جديد مضمون الدقة"
+          ],
+          "explanation": "الصورة مدخل لمرحلة تعرّف أخرى."
+        },
+        {
+          "label": "متى نحتاج رقم الصفحة؟",
+          "good": "لإسناد نتيجة OCR إلى أصلها",
+          "wrong": [
+            "لا يلزم إذا كانت PNG",
+            "فقط لإنشاء الرقم المالي"
+          ],
+          "explanation": "PNG لا تضمن معرفة موضع الصورة في المستند الأصلي."
+        },
+        {
+          "label": "أي خيار يؤثر على عدد البكسلات؟",
+          "good": "الدقة DPI ومساحة الصفحة",
+          "wrong": [
+            "اسم العميل",
+            "ترتيب مفاتيح JSON"
+          ],
+          "explanation": "تتحدد الصورة بحجم الصفحة ومقياس التصيير."
+        }
+      ],
+      "solution": "احفظ رقم الصفحة مع الصورة وافحص الأبعاد قبل تسليمها للمحرك.",
+      "question": "هل التصيير ينفذ OCR؟",
+      "answer": "التصيير ينتج بكسلات لتستهلكها أداة التعرف."
+    },
+    {
+      "id": "invoice-field-accuracy",
+      "stage": "04-invoice-csv",
+      "url": "curriculum/04-invoice-csv/invoice-field-accuracy.html",
+      "title": "Field Accuracy & Missing Invoice Values",
+      "objective": "قيّم تطابق الحقول المالية بعد التطبيع وأظهر الحقول الغائبة منفصلة عن الخاطئة.",
+      "concept": "يقارن Exact Match الحقل المتوقع بقيمته بعد تطبيع معلن. تختلف كتابة 42.0 و42.00، لكنهما قد تمثلان نفس قيمة Decimal في حقل مالي. الحقل الغائب لا يملك قيمة للحساب، بينما الحقل الخاطئ موجود لكنه لا يطابق المرجع.",
+      "use": "قد يتعرف OCR على إجمالي 42.00 ثم يترك الضريبة فارغة. يحتاج تقرير جودة الاستخراج إلى إظهار نوع الإخفاق لكل حقل كي يساعد على ضبط الدقة أو تحسين قاعدة القراءة. يظل الحفاظ على الأثر الأصلي ضرورياً لعملية المراجعة.",
+      "practice": "استخدم مرجعاً محدداً لكل حقل، واعرض حالته ضمن التقرير. تقارن العينة حقولاً مالية سبق التحقق من صيغها، وتفصل الغياب عن الخطأ في القيمة. اختبر هذه الحالات بمبالغ اصطناعية.",
+      "reference": "https://docs.python.org/3/library/decimal.html",
+      "command": "python3 example.py",
+      "output": "matched missing wrong",
+      "code": "from decimal import Decimal\n\ndef grade(expected: dict[str, str], extracted: dict[str, str]) -> dict[str, str]:\n    result = {}\n    for key, value in expected.items():\n        if key not in extracted:\n            result[key] = \"missing\"\n        else:\n            result[key] = \"matched\" if Decimal(extracted[key]) == Decimal(value) else \"wrong\"\n    return result\n\nif __name__ == \"__main__\":\n    fields = grade({\"net\": \"42.00\", \"tax\": \"8.00\", \"total\": \"50.00\"}, {\"net\": \"42.0\", \"total\": \"58.00\"})\n    assert fields[\"net\"] == \"matched\"\n    print(*fields.values())\n",
+      "example": "examples/invoice-field-accuracy/example.py",
+      "prerequisites": [
+        "ocr-image-rendering"
+      ],
+      "exercises": [
+        {
+          "id": "invoice-field-accuracy-1",
+          "prompt": "قارن 42.0 بـ42.00 وتوقع matched."
+        },
+        {
+          "id": "invoice-field-accuracy-2",
+          "prompt": "احذف tax من النتيجة وتوقع missing."
+        },
+        {
+          "id": "invoice-field-accuracy-3",
+          "prompt": "استبدل total بقيمة مختلفة وتحقق من wrong مع بقاء missing منفصلة."
+        }
+      ],
+      "mistake": "إذا انتشر wrong لمجرد اختلاف عدد المنازل العشرية، تحقق من سياسة تطبيع الحقل قبل المقارنة. لا تطبع معرف المستند كأنه مبلغ.",
+      "comparison": "المقارنة النصية تكشف اختلاف الصيغة. التطبيع المالي يقيس القيمة. الحفاظ على حالات منفصلة يساعد في اختيار سبب الفشل.",
+      "solutions": [
+        "استعمل grade({\"net\":\"42.00\"},{\"net\":\"42.0\"}) وتوقع matched.",
+        "جرّب grade({\"tax\":\"8.00\"},{}) وتوقع missing.",
+        "استعمل العينة وتوقع matched وmissing وwrong بالترتيب. غيّر قيمة total إلى 50.00 وأكد انتقالها إلى matched."
+      ],
+      "quiz": [
+        {
+          "label": "ما حالة مبلغ غائب؟",
+          "good": "missing",
+          "wrong": [
+            "wrong تلقائياً",
+            "matched"
+          ],
+          "explanation": "لا توجد قيمة لتقييم تطابقها، لذلك يُحسب الغياب منفصلاً."
+        },
+        {
+          "label": "لماذا يتطابق 42.0 مع 42.00؟",
+          "good": "لهما نفس القيمة العشرية",
+          "wrong": [
+            "لهما نفس طول النص",
+            "الحقل غائب"
+          ],
+          "explanation": "Decimal يقارن القيمة العددية ولا يتطلب تماثل تهجئة النص."
+        },
+        {
+          "label": "هل نص الاختبار الاصطناعي يمثل كل تنسيقات الفواتير؟",
+          "good": "يختبر عقداً محدداً",
+          "wrong": [
+            "نعم دائماً",
+            "يختبر جميع العملات"
+          ],
+          "explanation": "يبقى توسيع العينات ضرورياً لمعرفة سلوك الوثائق الفعلية."
+        }
+      ],
+      "solution": "اختبر الحالات الثلاث على حقول محددة وأدرج مرجع كل حقل.",
+      "question": "لماذا تحمل حالة مستقلة للحقول المفقودة؟",
+      "answer": "تحتاج مشكلة الغياب علاجاً مختلفاً عن قيمة مستخرجة خاطئة."
+    },
+    {
       "id": "vector-baseline",
       "stage": "05-vector-baseline",
       "url": "curriculum/05-vector-baseline/vector-baseline.html",
@@ -4867,7 +5082,7 @@
       "code": "def similarity(left: tuple, right: tuple) -> float:\n    if len(left) != len(right):\n        raise ValueError(\"Vector dimensions differ\")\n    return sum(a * b for a, b in zip(left, right))\n\nvectors = [\n    (\"D-1\", \"other\", (1.0, 0.0)),\n    (\"D-2\", \"office\", (0.8, 0.2)),\n    (\"D-3\", \"office\", (0.3, 0.7)),\n]\nquery = (1.0, 0.0)\nranked = sorted(\n    (row for row in vectors if row[1] == \"office\"),\n    key=lambda row: similarity(row[2], query),\n    reverse=True,\n)\nprint(ranked[0][0])\n",
       "example": "examples/vector-baseline/example.py",
       "prerequisites": [
-        "page-chunking"
+        "invoice-field-accuracy"
       ],
       "exercises": [
         {
@@ -7483,6 +7698,49 @@
       "sample": "datasets/customer-support/fixtures.json",
       "command": "python3 -m uvicorn app:create_app --factory --app-dir projects/customer-support-assistant",
       "test_command": "python3 -m unittest discover -s projects/customer-support-assistant"
+    },
+    {
+      "id": "ai-invoice-processing",
+      "title": "AI Invoice Processing",
+      "url": "projects/ai-invoice-processing.html",
+      "description": "مشروع معالجة فاتورة PDF اصطناعية عبر جدول نصي أو مسار OCR محلي، مع مطابقة المبالغ وإحالة القيم المعيبة للمراجعة.",
+      "milestones": [
+        {
+          "lesson": "pdf-table-rows",
+          "task": "استخرج جدول الفاتورة النصية وقارن مجموع البنود بالصافي.",
+          "files": [
+            {
+              "url": "projects/ai-invoice-processing/README.md",
+              "label": "خطوات تشغيل المشروع"
+            },
+            {
+              "url": "projects/ai-invoice-processing/requirements.txt",
+              "label": "تبعيات PDF وOCR"
+            }
+          ],
+          "command": "python3 -m pip install -r projects/ai-invoice-processing/requirements.txt"
+        },
+        {
+          "lesson": "ocr-image-rendering",
+          "task": "صيّر صفحة المسح واستخرج الحقول عبر OCR. أثبت بقاء رقم الصفحة في التقرير.",
+          "files": [
+            {
+              "url": "datasets/invoice-processing/invoice-scan.pdf",
+              "label": "فاتورة مصوّرة اصطناعية"
+            }
+          ],
+          "command": "python3 projects/ai-invoice-processing/invoice.py datasets/invoice-processing/invoice-scan.pdf"
+        },
+        {
+          "lesson": "invoice-field-accuracy",
+          "task": "قارن المخرجات بالمرجع F-100 والإجمالي 50.00، ثم جرّب حقلاً غائباً وإجمالياً غير متطابق."
+        }
+      ],
+      "implementation": "projects/ai-invoice-processing/invoice.py",
+      "tests": "projects/ai-invoice-processing/test_invoice.py",
+      "sample": "datasets/invoice-processing/invoice-table.pdf",
+      "command": "python3 projects/ai-invoice-processing/invoice.py datasets/invoice-processing/invoice-table.pdf",
+      "test_command": "python3 -m unittest discover -s projects/ai-invoice-processing"
     }
   ]
 }

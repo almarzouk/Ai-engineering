@@ -303,6 +303,28 @@ projects.append({
     'command': 'python3 -m uvicorn app:create_app --factory --app-dir projects/customer-support-assistant',
     'test_command': 'python3 -m unittest discover -s projects/customer-support-assistant',
 })
+projects.append({
+    'id': 'ai-invoice-processing', 'title': 'AI Invoice Processing',
+    'url': 'projects/ai-invoice-processing.html',
+    'description': 'مشروع معالجة فاتورة PDF اصطناعية عبر جدول نصي أو مسار OCR محلي، مع مطابقة المبالغ وإحالة القيم المعيبة للمراجعة.',
+    'milestones': [
+        {'lesson': 'pdf-table-rows', 'task': 'استخرج جدول الفاتورة النصية وقارن مجموع البنود بالصافي.',
+         'files': [
+             {'url': 'projects/ai-invoice-processing/README.md', 'label': 'خطوات تشغيل المشروع'},
+             {'url': 'projects/ai-invoice-processing/requirements.txt', 'label': 'تبعيات PDF وOCR'},
+         ],
+         'command': 'python3 -m pip install -r projects/ai-invoice-processing/requirements.txt'},
+        {'lesson': 'ocr-image-rendering', 'task': 'صيّر صفحة المسح واستخرج الحقول عبر OCR. أثبت بقاء رقم الصفحة في التقرير.',
+         'files': [{'url': 'datasets/invoice-processing/invoice-scan.pdf', 'label': 'فاتورة مصوّرة اصطناعية'}],
+         'command': 'python3 projects/ai-invoice-processing/invoice.py datasets/invoice-processing/invoice-scan.pdf'},
+        {'lesson': 'invoice-field-accuracy', 'task': 'قارن المخرجات بالمرجع F-100 والإجمالي 50.00، ثم جرّب حقلاً غائباً وإجمالياً غير متطابق.'},
+    ],
+    'implementation': 'projects/ai-invoice-processing/invoice.py',
+    'tests': 'projects/ai-invoice-processing/test_invoice.py',
+    'sample': 'datasets/invoice-processing/invoice-table.pdf',
+    'command': 'python3 projects/ai-invoice-processing/invoice.py datasets/invoice-processing/invoice-table.pdf',
+    'test_command': 'python3 -m unittest discover -s projects/ai-invoice-processing',
+})
 (ROOT / 'data/curriculum.json').write_text(json.dumps({
     'stages': list(stages.values()), 'lessons': lessons, 'projects': projects,
 }, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
