@@ -1,0 +1,5 @@
+invoice;amount
+A-100;12,50
+A-101;invalid
+A-102;-2,50
+A-100;3,00

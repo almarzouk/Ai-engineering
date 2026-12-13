@@ -1,0 +1,786 @@
+{
+  "stages": [
+    {
+      "id": "01-python",
+      "title": "Python Engineering",
+      "url": "curriculum/01-python/index.html",
+      "number": 1,
+      "prerequisite": null,
+      "description": "فسّر الملف وشغّل أداة سطر أوامر صغيرة لمعالجة مبلغ فاتورة."
+    },
+    {
+      "id": "02-http-contract",
+      "title": "FastAPI & Backend Engineering",
+      "url": "curriculum/02-http-contract/index.html",
+      "number": 2,
+      "prerequisite": "01-python",
+      "description": "صمّم عقداً يميز المستند الموجود عن المعرف المفقود."
+    },
+    {
+      "id": "03-structured-output",
+      "title": "LLM Engineering",
+      "url": "curriculum/03-structured-output/index.html",
+      "number": 3,
+      "prerequisite": "02-http-contract",
+      "description": "تحقق من مخرجات نموذج قبل استخدامها في منطق العمل."
+    },
+    {
+      "id": "04-invoice-csv",
+      "title": "Document Processing",
+      "url": "curriculum/04-invoice-csv/index.html",
+      "number": 4,
+      "prerequisite": "03-structured-output",
+      "description": "حوّل صفوف الفواتير إلى مخطط داخلي مع وحدة صريحة للمبلغ."
+    },
+    {
+      "id": "05-vector-baseline",
+      "title": "Embeddings & Vector Databases",
+      "url": "curriculum/05-vector-baseline/index.html",
+      "number": 5,
+      "prerequisite": "04-invoice-csv",
+      "description": "رتّب مرشحين ثم اختبر أثر عزل بيانات كل عميل."
+    },
+    {
+      "id": "06-grounding",
+      "title": "Basic & Advanced RAG",
+      "url": "curriculum/06-grounding/index.html",
+      "number": 6,
+      "prerequisite": "05-vector-baseline",
+      "description": "أعد إجابة مع مرجع معروف أو ارفض الإجابة عند غياب الدليل."
+    },
+    {
+      "id": "07-workflow-state",
+      "title": "AI Workflows & Automation",
+      "url": "curriculum/07-workflow-state/index.html",
+      "number": 7,
+      "prerequisite": "06-grounding",
+      "description": "مثّل مراجعة الفاتورة كمراحل ذات انتقالات صريحة."
+    },
+    {
+      "id": "08-agent-tools",
+      "title": "AI Agents & LangGraph",
+      "url": "curriculum/08-agent-tools/index.html",
+      "number": 8,
+      "prerequisite": "07-workflow-state",
+      "description": "افصل اقتراح النموذج عن تنفيذ أداة قراءة مسموحة."
+    },
+    {
+      "id": "09-mcp-boundaries",
+      "title": "MCP & External Integrations",
+      "url": "curriculum/09-mcp-boundaries/index.html",
+      "number": 9,
+      "prerequisite": "08-agent-tools",
+      "description": "حدّد ما يعرضه خادم MCP إلى التطبيق المضيف."
+    },
+    {
+      "id": "10-recall",
+      "title": "AI Evaluation & Testing",
+      "url": "curriculum/10-recall/index.html",
+      "number": 10,
+      "prerequisite": "09-mcp-boundaries",
+      "description": "احسب حصة الأدلة المطلوبة التي ظهرت في أول K نتائج."
+    },
+    {
+      "id": "11-telemetry",
+      "title": "Production AI, LLMOps & Security",
+      "url": "curriculum/11-telemetry/index.html",
+      "number": 11,
+      "prerequisite": "10-recall",
+      "description": "سجّل زمن الخدمة وحالتها بقائمة حقول تشغيل صريحة."
+    },
+    {
+      "id": "12-tenancy",
+      "title": "Enterprise AI Engineering",
+      "url": "curriculum/12-tenancy/index.html",
+      "number": 12,
+      "prerequisite": "11-telemetry",
+      "description": "اختبر عزل السجلات حتى عند تطابق معرف المستند بين عميلين."
+    }
+  ],
+  "lessons": [
+    {
+      "id": "python",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python.html",
+      "title": "Python Interpreter & CLI",
+      "objective": "فسّر الملف وشغّل أداة سطر أوامر صغيرة لمعالجة مبلغ فاتورة.",
+      "concept": "المفسر Python هو البرنامج الذي يقرأ الشيفرة وينفذها. الوضع التفاعلي مناسب لتجربة تعبير قصير، أما الملف فيحفظ خطوات قابلة لإعادة التشغيل والمراجعة. تفصل أداة CLI المدخلات القادمة من الطرفية عن منطق العمل، مثل الفصل بين Artisan Command وخدمة التطبيق في Laravel.",
+      "use": "عند استلام مبالغ بالسنت من نظام الفوترة، اجمعها كأعداد صحيحة كي تبقى وحدة القياس صريحة. ابدأ بمثال صغير قبل إضافة ملفات CSV أو مكتبة متخصصة.",
+      "practice": "تجنّب أخذ الأرقام من نص مقسوم عشوائياً داخل دالة الحساب. اجعل الطرفية تحوّل المعاملات إلى int، واجعل دالة الحساب تستقبل القيم المهيأة. إذا كانت القيم السالبة تمثل إشعارات دائنة، فاكتب ذلك ضمن عقد الدالة.",
+      "reference": "https://docs.python.org/3/tutorial/interpreter.html",
+      "command": "python3 example.py 125 375",
+      "output": "500",
+      "code": "from argparse import ArgumentParser\n\ndef total_cents(amounts: list[int]) -> int:\n    return sum(amounts)\n\nif __name__ == \"__main__\":\n    parser = ArgumentParser()\n    parser.add_argument(\"amounts\", type=int, nargs=\"+\")\n    print(total_cents(parser.parse_args().amounts))\n",
+      "example": "examples/python/example.py",
+      "prerequisites": [],
+      "exercises": [
+        {
+          "id": "python-1",
+          "prompt": "اجمع 100 و−30 بالسنت. الناتج 70."
+        },
+        {
+          "id": "python-2",
+          "prompt": "شغّل الأداة على قيمة نصية abc وتحقق من رمز خروج غير صفري."
+        },
+        {
+          "id": "python-3",
+          "prompt": "أضف خيار --currency واعرض العملة دون تغيير مجموع السنت."
+        }
+      ],
+      "solution": "استخدم total_cents([100, -30])، ومرر abc إلى CLI، ثم أضف parser.add_argument(\"--currency\", default=\"EUR\") واطبع العملة بعد المجموع.",
+      "question": "لماذا تحوّل argparse النص قبل استدعاء total_cents؟",
+      "answer": "لتجعل عقد الحساب يقبل أرقاماً فقط وتعيد استخدامه داخل الاختبارات."
+    },
+    {
+      "id": "venv",
+      "stage": "01-python",
+      "url": "curriculum/01-python/venv.html",
+      "title": "Virtual Environments",
+      "objective": "اعزل تبعيات مشروع Python وتحقق من المفسر المستخدم.",
+      "concept": "Virtual Environment مجلد يحتوي مفسراً مرتبطاً بتثبيت Python ومكاناً خاصاً لحزم المشروع. يسمح بتشغيل مشروعين يحتاجان إصدارات مختلفة من الحزمة نفسها. يشبه vendor في Composer من جهة عزل الحزم، لكنه يتضمن أيضاً بيئة تنفيذ للأوامر.",
+      "use": "إذا تعطّل برنامج مستندات بعد تثبيت مكتبة لمشروع آخر، أعد التجربة في بيئة جديدة. وجود ملف يصف التبعيات يجعل إعادة الإنشاء عملية قابلة للتكرار لدى أعضاء الفريق.",
+      "practice": "استعمل python -m pip لضمان أن pip يعمل بالمفسر المقصود. قيمة sys.prefix تختلف عن sys.base_prefix داخل venv. تنشيط البيئة يغير ترتيب PATH في الطرفية الحالية، ويمكن الاستغناء عنه باستعمال مسار المفسر مباشرة.",
+      "reference": "https://docs.python.org/3/tutorial/venv.html",
+      "command": "python3 -m venv .venv && .venv/bin/python example.py",
+      "output": "True",
+      "code": "import sys\n\nprint(sys.prefix != sys.base_prefix)\n",
+      "example": "examples/venv/example.py",
+      "prerequisites": [
+        "python"
+      ],
+      "exercises": [
+        {
+          "id": "venv-1",
+          "prompt": "شغّل العينة قبل تفعيل البيئة وبعده وسجّل قيمتي الخرج."
+        },
+        {
+          "id": "venv-2",
+          "prompt": "اطبع مسار sys.executable للتحقق من المفسر الذي استدعتْه الطرفية."
+        },
+        {
+          "id": "venv-3",
+          "prompt": "أنشئ بيئة جديدة في مجلد مؤقت ثم أعد تشغيل العينة من مفسرها مباشرة."
+        }
+      ],
+      "solution": "اطبع sys.executable، ثم شغّل .venv/bin/python example.py. عند استعمال مفسر نظام عادي يظهر False، وداخل venv يظهر True.",
+      "question": "كيف تعرف أن pip يستخدم المفسر الذي اختبرته؟",
+      "answer": "تستدعي pip بوصفه module من مسار المفسر نفسه ثم تتحقق بواسطة python -m pip --version."
+    },
+    {
+      "id": "collections",
+      "stage": "01-python",
+      "url": "curriculum/01-python/collections.html",
+      "title": "Lists, Dictionaries & Sets",
+      "objective": "اختر بنية بيانات تحافظ على ترتيب الرفض وتكشف تكرار المعرفات.",
+      "concept": "القائمة List تحفظ ترتيب العناصر وتسمح بالتكرار. القاموس Dictionary يربط مفتاحاً بقيمة. المجموعة Set تحتفظ بعناصر فريدة وتتيح اختبار العضوية مباشرة. في التطبيق قد تستخدم البنى الثلاث في خطوة واحدة.",
+      "use": "تتلقى شركة شحن صفوفاً مكررة من ملف تصدير. تحفظ المجموعة معرفات الشحنات المقبولة، وتحتفظ القائمة بأرقام الأسطر المكررة لأغراض المراجعة.",
+      "practice": "حدّد هل يفوز أول سجل أم آخر سجل في حالة التكرار. المثال يقبل الأول. تسمح قائمة الرفض بتتبع المصدر وتحتفظ بترتيب ظهور الأخطاء في الملف.",
+      "reference": "https://docs.python.org/3/tutorial/datastructures.html",
+      "command": "python3 example.py",
+      "output": "({'A': 100, 'B': 300}, [2])",
+      "code": "def reconcile(rows: list[tuple[str, int]]) -> tuple[dict, list]:\n    accepted = {}\n    duplicates = []\n    for line, (identifier, cents) in enumerate(rows, start=1):\n        if identifier in accepted:\n            duplicates.append(line)\n            continue\n        accepted[identifier] = cents\n    return accepted, duplicates\n\nprint(reconcile([(\"A\", 100), (\"A\", 200), (\"B\", 300)]))\n",
+      "example": "examples/collections/example.py",
+      "prerequisites": [
+        "venv"
+      ],
+      "exercises": [
+        {
+          "id": "collections-1",
+          "prompt": "شغّل reconcile على قائمة فارغة وتوقع قاموساً وقائمة فارغين."
+        },
+        {
+          "id": "collections-2",
+          "prompt": "أضف تكراراً ثالثاً للمعرف A وتحقق من ترتيب أرقام أسطر الرفض."
+        },
+        {
+          "id": "collections-3",
+          "prompt": "أضف معرفاً يحوي مسافات خارجية واختبر أثر تطبيعه قبل التحقق من التكرار."
+        }
+      ],
+      "solution": "أضف identifier = identifier.strip() داخل الحلقة، واستخدم assert على عناصر accepted وقائمة duplicates.",
+      "question": "لماذا تستعمل اختبار العضوية في القاموس بدل البحث المتكرر في قائمة معرفات؟",
+      "answer": "المفتاح يعبّر عن خانة الهوية مباشرة ويدعم اختبار العضوية دون مسح جميع الصفوف عادةً."
+    },
+    {
+      "id": "file-json",
+      "stage": "01-python",
+      "url": "curriculum/01-python/file-json.html",
+      "title": "Files & JSON Contracts",
+      "objective": "اقرأ ملف JSON بترميز معروف وميّز فشل القراءة عن فشل البيانات.",
+      "concept": "JSON صيغة لتبادل البيانات بين الأنظمة. تفتح with مورداً ضمن نطاق وتضمن استدعاء آلية إغلاقه عند الخروج. تحدد encoding قاعدة تحويل البايتات إلى نص حتى لا تعتمد على إعدادات النظام المحلي.",
+      "use": "تستورد أداة فواتير إعدادات التصدير من فريق محاسبة. إذا غاب الملف يحتاج المشغّل إلى معالجة مختلفة عن حالة وجود ملف صالح تركيبياً يحمل اسم عملة فارغاً.",
+      "practice": "استخدم pathlib لإنشاء المسار وjson.load لتحويل النص إلى قيمة Python. تحقّق من نوع الجذر قبل أخذ المفاتيح. في التطبيق الحقيقي اعرض أسماء الحقول المعيبة عبر رسالة دون طباعة إعدادات قد تتضمن معلومات خاصة.",
+      "reference": "https://docs.python.org/3/tutorial/inputoutput.html",
+      "command": "python3 example.py",
+      "output": "EUR",
+      "code": "import json\nfrom pathlib import Path\nfrom tempfile import TemporaryDirectory\n\ndef currency_from(path: Path) -> str:\n    with path.open(encoding=\"utf-8\") as source:\n        payload = json.load(source)\n    if not isinstance(payload, dict) or payload.get(\"currency\") not in (\"EUR\", \"USD\"):\n        raise ValueError(\"Unsupported currency\")\n    return payload[\"currency\"]\n\nwith TemporaryDirectory() as directory:\n    path = Path(directory) / \"settings.json\"\n    path.write_text('{\"currency\":\"EUR\"}', encoding=\"utf-8\")\n    print(currency_from(path))\n",
+      "example": "examples/file-json/example.py",
+      "prerequisites": [
+        "collections"
+      ],
+      "exercises": [
+        {
+          "id": "file-json-1",
+          "prompt": "استبدل قيمة العملة بـ USD وتوقع USD."
+        },
+        {
+          "id": "file-json-2",
+          "prompt": "اكتب JSON بجذر قائمة وتوقع ValueError."
+        },
+        {
+          "id": "file-json-3",
+          "prompt": "اختبر ملفاً غائباً وJSON غير مكتمل وعملة غير مدعومة كل حالة على حدة."
+        }
+      ],
+      "solution": "استعمل FileNotFoundError للغياب وjson.JSONDecodeError للنص المعطوب وValueError عند مخالفة عقد العملة.",
+      "question": "لماذا يحدد البرنامج encoding عند قراءة ملف إعدادات؟",
+      "answer": "حتى تتوافق عملية فك ترميز الملف بين الأنظمة المختلفة."
+    },
+    {
+      "id": "exceptions",
+      "stage": "01-python",
+      "url": "curriculum/01-python/exceptions.html",
+      "title": "Exceptions & Error Boundaries",
+      "objective": "حوّل خطأ إدخال متوقعاً إلى رسالة مجال أعمال مفهومة.",
+      "concept": "Exception قيمة تشير إلى أن المسار الحالي عجز عن إكمال عقده. تسلسل الاستثناءات يحفظ سبب الفشل منخفض المستوى، بينما يمكن لطبقة الواجهة التعامل مع صنف واحد يمثل خطأ المجال.",
+      "use": "قد يكتب المستخدم حرفاً داخل خانة عدد المستندات. يحتاج تطبيق الفوترة إلى تحديد الحقل قبل بدء العمل، ويسجل سبب فشل داخلي عند التشخيص في بيئة التطوير.",
+      "practice": "ضيّق مساحة try حول تحويل القيمة فقط. تعالج طبقة الإدخال ValueError، ثم تتحقق دالة المجال من مجال القيم. تجنّب معالجة كل الاستثناءات في دالة التحويل حتى تبقى أخطاء التنفيذ قابلة للاكتشاف.",
+      "reference": "https://docs.python.org/3/tutorial/errors.html",
+      "command": "python3 example.py",
+      "output": "Document count must be an integer",
+      "code": "class InvalidDocumentCount(ValueError):\n    pass\n\ndef parse_count(value: str) -> int:\n    try:\n        count = int(value)\n    except ValueError as error:\n        raise InvalidDocumentCount(\"Document count must be an integer\") from error\n    if count < 0:\n        raise InvalidDocumentCount(\"Document count cannot be negative\")\n    return count\n\nassert parse_count(\"7\") == 7\ntry:\n    parse_count(\"seven\")\nexcept InvalidDocumentCount as error:\n    print(error)\n",
+      "example": "examples/exceptions/example.py",
+      "prerequisites": [
+        "file-json"
+      ],
+      "exercises": [
+        {
+          "id": "exceptions-1",
+          "prompt": "مرّر 0 وتحقق من قبوله."
+        },
+        {
+          "id": "exceptions-2",
+          "prompt": "مرّر -8 وتحقق من رسالة رفض المجال."
+        },
+        {
+          "id": "exceptions-3",
+          "prompt": "اختبر وجود السبب الأصلي عند seven وغيابه عند -8."
+        }
+      ],
+      "solution": "افحص error.__cause__ بعد اعتراض InvalidDocumentCount. عند seven يحمل كائن ValueError، وعند -8 تبقى القيمة None.",
+      "question": "متى تُبقي سبب الاستثناء الأصلي؟",
+      "answer": "عند تحويل عطل منخفض المستوى إلى استثناء مجال كي يستطيع التشخيص تحديد سبب البداية."
+    },
+    {
+      "id": "http-contract",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/http-contract.html",
+      "title": "HTTP Response Contracts",
+      "objective": "صمّم عقداً يميز المستند الموجود عن المعرف المفقود.",
+      "concept": "عقد HTTP يحدد أثر الطلب وشكل النتيجة ورمز الحالة. GET عملية قراءة، ويعبّر 404 عن غياب المورد ضمن نطاق الصلاحيات. يستطيع العميل معالجة الحالة قبل محاولة تفسير JSON.",
+      "use": "إذا بحث موظف عن ملف مفقود، يعرض التطبيق رسالة قابلة للفهم. أما أعطال قاعدة البيانات فتحتاج مسار فشل مختلفاً كي يتمكن المشغّل من رؤيتها. إعادة كل الحالات برمز نجاح تجعل المراقبة والعملاء أقل دقة.",
+      "practice": "ابدأ بمنطق يعيد رمزاً وحمولة متوقعة، ثم استبدل طبقة التوصيل بمسار FastAPI. في المسار استعمل HTTPException للحالة 404، واضبط response_model لنتيجة النجاح. المثال يختبر العقد بمعزل عن شبكة أو قاعدة بيانات.",
+      "reference": "https://fastapi.tiangolo.com/tutorial/handling-errors/",
+      "command": "python3 example.py",
+      "output": "404",
+      "code": "DOCUMENTS = {\"D-1\": {\"title\": \"Shipping terms\"}}\n\ndef get_document(document_id: str) -> tuple[int, dict]:\n    document = DOCUMENTS.get(document_id)\n    if document is None:\n        return 404, {\"detail\": \"Document not found\"}\n    return 200, document\n\nassert get_document(\"D-1\")[0] == 200\nprint(get_document(\"D-2\")[0])\n",
+      "example": "examples/http-contract/example.py",
+      "prerequisites": [
+        "exceptions"
+      ],
+      "exercises": [
+        {
+          "id": "http-contract-1",
+          "prompt": "اطلب D-1. يجب أن يظهر 200."
+        },
+        {
+          "id": "http-contract-2",
+          "prompt": "أكد أنّ D-2 يعيد حمولة فيها detail."
+        },
+        {
+          "id": "http-contract-3",
+          "prompt": "صمّم عقد اختبار للتفريق بين مستند مفقود وتعطّل مخزن البيانات."
+        }
+      ],
+      "solution": "استخدم assert get_document(\"D-1\")[0] == 200 ثم افحص detail في الاستجابة الثانية. مثّل فشل المخزن باستثناء في الاختبار وتحقق من 503 في طبقة HTTP.",
+      "question": "كيف تتصرف عند عدم توفر مخزن البيانات مؤقتاً؟",
+      "answer": "أعد حالة خدمة مناسبة مثل 503 وسجّل سبب العطل. 404 يعبّر عن عدم توفر المورد حسب عقد API."
+    },
+    {
+      "id": "fastapi-testing",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/fastapi-testing.html",
+      "title": "FastAPI & Pydantic Request Testing",
+      "objective": "ابن نقطة HTTP واختبر عقد إدخالها دون فتح منفذ شبكة.",
+      "concept": "FastAPI يربط مسار HTTP بدالة. نموذج Pydantic يعرّف أنواع الحقول والقيود التي يجب أن تتحقق قبل دخول الدالة. TestClient يستدعي التطبيق عبر واجهة ASGI محلياً ويعيد استجابة تصلح للتأكيد في الاختبار.",
+      "use": "تحتاج خدمة أرشفة إلى تسجيل بيانات مستندات قصيرة. يمكن للعميل عرض مساعدة عند إدخال عنوان فارغ استناداً إلى خطأ التحقق. يستطيع اختبار المسار إثبات أن الدالة تُستدعى وفق العقد المعلن.",
+      "practice": "أنشئ venv وثبّت التبعيات المحددة. عرّف نموذج الطلب بالمفتاح title وقيد طول. تحقّق من الحالة 201 ومن أن الخرج يضم العنوان، ثم اختبر قيمة فارغة لتتأكد من استجابة 422. يخزّن المثال نتيجة الطلب في الاستجابة فقط.",
+      "reference": "https://fastapi.tiangolo.com/tutorial/testing/",
+      "command": "python3 example.py",
+      "output": "201",
+      "code": "from fastapi import FastAPI\nfrom fastapi.testclient import TestClient\nfrom pydantic import BaseModel, Field\n\napp = FastAPI()\n\nclass DocumentInput(BaseModel):\n    title: str = Field(min_length=1, max_length=80)\n\n@app.post(\"/documents\", status_code=201, response_model=DocumentInput)\ndef create_document(payload: DocumentInput) -> DocumentInput:\n    return payload\n\nif __name__ == \"__main__\":\n    with TestClient(app) as client:\n        response = client.post(\"/documents\", json={\"title\": \"Shipping terms\"})\n        assert response.json() == {\"title\": \"Shipping terms\"}\n        assert client.post(\"/documents\", json={\"title\": \"\"}).status_code == 422\n        print(response.status_code)\n",
+      "example": "examples/fastapi-testing/example.py",
+      "requirements": "examples/fastapi-testing/requirements.txt",
+      "prerequisites": [
+        "http-contract"
+      ],
+      "exercises": [
+        {
+          "id": "fastapi-testing-1",
+          "prompt": "أرسل عنواناً بطول 80 حرفاً وتوقع 201."
+        },
+        {
+          "id": "fastapi-testing-2",
+          "prompt": "أرسل عنواناً بطول 81 حرفاً وتوقع 422."
+        },
+        {
+          "id": "fastapi-testing-3",
+          "prompt": "أنشئ نموذج استجابة مستقلّاً يضم id وأضف تأكيداً على حقول JSON المعلنة."
+        }
+      ],
+      "solution": "عرّف DocumentResponse بحقل id وحقل title، ثم استخدمه في response_model. أعد كائناً يطابقه وأكد أسماء المفاتيح بواسطة set(response.json()).",
+      "question": "ما الذي يجعل TestClient مناسباً لاختبار عقد HTTP؟",
+      "answer": "يمرر الطلب عبر التطبيق ويتحقق من التوجيه والتحقق التسلسلي والاستجابة دون إعداد خادم شبكة في الاختبار."
+    },
+    {
+      "id": "structured-output",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/structured-output.html",
+      "title": "Structured Output Validation",
+      "objective": "تحقق من مخرجات نموذج قبل استخدامها في منطق العمل.",
+      "concept": "Structured Output قيمة تنتظرها برمجياً وفق عقد حقول وأنواع محددة. نجاح قراءة JSON يضمن صحة التركيب فحسب، لذلك يلزم التحقق من المعنى والنطاق قبل التأثير على بيانات الشركة.",
+      "use": "قد يولد النموذج قيمة urgency لنقل تذكرة إلى قائمة الأولويات. تحقق من الخيارات في التطبيق، واضبط خيار المراجعة اليدوية عند التعذّر. أبقِ صلاحية النقل قراراً مستقلاً عن النص المولد.",
+      "practice": "ابدأ بناتج ثابت حتى تستطيع إعادة اختبار السلوك. حوّل النص إلى قاموس وتأكد من نوع الجذر ومن القيم المقبولة. استخدم اختباراً لكل شكل غير صالح، وافصل أخطاء المزوّد عن أخطاء المخطط إذا أضفت اتصالاً فعلياً.",
+      "reference": "https://docs.python.org/3/library/json.html",
+      "command": "python3 example.py",
+      "output": "normal",
+      "code": "import json\n\ndef read_priority(raw: str) -> str:\n    result = json.loads(raw)\n    if isinstance(result, dict) and result.get(\"priority\") in (\"normal\", \"urgent\"):\n        return result[\"priority\"]\n    raise ValueError(\"Invalid priority\")\n\nprint(read_priority('{\"priority\": \"normal\"}'))\n",
+      "example": "examples/structured-output/example.py",
+      "prerequisites": [
+        "fastapi-testing"
+      ],
+      "exercises": [
+        {
+          "id": "structured-output-1",
+          "prompt": "حوّل urgency الصحيحة إلى urgent."
+        },
+        {
+          "id": "structured-output-2",
+          "prompt": "جرّب حمولة [] وتوقع ValueError."
+        },
+        {
+          "id": "structured-output-3",
+          "prompt": "أضف اختباراً لكل من JSON غير صالح ودرجة خارج العقد."
+        }
+      ],
+      "solution": "استدع read_priority على {\"priority\":\"urgent\"} بوصفه نصاً، وتوقع ValueError عند [] أو {\"priority\":\"other\"}، وتوقع JSONDecodeError للنص الناقص.",
+      "question": "ما الفرق بين JSON صالح ونتيجة صالحة للأعمال؟",
+      "answer": "الأول يحقق قواعد الترميز، والثاني يحقق أيضاً مخطط الحقول والقيود."
+    },
+    {
+      "id": "invoice-csv",
+      "stage": "04-invoice-csv",
+      "url": "curriculum/04-invoice-csv/invoice-csv.html",
+      "title": "Invoice CSV Normalization",
+      "objective": "حوّل صفوف الفواتير إلى مخطط داخلي مع وحدة صريحة للمبلغ.",
+      "concept": "Normalization توحيد شكل البيانات كي تتوقع الخطوات اللاحقة أسماء الحقول ووحداتها. قيمة 12,50 في ملف ألماني تحتوي فاصلة عشرية، بينما الفاصلة في بعض الملفات فاصل للحقول.",
+      "use": "في المحاسبة يجب أن يؤدي إدخال صف معيب إلى مراجعة واضحة مع رقم الصف. سجّل اسم المصدر مع النتيجة في تشغيل متعدد الملفات كي تتمكن من الرجوع إلى الأصل دون تخمين.",
+      "practice": "استعمل DictReader بفاصل معلن وDecimal للتمثيل العشري. المثال يعالج عينة بفاصل منقوطة. في مصدر مختلط لا تستبدل الفواصل قبل معرفة قواعد الآلاف والعلامات العشرية لكل مصدر.",
+      "reference": "https://docs.python.org/3/library/csv.html",
+      "command": "python3 example.py",
+      "output": "1250",
+      "code": "import csv\nfrom decimal import Decimal\nfrom io import StringIO\n\nsource = StringIO(\"invoice;amount\\nA-7;12,50\\n\")\nrow = next(csv.DictReader(source, delimiter=\";\"))\namount = Decimal(row[\"amount\"].replace(\",\", \".\"))\ncents = amount * 100\nif not cents.is_finite() or cents != cents.to_integral_value():\n    raise ValueError(\"Expected whole cents\")\nprint(int(cents))\n",
+      "example": "examples/invoice-csv/example.py",
+      "prerequisites": [
+        "structured-output"
+      ],
+      "exercises": [
+        {
+          "id": "invoice-csv-1",
+          "prompt": "بدّل المبلغ إلى 0,07 وتحقق من الناتج 7."
+        },
+        {
+          "id": "invoice-csv-2",
+          "prompt": "جرّب 0,001 وتوقع ValueError."
+        },
+        {
+          "id": "invoice-csv-3",
+          "prompt": "عالج ملفاً من ثلاثة صفوف وسجّل رقم صف كل خطأ دون فقد الصفوف الأخرى."
+        }
+      ],
+      "solution": "كرّر DictReader عبر enumerate(reader, start=2) وأضف مخرجين للنجاح والرفض، وعالج InvalidOperation وValueError عند تحويل كل صف.",
+      "question": "لماذا تستعمل Decimal لقيمة نقدية؟",
+      "answer": "لتمثيل الكسور العشرية بدقة ثم التحقق من وحدة القيد المالي."
+    },
+    {
+      "id": "vector-baseline",
+      "stage": "05-vector-baseline",
+      "url": "curriculum/05-vector-baseline/vector-baseline.html",
+      "title": "Vector Search Baseline",
+      "objective": "رتّب مرشحين ثم اختبر أثر عزل بيانات كل عميل.",
+      "concept": "Embedding قائمة أرقام يصدرها نموذج مدرّب حين يمثل نصاً. ترتيب المرشحين يعتمد على توافق تمثيل السؤال والمستند ومقياس القرب. الفهرس التقريبي يختصر وقت البحث على حساب احتمال تفويت بعض النتائج.",
+      "use": "في دليل سياسات مشترك قد تكون سياسة شركة أخرى أقرب إلى صياغة السؤال من سياسة العميل الحالي. طبّق حدود الوصول كجزء من الاسترجاع، واختبر غياب المرشح غير المصرح به من مجموعة النتائج.",
+      "practice": "جرّب متجهات يدوية مستقلة عن نموذج خارجي. اضرب القيم المتقابلة واجمعها لترتيب هذه العينة فقط. في pgvector اختر مقياساً متوافقاً مع النموذج، وقارن النتائج بفحص دقيق قبل تفعيل الفهرس التقريبي.",
+      "reference": "https://github.com/pgvector/pgvector",
+      "command": "python3 example.py",
+      "output": "D-2",
+      "code": "def similarity(left: tuple, right: tuple) -> float:\n    if len(left) != len(right):\n        raise ValueError(\"Vector dimensions differ\")\n    return sum(a * b for a, b in zip(left, right))\n\nvectors = [\n    (\"D-1\", \"other\", (1.0, 0.0)),\n    (\"D-2\", \"office\", (0.8, 0.2)),\n    (\"D-3\", \"office\", (0.3, 0.7)),\n]\nquery = (1.0, 0.0)\nranked = sorted(\n    (row for row in vectors if row[1] == \"office\"),\n    key=lambda row: similarity(row[2], query),\n    reverse=True,\n)\nprint(ranked[0][0])\n",
+      "example": "examples/vector-baseline/example.py",
+      "prerequisites": [
+        "invoice-csv"
+      ],
+      "exercises": [
+        {
+          "id": "vector-baseline-1",
+          "prompt": "أضف مرشحاً أعلى من D-2 ضمن office. توقع ظهوره أولاً."
+        },
+        {
+          "id": "vector-baseline-2",
+          "prompt": "أكد أن D-1 مستبعد قبل الترتيب."
+        },
+        {
+          "id": "vector-baseline-3",
+          "prompt": "أضف تعادلاً ورتب بالمعرّف كفاصل ثابت بعد الدرجة."
+        }
+      ],
+      "solution": "استعمل مفتاح ترتيب من عنصرين، الدرجة سالبة والمعرف موجب ترتيبياً. اختبر قائمة المعرفات الناتجة بدلاً من الاعتماد على المطبوع.",
+      "question": "أين تحقّق من عزل العميل في البحث؟",
+      "answer": "أدخل نطاق الهوية في الاسترجاع نفسه واختبر غياب المرشحين غير المصرح بهم."
+    },
+    {
+      "id": "grounding",
+      "stage": "06-grounding",
+      "url": "curriculum/06-grounding/grounding.html",
+      "title": "Grounded Answers & Abstention",
+      "objective": "أعد إجابة مع مرجع معروف أو ارفض الإجابة عند غياب الدليل.",
+      "concept": "RAG يضم مواد مسترجعة من مستندات إلى سياق توليد الإجابة. وجود مقتطف لا يكفي لإثبات الاستنتاج، لذلك يحتفظ المسار بهوية المقتطف ويختبر دعم الادعاء في التقييم.",
+      "use": "إذا سأل عامل دعم عن مدة ضمان منتج غير مفهرس، يفيد الامتناع عن الإجابة في منع وعد خاطئ. صمّم نموذج إجابة يستطيع تمثيل غياب الدليل.",
+      "practice": "تستعمل العينة بحثاً نصياً دقيقاً وتعيد المقتطف كما هو. بعد دمج المولد، ارفض مراجع لم ترد في سياق الطلب، وقيّم مطابقة كل ادعاء لمضمونه. اختبار معرف صحيح وحده يسمح باستشهاد يشير إلى صفحة حقيقية دون أن تدعم الكلام.",
+      "reference": "https://docs.python.org/3/library/stdtypes.html",
+      "command": "python3 example.py",
+      "output": "('Returns within 14 days', 'P-2')",
+      "code": "from __future__ import annotations\n\nchunks = {\"P-2\": \"Returns within 14 days\"}\n\ndef answer(keyword: str) -> tuple[str, str | None]:\n    for identifier, text in chunks.items():\n        if keyword.casefold() in text.casefold():\n            return text, identifier\n    return \"Insufficient evidence\", None\n\nassert answer(\"warranty\")[1] is None\nprint(answer(\"returns\"))\n",
+      "example": "examples/grounding/example.py",
+      "prerequisites": [
+        "vector-baseline"
+      ],
+      "exercises": [
+        {
+          "id": "grounding-1",
+          "prompt": "ابحث عن RETURNS وتحقق من P-2."
+        },
+        {
+          "id": "grounding-2",
+          "prompt": "أضف مستند ضمان وتحقق من عودته عند warranty."
+        },
+        {
+          "id": "grounding-3",
+          "prompt": "ارفض السؤال الفارغ ثم اختبر نتيجة الامتناع عند غياب الدليل."
+        }
+      ],
+      "solution": "طبّع المدخل بواسطة strip وcasefold، وأعد نتيجة الامتناع إذا صار فارغاً. أضف اختباراً لمرجع المستند الجديد.",
+      "question": "ما الذي يجب تقييمه في استشهادات RAG؟",
+      "answer": "تحقق من وجود المرجع ضمن السياق ومن دعم المقتطف للادعاء."
+    },
+    {
+      "id": "workflow-state",
+      "stage": "07-workflow-state",
+      "url": "curriculum/07-workflow-state/workflow-state.html",
+      "title": "Workflow State Transitions",
+      "objective": "مثّل مراجعة الفاتورة كمراحل ذات انتقالات صريحة.",
+      "concept": "Workflow سلسلة خطوات لها حالة تشرح ما تحقق وما الذي يُسمح بفعله بعده. عملية اعتماد فاتورة تملك قواعد يمكن تمثيلها بجدول انتقالات، ما يوفر أساساً واضحاً للاختبار والاستئناف.",
+      "use": "تصل فاتورة من صندوق بريد مشترك، ثم يراجع موظف معلوماتها قبل قبولها. لو توقفت العملية عند بُعد الاستخراج، تحفظ حالة pending_review لتستأنف منها.",
+      "practice": "عبّر عن الخطوة بمفتاح يضم الحالة والحدث. عند حفظ الحالة في قاعدة بيانات، تحقق من الحالة المتوقعة داخل عملية التحديث كي لا ينجح قراران متعارضان. ضع تنفيذ الأثر الخارجي خلف خطوة ذات معرف ثابت.",
+      "reference": "https://docs.python.org/3/library/enum.html",
+      "command": "python3 example.py",
+      "output": "accepted",
+      "code": "TRANSITIONS = {\n    (\"received\", \"extract\"): \"pending_review\",\n    (\"pending_review\", \"approve\"): \"accepted\",\n    (\"pending_review\", \"reject\"): \"rejected\",\n}\n\ndef advance(state: str, event: str) -> str:\n    try:\n        return TRANSITIONS[state, event]\n    except KeyError as error:\n        raise ValueError(\"Invalid transition\") from error\n\nprint(advance(advance(\"received\", \"extract\"), \"approve\"))\n",
+      "example": "examples/workflow-state/example.py",
+      "prerequisites": [
+        "grounding"
+      ],
+      "exercises": [
+        {
+          "id": "workflow-state-1",
+          "prompt": "ارفض الفاتورة بعد الاستخراج."
+        },
+        {
+          "id": "workflow-state-2",
+          "prompt": "جرّب اعتمادها مباشرةً من received وتوقع ValueError."
+        },
+        {
+          "id": "workflow-state-3",
+          "prompt": "صمّم اختباراً لاعتمادين متزامنين على السجل نفسه."
+        }
+      ],
+      "solution": "أضف اختبار rejected، واستخدم شرطاً على الحالة والإصدار في UPDATE للحالة المعتمدة. تحقق من نجاح تحديث واحد فقط.",
+      "question": "متى تُفضّل عاملاً دائماً لمهام الخلفية؟",
+      "answer": "عندما تكون النجاة من إعادة التشغيل وإعادة المحاولة وتتبّع التنفيذ جزءاً من عقد المهمة."
+    },
+    {
+      "id": "agent-tools",
+      "stage": "08-agent-tools",
+      "url": "curriculum/08-agent-tools/agent-tools.html",
+      "title": "Bounded Tool Dispatch",
+      "objective": "افصل اقتراح النموذج عن تنفيذ أداة قراءة مسموحة.",
+      "concept": "Agent يدير مساراً يعتمد على مخرجات النموذج لاختيار الخطوة التالية. Tool Dispatch هو استدعاء وظيفة يختارها التطبيق من مجموعة مُصرّح بها، بعد التحقق من اسمها ومدخلاتها وحقوق المستخدم.",
+      "use": "يمكن لمساعد مكتب قراءة حالة الشحنة بمُعرّف، ثم إظهارها للموظف. نفّذ خطوة القراءة وفق سياق الجلسة. إذا احتجت تعديلات لاحقاً، اجعل تنفيذها يتطلب قراراً منفصلاً واعتماداً صريحاً.",
+      "practice": "جرّب اقتراحاً ثابتاً يحاكي النموذج. مرّر معرفات المستندات المتاحة من التطبيق ضمن سياق موثوق. قيّد عدد الاستدعاءات كلما سمح التطبيق بتكرار خطوات الاختيار.",
+      "reference": "https://docs.python.org/3/tutorial/datastructures.html",
+      "command": "python3 example.py",
+      "output": "ready",
+      "code": "def dispatch(tool: str, document: str, visible: dict[str, str]) -> str:\n    if tool != \"lookup_status\":\n        raise ValueError(\"Unknown tool\")\n    if document not in visible:\n        raise LookupError(\"Document unavailable\")\n    return visible[document]\n\nprint(dispatch(\"lookup_status\", \"D-1\", {\"D-1\": \"ready\"}))\n",
+      "example": "examples/agent-tools/example.py",
+      "prerequisites": [
+        "workflow-state"
+      ],
+      "exercises": [
+        {
+          "id": "agent-tools-1",
+          "prompt": "اقرأ D-1 وتحقق من ready."
+        },
+        {
+          "id": "agent-tools-2",
+          "prompt": "جرّب أداة غير مسموحة وتوقع ValueError."
+        },
+        {
+          "id": "agent-tools-3",
+          "prompt": "اكتب اختباراً يُفشل محاولة الوصول إلى مُعرّف صحيح خارج النطاق."
+        }
+      ],
+      "solution": "مرّر قاموساً يضم المستندات المتاحة فقط، وتوقع LookupError للمعرف الغائب. افصل هذا الاختبار عن اختبار معرفة اسم الأداة.",
+      "question": "أي طبقة تقرر صلاحية استدعاء الأداة؟",
+      "answer": "طبقة التطبيق التي تعرف الهوية وقواعد العمل، باستقلال عن اقتراح النموذج."
+    },
+    {
+      "id": "mcp-boundaries",
+      "stage": "09-mcp-boundaries",
+      "url": "curriculum/09-mcp-boundaries/mcp-boundaries.html",
+      "title": "MCP Resources and Tools",
+      "objective": "حدّد ما يعرضه خادم MCP إلى التطبيق المضيف.",
+      "concept": "MCP بروتوكول يربط تطبيقاً مضيفاً بخوادم تقدم سياقاً وقدرات. يتيح الخادم Resources للوصول إلى سياق ويعرض Tools لتنفيذ وظائف ويقدم Prompts كقوالب تفاعل. المستخدم والتطبيق يحددان سلطة التنفيذ.",
+      "use": "خادم دليل الموظفين يستطيع عرض سياسة منشورة كمورد، وتقديم أداة للبحث وفق صلاحيات المتصل. يُحوّل التطبيق فسخ الاتصال أو رفض الإذن إلى حالة واضحة مع إبقاء قدم الشبكة منفصلة عن منطق الأعمال.",
+      "practice": "تحقق مبدئياً من ربط نتيجة JSON-RPC بطلبها. العينة تعرض اختبار عقد رسالة محلية. عند استخدام SDK الفعلي، أضف اختبار تكامل يربط عميلاً وخادماً ويفحص القدرات والرفض عبر النقل المختار.",
+      "reference": "https://modelcontextprotocol.io/specification/latest",
+      "command": "python3 example.py",
+      "output": "7",
+      "code": "def result_for(reply: dict, expected_id: int) -> object:\n    if reply.get(\"jsonrpc\") != \"2.0\" or reply.get(\"id\") != expected_id:\n        raise ValueError(\"Response does not match request\")\n    if \"error\" in reply:\n        raise RuntimeError(\"RPC call failed\")\n    return reply[\"result\"]\n\nprint(result_for({\"jsonrpc\": \"2.0\", \"id\": 41, \"result\": 7}, 41))\n",
+      "example": "examples/mcp-boundaries/example.py",
+      "prerequisites": [
+        "agent-tools"
+      ],
+      "exercises": [
+        {
+          "id": "mcp-boundaries-1",
+          "prompt": "بدّل نتيجة الطلب إلى 8 وتحقق من الخرج."
+        },
+        {
+          "id": "mcp-boundaries-2",
+          "prompt": "بدّل معرف الرد وتوقع ValueError."
+        },
+        {
+          "id": "mcp-boundaries-3",
+          "prompt": "أضف حالة رد error واختبر عدم تمريره بوصفه نتيجة."
+        }
+      ],
+      "solution": "اربط كل reply بالمعرف المخزن عند الإرسال. استدع result_for برد يحمل error ومعرّفاً مطابقاً وتوقع RuntimeError.",
+      "question": "متى تعرض شيئاً على هيئة Resource في MCP؟",
+      "answer": "عندما تقدّم سياقاً قابلاً للقراءة للتطبيق عبر معرّف مورد."
+    },
+    {
+      "id": "recall",
+      "stage": "10-recall",
+      "url": "curriculum/10-recall/recall.html",
+      "title": "Retrieval Recall at K",
+      "objective": "احسب حصة الأدلة المطلوبة التي ظهرت في أول K نتائج.",
+      "concept": "Recall@K يقيس تغطية الأدلة المطلوبة داخل أول K نتائج لسؤال. Precision@K ينظر إلى نسبة النتائج المفيدة ضمن النتائج المعروضة. يمكن أن يرتفع الأول مع زيادة K بينما يزداد الحمل على المولد.",
+      "use": "قبل تغيير تقطيع وثائق الموارد البشرية، اعتمد مجموعة أسئلة ذات معرفات أدلة مرجعية. احتفظ بنسخة ثابتة منها وقارن الإصدارين على الأسئلة نفسها.",
+      "practice": "اجعل المقياس واضحاً للحالات التي لا تملك دليلاً مرجعياً. تستبعد العينة هذه الحالات من حساب التغطية. قس حالات الامتناع في مجموعة منفصلة كي تعكس العلامة ما يهم المستخدم فعلاً.",
+      "reference": "https://docs.python.org/3/library/stdtypes.html#set-types-set-frozenset",
+      "command": "python3 example.py",
+      "output": "0.5",
+      "code": "def recall_at_k(ranked: list[str], relevant: set[str], k: int) -> float:\n    if k < 1 or not relevant:\n        raise ValueError(\"Positive k and relevant evidence required\")\n    return len(set(ranked[:k]) & relevant) / len(relevant)\n\nprint(recall_at_k([\"P-1\", \"P-7\", \"P-5\"], {\"P-1\", \"P-5\"}, 2))\n",
+      "example": "examples/recall/example.py",
+      "prerequisites": [
+        "mcp-boundaries"
+      ],
+      "exercises": [
+        {
+          "id": "recall-1",
+          "prompt": "احسب قيمة المثال مع K=3. الناتج 1."
+        },
+        {
+          "id": "recall-2",
+          "prompt": "أدخل K=0 وتوقع ValueError."
+        },
+        {
+          "id": "recall-3",
+          "prompt": "أنشئ تقريراً يفصل حالات الدليل الغائب عن متوسط التغطية."
+        }
+      ],
+      "solution": "أدرج فقط الحالات ذات relevant غير الفارغ في المتوسط. احسب نسبة حالات الامتناع الصحيح على المجموعة الأخرى بعينها.",
+      "question": "لماذا تثبت مجموعة التقييم عند مقارنة نسختين؟",
+      "answer": "لتنسب فرق المقاييس إلى تغيير النظام تحت نفس الأسئلة والأدلة المرجعية."
+    },
+    {
+      "id": "telemetry",
+      "stage": "11-telemetry",
+      "url": "curriculum/11-telemetry/telemetry.html",
+      "title": "Privacy-Aware Telemetry",
+      "objective": "سجّل زمن الخدمة وحالتها بقائمة حقول تشغيل صريحة.",
+      "concept": "Telemetry بيانات تشغيلية تُستخدم لفهم أداء خدمة ومكان العطل. يكفي أحياناً تسجيل زمن الخطوة ورمز النتيجة ومعرف الطلب للتشخيص، مع استبعاد نص المستخدم والمخرجات من الحدث.",
+      "use": "في خدمة بحث داخلية، سجّل قياس زمن الاسترجاع كي تميز بطء المحرك عن بطء التوليد. قد تحتوي الاستعلامات على أرقام عقود أو أسماء، لذلك يفيد تصميم مخطط الحدث على أساس الحقول المسموحة.",
+      "practice": "تستعمل الدالة perf_counter لقياس مدة من ساعة رتيبة. اجمع القيم في نظام المراقبة على أساس اسم العملية وحالتها، واستخدم معرف الطلب للربط بين أحداث طلب واحد.",
+      "reference": "https://docs.python.org/3/library/time.html#time.perf_counter",
+      "command": "python3 example.py",
+      "output": "retrieval",
+      "code": "from time import perf_counter\n\ndef observation(start: float, success: bool) -> dict:\n    return {\n        \"operation\": \"retrieval\",\n        \"duration_ms\": round((perf_counter() - start) * 1000),\n        \"status\": \"ok\" if success else \"failed\",\n    }\n\nevent = observation(perf_counter(), True)\nassert event[\"duration_ms\"] >= 0\nprint(event[\"operation\"])\n",
+      "example": "examples/telemetry/example.py",
+      "prerequisites": [
+        "recall"
+      ],
+      "exercises": [
+        {
+          "id": "telemetry-1",
+          "prompt": "جرّب success=False وتحقق من status."
+        },
+        {
+          "id": "telemetry-2",
+          "prompt": "أكد أن الحدث يحوي ثلاثة حقول فقط."
+        },
+        {
+          "id": "telemetry-3",
+          "prompt": "أضف معرف طلب واختبر غياب أي مدخل حر من نموذج الحدث."
+        }
+      ],
+      "solution": "حدد expected_keys كـ set وقارنه بـ set(event). مرر معرفاً داخلياً وامتنع عن إضافة حمولة الطلب إلى الدالة.",
+      "question": "كيف تقيس زمن API دون حفظ بيانات المستخدم؟",
+      "answer": "قس الزمن المنقضي وسجّل العملية والحالة ومعرف الطلب وفق مخطط حقول محدود."
+    },
+    {
+      "id": "tenancy",
+      "stage": "12-tenancy",
+      "url": "curriculum/12-tenancy/tenancy.html",
+      "title": "Tenant-Scoped Repositories",
+      "objective": "اختبر عزل السجلات حتى عند تطابق معرف المستند بين عميلين.",
+      "concept": "Tenant نطاق عميل داخل خدمة مشتركة. قد يشترك العملاء في جداول وخوادم التنفيذ بينما تبقى صلاحياتهم وبياناتهم منفصلة. يتبع معرف النطاق جميع الطبقات التي تقرأ أو تحفظ أو تخزن نتيجة مؤقتة.",
+      "use": "إذا احتفظ مزود SaaS بعرض أسعار لكل شركة، فمفتاح مخبأ يعتمد على رقم العرض فقط يعرض بيانات خاطئة عند تطابق الرقم. أضف هوية العميل الموثقة إلى عملية القراءة والمفتاح.",
+      "practice": "يستعمل المثال مفتاحاً مركباً في قاموس. في PostgreSQL ضع النطاق ضمن القيود والاستعلامات، واختبر كل طريق قراءة بما فيها الخلفية والمرفقات. استخرج النطاق من جلسة موثقة.",
+      "reference": "https://docs.python.org/3/tutorial/datastructures.html",
+      "command": "python3 example.py",
+      "output": "Office terms",
+      "code": "from __future__ import annotations\n\ndocuments = {\n    (\"office\", \"D-1\"): \"Office terms\",\n    (\"warehouse\", \"D-1\"): \"Warehouse terms\",\n}\n\ndef read_document(tenant: str, document_id: str) -> str | None:\n    return documents.get((tenant, document_id))\n\nassert read_document(\"unknown\", \"D-1\") is None\nprint(read_document(\"office\", \"D-1\"))\n",
+      "example": "examples/tenancy/example.py",
+      "prerequisites": [
+        "telemetry"
+      ],
+      "exercises": [
+        {
+          "id": "tenancy-1",
+          "prompt": "اقرأ D-1 لصالح warehouse."
+        },
+        {
+          "id": "tenancy-2",
+          "prompt": "أكد أن العميل unknown لا يستطيع قراءة D-1."
+        },
+        {
+          "id": "tenancy-3",
+          "prompt": "أضف مخبأ محلياً واختبر قراءتين متتاليتين بعميلين مختلفين."
+        }
+      ],
+      "solution": "اجعل مفتاح cache على صورة (tenant, document_id) واختبر اختلاف النص في القراءتين حتى عندما يتطابق المعرف.",
+      "question": "لماذا يجب أن يصل tenant إلى طبقة التخزين المؤقت؟",
+      "answer": "لأن نتائج القراءة تملك نطاق صلاحية، والمفتاح المشترك بين العملاء يهدم حدود الوصول."
+    }
+  ],
+  "projects": [
+    {
+      "id": "document-hub",
+      "title": "Intelligent Business Document Hub",
+      "url": "projects/document-hub.html",
+      "description": "مسار تراكمي من أداة سطر أوامر إلى تصميم منصة مستندات متعددة العملاء. اختبر كل خطوة ببيانات محلية اصطناعية.",
+      "milestones": [
+        {
+          "lesson": "python",
+          "task": "نفّذ CLI يفهرس ملفات UTF-8 ويحسب طول النص وبصمة المحتوى. تحقّق من تجاهل الملفات غير النصية."
+        },
+        {
+          "lesson": "http-contract",
+          "task": "اعرض بيانات مستند عبر GET. اكتب حالة نجاح وحالة 404 باستدعاء TestClient."
+        },
+        {
+          "lesson": "structured-output",
+          "task": "أضف واجهة للمزوّد وتحقق من سجل التصنيف باستخدام مخرجات اصطناعية قبل اتصال حقيقي."
+        },
+        {
+          "lesson": "invoice-csv",
+          "task": "استخرج حقول الفاتورة مع هوية الملف والصف. سجّل رفض الحقول غير الصالحة للمراجعة."
+        },
+        {
+          "lesson": "vector-baseline",
+          "task": "رتّب النتائج المرشحة لكل عميل. قارن مجموعة صغيرة مرتبة يدوياً بالنتائج الفعلية."
+        },
+        {
+          "lesson": "grounding",
+          "task": "أعد مقتطفاً له مرجع واضح. أضف مثالين لسؤال قابل للإجابة وآخر يفتقر إلى الدليل."
+        },
+        {
+          "lesson": "workflow-state",
+          "task": "ثبّت انتقالات المعالجة إلى حالة مراجعة. جرّب تكرار الحدث وصمّم اختباراً لقرارين متزامنين."
+        },
+        {
+          "lesson": "agent-tools",
+          "task": "عرّف أداة قراءة لحالة المستند. اختبر رفض الأداة غير المسجلة والمعرف خارج النطاق."
+        },
+        {
+          "lesson": "mcp-boundaries",
+          "task": "صمّم Resource لسياسة وأداة للبحث. ربط الرسائل واختبار رفض الوصول جزء من قبول التكامل."
+        },
+        {
+          "lesson": "recall",
+          "task": "أضف أسئلة بمراجع صحيحة واحسب Recall@K. قارن النتيجة بعد تغيير طريقة التقطيع."
+        },
+        {
+          "lesson": "telemetry",
+          "task": "قِس زمن الاسترجاع والحالة دون تضمين نص السؤال. وثّق طريقة متابعة تغيير إصدار البحث."
+        },
+        {
+          "lesson": "tenancy",
+          "task": "وسّع مفاتيح الفهرسة والتخزين المؤقت بهوية العميل. اختبر معرف مستند متطابقاً عبر عميلين."
+        }
+      ],
+      "implementation": "projects/document-hub/hub.py",
+      "tests": "projects/document-hub/test_hub.py",
+      "sample": "datasets/documents/policy.txt",
+      "command": "python3 projects/document-hub/hub.py datasets/documents",
+      "test_command": "python3 -m unittest discover -s projects/document-hub",
+      "milestone_label": "تطبيق الخطوة الأولى"
+    },
+    {
+      "id": "business-data-processor",
+      "title": "Business Data Processor",
+      "url": "projects/business-data-processor.html",
+      "description": "تحتاج شركة خدمات إلى ملخص يومي لفواتير CSV مع سجل رفض يصلح للمراجعة. يقبل البرنامج ملف UTF-8 بفاصل منقوطة ويصدر تقرير JSON دون تعديل الملف المصدر.",
+      "milestones": [
+        {
+          "lesson": "python",
+          "task": "شغّل الملف التمهيدي على بيانات العينة. افحص أسماء الأعمدة وأول صف. اجعل مسار الملف وسيطاً مطلوباً في CLI."
+        },
+        {
+          "lesson": "invoice-csv",
+          "task": "اعزل summarize لتقبل مجرى نصي. حوّل المبلغ إلى سنتات وأضف خطاً منفصلاً لكل صف مرفوض. احتفظ بالصف السابق عند تكرار المعرف."
+        },
+        {
+          "lesson": "invoice-csv",
+          "task": "شغّل الاختبارات ثم قارن تقرير العينة. معيار القبول فاتورتان و1000 سنت ورفضان عند السطرين 3 و5. تحقق من إنهاء الملف ذي الأعمدة الخطأ برمز 2."
+        }
+      ],
+      "starter": "projects/business-data-processor/starter.py",
+      "implementation": "projects/business-data-processor/processor.py",
+      "tests": "projects/business-data-processor/test_processor.py",
+      "sample": "datasets/invoices.csv",
+      "command": "python3 projects/business-data-processor/processor.py datasets/invoices.csv",
+      "test_command": "python3 -m unittest discover -s projects/business-data-processor"
+    }
+  ]
+}

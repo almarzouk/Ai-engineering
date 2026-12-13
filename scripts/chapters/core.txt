@@ -1,0 +1,293 @@
+01|python|Python Engineering|Python Interpreter & CLI|فسّر الملف وشغّل أداة سطر أوامر صغيرة لمعالجة مبلغ فاتورة.|https://docs.python.org/3/tutorial/interpreter.html
+المفسر Python هو البرنامج الذي يقرأ الشيفرة وينفذها. الوضع التفاعلي مناسب لتجربة تعبير قصير، أما الملف فيحفظ خطوات قابلة لإعادة التشغيل والمراجعة. تفصل أداة CLI المدخلات القادمة من الطرفية عن منطق العمل، مثل الفصل بين Artisan Command وخدمة التطبيق في Laravel.
+عند استلام مبالغ بالسنت من نظام الفوترة، اجمعها كأعداد صحيحة كي تبقى وحدة القياس صريحة. ابدأ بمثال صغير قبل إضافة ملفات CSV أو مكتبة متخصصة.
+تجنّب أخذ الأرقام من نص مقسوم عشوائياً داخل دالة الحساب. اجعل الطرفية تحوّل المعاملات إلى int، واجعل دالة الحساب تستقبل القيم المهيأة. إذا كانت القيم السالبة تمثل إشعارات دائنة، فاكتب ذلك ضمن عقد الدالة.
+python3 example.py 125 375|500
+from argparse import ArgumentParser
+
+def total_cents(amounts: list[int]) -> int:
+    return sum(amounts)
+
+if __name__ == "__main__":
+    parser = ArgumentParser()
+    parser.add_argument("amounts", type=int, nargs="+")
+    print(total_cents(parser.parse_args().amounts))
+---
+01|venv|Python Engineering|Virtual Environments|اعزل تبعيات مشروع Python وتحقق من المفسر المستخدم.|https://docs.python.org/3/tutorial/venv.html
+Virtual Environment مجلد يحتوي مفسراً مرتبطاً بتثبيت Python ومكاناً خاصاً لحزم المشروع. يسمح بتشغيل مشروعين يحتاجان إصدارات مختلفة من الحزمة نفسها. يشبه vendor في Composer من جهة عزل الحزم، لكنه يتضمن أيضاً بيئة تنفيذ للأوامر.
+إذا تعطّل برنامج مستندات بعد تثبيت مكتبة لمشروع آخر، أعد التجربة في بيئة جديدة. وجود ملف يصف التبعيات يجعل إعادة الإنشاء عملية قابلة للتكرار لدى أعضاء الفريق.
+استعمل python -m pip لضمان أن pip يعمل بالمفسر المقصود. قيمة sys.prefix تختلف عن sys.base_prefix داخل venv. تنشيط البيئة يغير ترتيب PATH في الطرفية الحالية، ويمكن الاستغناء عنه باستعمال مسار المفسر مباشرة.
+python3 -m venv .venv && .venv/bin/python example.py|True
+import sys
+
+print(sys.prefix != sys.base_prefix)
+---
+01|collections|Python Engineering|Lists, Dictionaries & Sets|اختر بنية بيانات تحافظ على ترتيب الرفض وتكشف تكرار المعرفات.|https://docs.python.org/3/tutorial/datastructures.html
+القائمة List تحفظ ترتيب العناصر وتسمح بالتكرار. القاموس Dictionary يربط مفتاحاً بقيمة. المجموعة Set تحتفظ بعناصر فريدة وتتيح اختبار العضوية مباشرة. في التطبيق قد تستخدم البنى الثلاث في خطوة واحدة.
+تتلقى شركة شحن صفوفاً مكررة من ملف تصدير. تحفظ المجموعة معرفات الشحنات المقبولة، وتحتفظ القائمة بأرقام الأسطر المكررة لأغراض المراجعة.
+حدّد هل يفوز أول سجل أم آخر سجل في حالة التكرار. المثال يقبل الأول. تسمح قائمة الرفض بتتبع المصدر وتحتفظ بترتيب ظهور الأخطاء في الملف.
+python3 example.py|({'A': 100, 'B': 300}, [2])
+def reconcile(rows: list[tuple[str, int]]) -> tuple[dict, list]:
+    accepted = {}
+    duplicates = []
+    for line, (identifier, cents) in enumerate(rows, start=1):
+        if identifier in accepted:
+            duplicates.append(line)
+            continue
+        accepted[identifier] = cents
+    return accepted, duplicates
+
+print(reconcile([("A", 100), ("A", 200), ("B", 300)]))
+---
+01|file-json|Python Engineering|Files & JSON Contracts|اقرأ ملف JSON بترميز معروف وميّز فشل القراءة عن فشل البيانات.|https://docs.python.org/3/tutorial/inputoutput.html
+JSON صيغة لتبادل البيانات بين الأنظمة. تفتح with مورداً ضمن نطاق وتضمن استدعاء آلية إغلاقه عند الخروج. تحدد encoding قاعدة تحويل البايتات إلى نص حتى لا تعتمد على إعدادات النظام المحلي.
+تستورد أداة فواتير إعدادات التصدير من فريق محاسبة. إذا غاب الملف يحتاج المشغّل إلى معالجة مختلفة عن حالة وجود ملف صالح تركيبياً يحمل اسم عملة فارغاً.
+استخدم pathlib لإنشاء المسار وjson.load لتحويل النص إلى قيمة Python. تحقّق من نوع الجذر قبل أخذ المفاتيح. في التطبيق الحقيقي اعرض أسماء الحقول المعيبة عبر رسالة دون طباعة إعدادات قد تتضمن معلومات خاصة.
+python3 example.py|EUR
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+def currency_from(path: Path) -> str:
+    with path.open(encoding="utf-8") as source:
+        payload = json.load(source)
+    if not isinstance(payload, dict) or payload.get("currency") not in ("EUR", "USD"):
+        raise ValueError("Unsupported currency")
+    return payload["currency"]
+
+with TemporaryDirectory() as directory:
+    path = Path(directory) / "settings.json"
+    path.write_text('{"currency":"EUR"}', encoding="utf-8")
+    print(currency_from(path))
+---
+01|exceptions|Python Engineering|Exceptions & Error Boundaries|حوّل خطأ إدخال متوقعاً إلى رسالة مجال أعمال مفهومة.|https://docs.python.org/3/tutorial/errors.html
+Exception قيمة تشير إلى أن المسار الحالي عجز عن إكمال عقده. تسلسل الاستثناءات يحفظ سبب الفشل منخفض المستوى، بينما يمكن لطبقة الواجهة التعامل مع صنف واحد يمثل خطأ المجال.
+قد يكتب المستخدم حرفاً داخل خانة عدد المستندات. يحتاج تطبيق الفوترة إلى تحديد الحقل قبل بدء العمل، ويسجل سبب فشل داخلي عند التشخيص في بيئة التطوير.
+ضيّق مساحة try حول تحويل القيمة فقط. تعالج طبقة الإدخال ValueError، ثم تتحقق دالة المجال من مجال القيم. تجنّب معالجة كل الاستثناءات في دالة التحويل حتى تبقى أخطاء التنفيذ قابلة للاكتشاف.
+python3 example.py|Document count must be an integer
+class InvalidDocumentCount(ValueError):
+    pass
+
+def parse_count(value: str) -> int:
+    try:
+        count = int(value)
+    except ValueError as error:
+        raise InvalidDocumentCount("Document count must be an integer") from error
+    if count < 0:
+        raise InvalidDocumentCount("Document count cannot be negative")
+    return count
+
+assert parse_count("7") == 7
+try:
+    parse_count("seven")
+except InvalidDocumentCount as error:
+    print(error)
+---
+02|http-contract|FastAPI & Backend Engineering|HTTP Response Contracts|صمّم عقداً يميز المستند الموجود عن المعرف المفقود.|https://fastapi.tiangolo.com/tutorial/handling-errors/
+عقد HTTP يحدد أثر الطلب وشكل النتيجة ورمز الحالة. GET عملية قراءة، ويعبّر 404 عن غياب المورد ضمن نطاق الصلاحيات. يستطيع العميل معالجة الحالة قبل محاولة تفسير JSON.
+إذا بحث موظف عن ملف مفقود، يعرض التطبيق رسالة قابلة للفهم. أما أعطال قاعدة البيانات فتحتاج مسار فشل مختلفاً كي يتمكن المشغّل من رؤيتها. إعادة كل الحالات برمز نجاح تجعل المراقبة والعملاء أقل دقة.
+ابدأ بمنطق يعيد رمزاً وحمولة متوقعة، ثم استبدل طبقة التوصيل بمسار FastAPI. في المسار استعمل HTTPException للحالة 404، واضبط response_model لنتيجة النجاح. المثال يختبر العقد بمعزل عن شبكة أو قاعدة بيانات.
+python3 example.py|404
+DOCUMENTS = {"D-1": {"title": "Shipping terms"}}
+
+def get_document(document_id: str) -> tuple[int, dict]:
+    document = DOCUMENTS.get(document_id)
+    if document is None:
+        return 404, {"detail": "Document not found"}
+    return 200, document
+
+assert get_document("D-1")[0] == 200
+print(get_document("D-2")[0])
+---
+02|fastapi-testing|FastAPI & Backend Engineering|FastAPI & Pydantic Request Testing|ابن نقطة HTTP واختبر عقد إدخالها دون فتح منفذ شبكة.|https://fastapi.tiangolo.com/tutorial/testing/
+FastAPI يربط مسار HTTP بدالة. نموذج Pydantic يعرّف أنواع الحقول والقيود التي يجب أن تتحقق قبل دخول الدالة. TestClient يستدعي التطبيق عبر واجهة ASGI محلياً ويعيد استجابة تصلح للتأكيد في الاختبار.
+تحتاج خدمة أرشفة إلى تسجيل بيانات مستندات قصيرة. يمكن للعميل عرض مساعدة عند إدخال عنوان فارغ استناداً إلى خطأ التحقق. يستطيع اختبار المسار إثبات أن الدالة تُستدعى وفق العقد المعلن.
+أنشئ venv وثبّت التبعيات المحددة. عرّف نموذج الطلب بالمفتاح title وقيد طول. تحقّق من الحالة 201 ومن أن الخرج يضم العنوان، ثم اختبر قيمة فارغة لتتأكد من استجابة 422. يخزّن المثال نتيجة الطلب في الاستجابة فقط.
+python3 example.py|201
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import BaseModel, Field
+
+app = FastAPI()
+
+class DocumentInput(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+
+@app.post("/documents", status_code=201, response_model=DocumentInput)
+def create_document(payload: DocumentInput) -> DocumentInput:
+    return payload
+
+if __name__ == "__main__":
+    with TestClient(app) as client:
+        response = client.post("/documents", json={"title": "Shipping terms"})
+        assert response.json() == {"title": "Shipping terms"}
+        assert client.post("/documents", json={"title": ""}).status_code == 422
+        print(response.status_code)
+---
+03|structured-output|LLM Engineering|Structured Output Validation|تحقق من مخرجات نموذج قبل استخدامها في منطق العمل.|https://docs.python.org/3/library/json.html
+Structured Output قيمة تنتظرها برمجياً وفق عقد حقول وأنواع محددة. نجاح قراءة JSON يضمن صحة التركيب فحسب، لذلك يلزم التحقق من المعنى والنطاق قبل التأثير على بيانات الشركة.
+قد يولد النموذج قيمة urgency لنقل تذكرة إلى قائمة الأولويات. تحقق من الخيارات في التطبيق، واضبط خيار المراجعة اليدوية عند التعذّر. أبقِ صلاحية النقل قراراً مستقلاً عن النص المولد.
+ابدأ بناتج ثابت حتى تستطيع إعادة اختبار السلوك. حوّل النص إلى قاموس وتأكد من نوع الجذر ومن القيم المقبولة. استخدم اختباراً لكل شكل غير صالح، وافصل أخطاء المزوّد عن أخطاء المخطط إذا أضفت اتصالاً فعلياً.
+python3 example.py|normal
+import json
+
+def read_priority(raw: str) -> str:
+    result = json.loads(raw)
+    if isinstance(result, dict) and result.get("priority") in ("normal", "urgent"):
+        return result["priority"]
+    raise ValueError("Invalid priority")
+
+print(read_priority('{"priority": "normal"}'))
+---
+04|invoice-csv|Document Processing|Invoice CSV Normalization|حوّل صفوف الفواتير إلى مخطط داخلي مع وحدة صريحة للمبلغ.|https://docs.python.org/3/library/csv.html
+Normalization توحيد شكل البيانات كي تتوقع الخطوات اللاحقة أسماء الحقول ووحداتها. قيمة 12,50 في ملف ألماني تحتوي فاصلة عشرية، بينما الفاصلة في بعض الملفات فاصل للحقول.
+في المحاسبة يجب أن يؤدي إدخال صف معيب إلى مراجعة واضحة مع رقم الصف. سجّل اسم المصدر مع النتيجة في تشغيل متعدد الملفات كي تتمكن من الرجوع إلى الأصل دون تخمين.
+استعمل DictReader بفاصل معلن وDecimal للتمثيل العشري. المثال يعالج عينة بفاصل منقوطة. في مصدر مختلط لا تستبدل الفواصل قبل معرفة قواعد الآلاف والعلامات العشرية لكل مصدر.
+python3 example.py|1250
+import csv
+from decimal import Decimal
+from io import StringIO
+
+source = StringIO("invoice;amount\nA-7;12,50\n")
+row = next(csv.DictReader(source, delimiter=";"))
+amount = Decimal(row["amount"].replace(",", "."))
+cents = amount * 100
+if not cents.is_finite() or cents != cents.to_integral_value():
+    raise ValueError("Expected whole cents")
+print(int(cents))
+---
+05|vector-baseline|Embeddings & Vector Databases|Vector Search Baseline|رتّب مرشحين ثم اختبر أثر عزل بيانات كل عميل.|https://github.com/pgvector/pgvector
+Embedding قائمة أرقام يصدرها نموذج مدرّب حين يمثل نصاً. ترتيب المرشحين يعتمد على توافق تمثيل السؤال والمستند ومقياس القرب. الفهرس التقريبي يختصر وقت البحث على حساب احتمال تفويت بعض النتائج.
+في دليل سياسات مشترك قد تكون سياسة شركة أخرى أقرب إلى صياغة السؤال من سياسة العميل الحالي. طبّق حدود الوصول كجزء من الاسترجاع، واختبر غياب المرشح غير المصرح به من مجموعة النتائج.
+جرّب متجهات يدوية مستقلة عن نموذج خارجي. اضرب القيم المتقابلة واجمعها لترتيب هذه العينة فقط. في pgvector اختر مقياساً متوافقاً مع النموذج، وقارن النتائج بفحص دقيق قبل تفعيل الفهرس التقريبي.
+python3 example.py|D-2
+def similarity(left: tuple, right: tuple) -> float:
+    if len(left) != len(right):
+        raise ValueError("Vector dimensions differ")
+    return sum(a * b for a, b in zip(left, right))
+
+vectors = [
+    ("D-1", "other", (1.0, 0.0)),
+    ("D-2", "office", (0.8, 0.2)),
+    ("D-3", "office", (0.3, 0.7)),
+]
+query = (1.0, 0.0)
+ranked = sorted(
+    (row for row in vectors if row[1] == "office"),
+    key=lambda row: similarity(row[2], query),
+    reverse=True,
+)
+print(ranked[0][0])
+---
+06|grounding|Basic & Advanced RAG|Grounded Answers & Abstention|أعد إجابة مع مرجع معروف أو ارفض الإجابة عند غياب الدليل.|https://docs.python.org/3/library/stdtypes.html
+RAG يضم مواد مسترجعة من مستندات إلى سياق توليد الإجابة. وجود مقتطف لا يكفي لإثبات الاستنتاج، لذلك يحتفظ المسار بهوية المقتطف ويختبر دعم الادعاء في التقييم.
+إذا سأل عامل دعم عن مدة ضمان منتج غير مفهرس، يفيد الامتناع عن الإجابة في منع وعد خاطئ. صمّم نموذج إجابة يستطيع تمثيل غياب الدليل.
+تستعمل العينة بحثاً نصياً دقيقاً وتعيد المقتطف كما هو. بعد دمج المولد، ارفض مراجع لم ترد في سياق الطلب، وقيّم مطابقة كل ادعاء لمضمونه. اختبار معرف صحيح وحده يسمح باستشهاد يشير إلى صفحة حقيقية دون أن تدعم الكلام.
+python3 example.py|('Returns within 14 days', 'P-2')
+from __future__ import annotations
+
+chunks = {"P-2": "Returns within 14 days"}
+
+def answer(keyword: str) -> tuple[str, str | None]:
+    for identifier, text in chunks.items():
+        if keyword.casefold() in text.casefold():
+            return text, identifier
+    return "Insufficient evidence", None
+
+assert answer("warranty")[1] is None
+print(answer("returns"))
+---
+07|workflow-state|AI Workflows & Automation|Workflow State Transitions|مثّل مراجعة الفاتورة كمراحل ذات انتقالات صريحة.|https://docs.python.org/3/library/enum.html
+Workflow سلسلة خطوات لها حالة تشرح ما تحقق وما الذي يُسمح بفعله بعده. عملية اعتماد فاتورة تملك قواعد يمكن تمثيلها بجدول انتقالات، ما يوفر أساساً واضحاً للاختبار والاستئناف.
+تصل فاتورة من صندوق بريد مشترك، ثم يراجع موظف معلوماتها قبل قبولها. لو توقفت العملية عند بُعد الاستخراج، تحفظ حالة pending_review لتستأنف منها.
+عبّر عن الخطوة بمفتاح يضم الحالة والحدث. عند حفظ الحالة في قاعدة بيانات، تحقق من الحالة المتوقعة داخل عملية التحديث كي لا ينجح قراران متعارضان. ضع تنفيذ الأثر الخارجي خلف خطوة ذات معرف ثابت.
+python3 example.py|accepted
+TRANSITIONS = {
+    ("received", "extract"): "pending_review",
+    ("pending_review", "approve"): "accepted",
+    ("pending_review", "reject"): "rejected",
+}
+
+def advance(state: str, event: str) -> str:
+    try:
+        return TRANSITIONS[state, event]
+    except KeyError as error:
+        raise ValueError("Invalid transition") from error
+
+print(advance(advance("received", "extract"), "approve"))
+---
+08|agent-tools|AI Agents & LangGraph|Bounded Tool Dispatch|افصل اقتراح النموذج عن تنفيذ أداة قراءة مسموحة.|https://docs.python.org/3/tutorial/datastructures.html
+Agent يدير مساراً يعتمد على مخرجات النموذج لاختيار الخطوة التالية. Tool Dispatch هو استدعاء وظيفة يختارها التطبيق من مجموعة مُصرّح بها، بعد التحقق من اسمها ومدخلاتها وحقوق المستخدم.
+يمكن لمساعد مكتب قراءة حالة الشحنة بمُعرّف، ثم إظهارها للموظف. نفّذ خطوة القراءة وفق سياق الجلسة. إذا احتجت تعديلات لاحقاً، اجعل تنفيذها يتطلب قراراً منفصلاً واعتماداً صريحاً.
+جرّب اقتراحاً ثابتاً يحاكي النموذج. مرّر معرفات المستندات المتاحة من التطبيق ضمن سياق موثوق. قيّد عدد الاستدعاءات كلما سمح التطبيق بتكرار خطوات الاختيار.
+python3 example.py|ready
+def dispatch(tool: str, document: str, visible: dict[str, str]) -> str:
+    if tool != "lookup_status":
+        raise ValueError("Unknown tool")
+    if document not in visible:
+        raise LookupError("Document unavailable")
+    return visible[document]
+
+print(dispatch("lookup_status", "D-1", {"D-1": "ready"}))
+---
+09|mcp-boundaries|MCP & External Integrations|MCP Resources and Tools|حدّد ما يعرضه خادم MCP إلى التطبيق المضيف.|https://modelcontextprotocol.io/specification/latest
+MCP بروتوكول يربط تطبيقاً مضيفاً بخوادم تقدم سياقاً وقدرات. يتيح الخادم Resources للوصول إلى سياق ويعرض Tools لتنفيذ وظائف ويقدم Prompts كقوالب تفاعل. المستخدم والتطبيق يحددان سلطة التنفيذ.
+خادم دليل الموظفين يستطيع عرض سياسة منشورة كمورد، وتقديم أداة للبحث وفق صلاحيات المتصل. يُحوّل التطبيق فسخ الاتصال أو رفض الإذن إلى حالة واضحة مع إبقاء قدم الشبكة منفصلة عن منطق الأعمال.
+تحقق مبدئياً من ربط نتيجة JSON-RPC بطلبها. العينة تعرض اختبار عقد رسالة محلية. عند استخدام SDK الفعلي، أضف اختبار تكامل يربط عميلاً وخادماً ويفحص القدرات والرفض عبر النقل المختار.
+python3 example.py|7
+def result_for(reply: dict, expected_id: int) -> object:
+    if reply.get("jsonrpc") != "2.0" or reply.get("id") != expected_id:
+        raise ValueError("Response does not match request")
+    if "error" in reply:
+        raise RuntimeError("RPC call failed")
+    return reply["result"]
+
+print(result_for({"jsonrpc": "2.0", "id": 41, "result": 7}, 41))
+---
+10|recall|AI Evaluation & Testing|Retrieval Recall at K|احسب حصة الأدلة المطلوبة التي ظهرت في أول K نتائج.|https://docs.python.org/3/library/stdtypes.html#set-types-set-frozenset
+Recall@K يقيس تغطية الأدلة المطلوبة داخل أول K نتائج لسؤال. Precision@K ينظر إلى نسبة النتائج المفيدة ضمن النتائج المعروضة. يمكن أن يرتفع الأول مع زيادة K بينما يزداد الحمل على المولد.
+قبل تغيير تقطيع وثائق الموارد البشرية، اعتمد مجموعة أسئلة ذات معرفات أدلة مرجعية. احتفظ بنسخة ثابتة منها وقارن الإصدارين على الأسئلة نفسها.
+اجعل المقياس واضحاً للحالات التي لا تملك دليلاً مرجعياً. تستبعد العينة هذه الحالات من حساب التغطية. قس حالات الامتناع في مجموعة منفصلة كي تعكس العلامة ما يهم المستخدم فعلاً.
+python3 example.py|0.5
+def recall_at_k(ranked: list[str], relevant: set[str], k: int) -> float:
+    if k < 1 or not relevant:
+        raise ValueError("Positive k and relevant evidence required")
+    return len(set(ranked[:k]) & relevant) / len(relevant)
+
+print(recall_at_k(["P-1", "P-7", "P-5"], {"P-1", "P-5"}, 2))
+---
+11|telemetry|Production AI, LLMOps & Security|Privacy-Aware Telemetry|سجّل زمن الخدمة وحالتها بقائمة حقول تشغيل صريحة.|https://docs.python.org/3/library/time.html#time.perf_counter
+Telemetry بيانات تشغيلية تُستخدم لفهم أداء خدمة ومكان العطل. يكفي أحياناً تسجيل زمن الخطوة ورمز النتيجة ومعرف الطلب للتشخيص، مع استبعاد نص المستخدم والمخرجات من الحدث.
+في خدمة بحث داخلية، سجّل قياس زمن الاسترجاع كي تميز بطء المحرك عن بطء التوليد. قد تحتوي الاستعلامات على أرقام عقود أو أسماء، لذلك يفيد تصميم مخطط الحدث على أساس الحقول المسموحة.
+تستعمل الدالة perf_counter لقياس مدة من ساعة رتيبة. اجمع القيم في نظام المراقبة على أساس اسم العملية وحالتها، واستخدم معرف الطلب للربط بين أحداث طلب واحد.
+python3 example.py|retrieval
+from time import perf_counter
+
+def observation(start: float, success: bool) -> dict:
+    return {
+        "operation": "retrieval",
+        "duration_ms": round((perf_counter() - start) * 1000),
+        "status": "ok" if success else "failed",
+    }
+
+event = observation(perf_counter(), True)
+assert event["duration_ms"] >= 0
+print(event["operation"])
+---
+12|tenancy|Enterprise AI Engineering|Tenant-Scoped Repositories|اختبر عزل السجلات حتى عند تطابق معرف المستند بين عميلين.|https://docs.python.org/3/tutorial/datastructures.html
+Tenant نطاق عميل داخل خدمة مشتركة. قد يشترك العملاء في جداول وخوادم التنفيذ بينما تبقى صلاحياتهم وبياناتهم منفصلة. يتبع معرف النطاق جميع الطبقات التي تقرأ أو تحفظ أو تخزن نتيجة مؤقتة.
+إذا احتفظ مزود SaaS بعرض أسعار لكل شركة، فمفتاح مخبأ يعتمد على رقم العرض فقط يعرض بيانات خاطئة عند تطابق الرقم. أضف هوية العميل الموثقة إلى عملية القراءة والمفتاح.
+يستعمل المثال مفتاحاً مركباً في قاموس. في PostgreSQL ضع النطاق ضمن القيود والاستعلامات، واختبر كل طريق قراءة بما فيها الخلفية والمرفقات. استخرج النطاق من جلسة موثقة.
+python3 example.py|Office terms
+from __future__ import annotations
+
+documents = {
+    ("office", "D-1"): "Office terms",
+    ("warehouse", "D-1"): "Warehouse terms",
+}
+
+def read_document(tenant: str, document_id: str) -> str | None:
+    return documents.get((tenant, document_id))
+
+assert read_document("unknown", "D-1") is None
+print(read_document("office", "D-1"))
