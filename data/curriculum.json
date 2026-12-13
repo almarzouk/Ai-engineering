@@ -842,6 +842,220 @@
       "answer": "لعزل الحالة بين الاختبارات وتمكين فتح اتصال ثانٍ إلى نفس البيانات خلال الاختبار الواحد."
     },
     {
+      "id": "sqlite-transactions",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/sqlite-transactions.html",
+      "title": "Atomic Document Registration",
+      "objective": "احفظ سجل المستند وسجل الحدث في معاملة واحدة واختبر التراجع عند الفشل.",
+      "concept": "الذرّية Atomicity تعني أن نجاح المعاملة يثبت عملياتها معاً. إذا فشلت كتابة حدث التسجيل بعد كتابة المستند، يعيد rollback الملف إلى حالته السابقة. اعزل قراءة نتائج الكتابة غير الملتزمة باستعمال اتصال مراقبة منفصل. تختلف تفاصيل بدء المعاملة حسب إصدار Python وإعداد الاتصال، لذلك يعلن المختبر حدها صراحة.",
+      "use": "عند تسجيل وثيقة إدارية، يحتاج قسم العمليات إلى حدث يصف من سجّلها ومتى. لو أُعلن نجاح تسجيل المستند بينما يفشل القيد الداخلي، تُصبح التقارير ناقصة. عندما يقع الأثر على نظام خارجي استخدم سجلاً محلياً للحدث يعالجه عامل لاحق كي تبقى حدود معاملة SQLite قصيرة.",
+      "practice": "استعمل isolation_level=None مع BEGIN صريحة. ضع INSERT للمستند وINSERT لحدثه في نفس الاتصال. استعمل معرّف حدث مكرراً عمداً في الاختبار الثاني كي يفشل الإدخال الثاني بالفعل. افتح اتصال قراءة جديداً وأكّد بقاء صف واحد فقط في كل جدول.",
+      "reference": "https://docs.python.org/3/library/sqlite3.html#transaction-control",
+      "command": "python3 example.py",
+      "output": "1 document, 1 event",
+      "code": "from contextlib import closing\nfrom pathlib import Path\nimport sqlite3\nfrom tempfile import TemporaryDirectory\n\ndef register(path: Path, document_id: str, event_id: str) -> None:\n    with closing(sqlite3.connect(path, isolation_level=None)) as connection, connection:\n        connection.execute(\"BEGIN\")\n        connection.execute(\"INSERT INTO documents VALUES (?)\", (document_id,))\n        connection.execute(\"INSERT INTO events VALUES (?, ?)\", (event_id, document_id))\n\nif __name__ == \"__main__\":\n    with TemporaryDirectory() as directory:\n        path = Path(directory) / \"documents.db\"\n        with closing(sqlite3.connect(path)) as setup:\n            setup.executescript(\n                \"CREATE TABLE documents (id TEXT PRIMARY KEY NOT NULL);\"\n                \"CREATE TABLE events (id TEXT PRIMARY KEY NOT NULL, document_id TEXT NOT NULL);\"\n            )\n\n        register(path, \"D-1\", \"E-1\")\n        try:\n            register(path, \"D-2\", \"E-1\")\n        except sqlite3.IntegrityError:\n            pass\n        else:\n            raise AssertionError(\"Expected duplicate event rejection\")\n\n        with closing(sqlite3.connect(path)) as connection:\n            documents = connection.execute(\"SELECT id FROM documents\").fetchall()\n            events = connection.execute(\"SELECT id, document_id FROM events\").fetchall()\n        assert documents == [(\"D-1\",)]\n        assert events == [(\"E-1\", \"D-1\")]\n        print(f\"{len(documents)} document, {len(events)} event\")\n",
+      "example": "examples/sqlite-transactions/example.py",
+      "prerequisites": [
+        "document-http-api"
+      ],
+      "exercises": [
+        {
+          "id": "sqlite-transactions-1",
+          "prompt": "استبدل حدث التسجيل الثاني بـ E-2. تأكد من تسجيل مستندين وحدثين في اتصال القراءة."
+        },
+        {
+          "id": "sqlite-transactions-2",
+          "prompt": "أبقِ E-1 مكرراً وتحقق من غياب D-2 بالاسم بعد معالجة الاستثناء."
+        },
+        {
+          "id": "sqlite-transactions-3",
+          "prompt": "في قاعدة جديدة، اختبر فشل إدخال المستند الأول في معاملة وحاول إدخال حدث مختلف. أكّد أن الأحداث لا تضم الحدث الجديد."
+        }
+      ],
+      "mistake": "إذا بقي D-2 بعد فشل E-1 فراجع حدود المعاملة، وخصوصاً وجود commit بين العمليتين أو خروج الاستثناء بعد كتلة الاتصال. افحص الصفوف من اتصال جديد كي لا تقيس نتائج مؤقتة.",
+      "comparison": "استعمال اتصالين مستقلين للكتابتين يعرض العملية للنجاح الجزئي. جمعهما في معاملة يحمي القيد المحلي. يمكن إضافة عامل تسليم منفصل للحدث إذا احتجت نشره إلى نظام بعيد.",
+      "solutions": [
+        "مرّر E-2 للاستدعاء الثاني واحذف مسار توقع الاستثناء لهذه الحالة. افحص D-1 وD-2 ثم E-1 وE-2 بقائمة مرتبة.",
+        "أضف استعلام SELECT id FROM documents WHERE id = ? مع (\"D-2\",) وتحقق من fetchone() is None بعد الخروج من معاملة الفشل.",
+        "سجّل D-1 ثم حاول تسجيل D-1 مع E-2 واعترض IntegrityError. اقرأ جدول الأحداث وتأكد أن معرّف E-2 غائب."
+      ],
+      "quiz": [
+        {
+          "label": "ما الذي يحدث لإدخال D-2 إذا فشل إدخال E-1 المكرر؟",
+          "good": "تتراجع المعاملة ويغيب D-2",
+          "wrong": [
+            "يبقى D-2 دون حدث",
+            "يُحذف E-1 الأصلي"
+          ],
+          "explanation": "الاستثناء يغادر كتلة المعاملة ويؤدي إلى التراجع. القيد الفريد يحمي الصف الأول والتراجع يحذف آثار المحاولة الثانية فقط."
+        },
+        {
+          "label": "لماذا يفتح الاختبار اتصالاً جديداً؟",
+          "good": "لقراءة ما استقر بعد انتهاء المعاملة",
+          "wrong": [
+            "لرفع حد طول المعرّف",
+            "لإعادة المحاولة تلقائياً"
+          ],
+          "explanation": "القارئ الجديد يقيس النتيجة بعد خروج الكاتب؛ لا يعدّل حدود البيانات ولا يعيد تنفيذ العملية."
+        },
+        {
+          "label": "ما المكان المناسب لطلب HTTP بطيء إلى مزوّد خارجي؟",
+          "good": "خارج المعاملة المحلية مع سجل تسليم عند الحاجة",
+          "wrong": [
+            "بين كل INSERT وcommit داخل المعاملة",
+            "داخل CREATE TABLE"
+          ],
+          "explanation": "الانتظار يطيل المعاملة ولا يستطيع SQLite التراجع عن أثر الطلب الخارجي. يتولى عامل لاحق تسليم سجل محلي."
+        }
+      ],
+      "solution": "اقرأ محتوى الجدولين من اتصال جديد فور كل محاولة وتحقق من القيم لا من العدد فقط.",
+      "question": "متى تربط كتابة حدث بكتابة المستند؟",
+      "answer": "عندما تفرض قاعدة العمل تسجيلهما معاً ويقع الاثنان ضمن مخزن يدعم المعاملة ذاتها."
+    },
+    {
+      "id": "document-pagination",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/document-pagination.html",
+      "title": "Filtered Document Pagination",
+      "objective": "اكتب استعلاماً يقبل تصفية حالة المستند ويعيد صفحة مرتبة عبر مؤشر متابعة ثابت.",
+      "concept": "Cursor Pagination تنقل الحد الذي توقفت عنده الصفحة إلى الطلب التالي. في العينة المفتاح العددي id فريد وصاعد، لذلك يعتمد شرط القراءة على id أكبر من المؤشر مع ORDER BY مماثل. تُقرأ نتيجة إضافية لتحديد هل توجد صفحة أخرى. يظل بروتوكول القائمة مفهوماً عندما تضاف ملفات جديدة بين الطلبات.",
+      "use": "تعرض واجهة المراجعة المستندات الجاهزة فقط. إذا اكتمل ملف جديد أثناء التصفح قد يظهر لاحقاً ما دام موقعه بعد حد القراءة. يحتاج التصدير الذي يطالب بصورة ثابتة إلى قيد إضافي مثل تثبيت الحد الأعلى للمعرّفات أو قراءة لقطة متسقة. يختار التطبيق الضمان حسب حاجة المستخدم.",
+      "practice": "نفّذ التصفية قبل LIMIT كي تحسب حد الصفحة من المرشحين الصحيحين. جرّب صفاً غير جاهز بين معرّفين جاهزين وتأكد من تخطيه. ضع حداً أعلى لحجم الصفحة. في قاعدة مكتظة جرّب فهرساً لعمودي state وid ثم افحص خطة الاستعلام قبل اعتماده.",
+      "reference": "https://docs.python.org/3/library/sqlite3.html",
+      "command": "python3 example.py",
+      "output": "[1, 3] [4] None",
+      "code": "from contextlib import closing\nimport sqlite3\n\ndef page_ids(connection, state, *, after=0, size=2):\n    if state not in {\"ready\", \"pending\"} or after < 0 or not 1 <= size <= 100:\n        raise ValueError(\"Invalid page filter\")\n    rows = connection.execute(\n        \"SELECT id FROM documents WHERE state = ? AND id > ? ORDER BY id LIMIT ?\",\n        (state, after, size + 1),\n    ).fetchall()\n    ids = [row[0] for row in rows[:size]]\n    return ids, ids[-1] if len(rows) > size else None\n\nif __name__ == \"__main__\":\n    with closing(sqlite3.connect(\":memory:\")) as connection:\n        connection.execute(\"CREATE TABLE documents (id INTEGER PRIMARY KEY, state TEXT NOT NULL)\")\n        connection.executemany(\"INSERT INTO documents VALUES (?, ?)\", [\n            (1, \"ready\"), (2, \"pending\"), (3, \"ready\"), (4, \"ready\"),\n        ])\n        first, cursor = page_ids(connection, \"ready\")\n        second, end = page_ids(connection, \"ready\", after=cursor)\n        assert cursor == 3 and end is None\n        assert page_ids(connection, \"pending\") == ([2], None)\n        assert page_ids(connection, \"ready\", after=4) == ([], None)\n        print(first, second, end)\n",
+      "example": "examples/document-pagination/example.py",
+      "prerequisites": [
+        "sqlite-transactions"
+      ],
+      "exercises": [
+        {
+          "id": "document-pagination-1",
+          "prompt": "اطلب صفحة بحجم 1. يجب أن تعيد [1] ومؤشر 1 للحالة ready."
+        },
+        {
+          "id": "document-pagination-2",
+          "prompt": "تابع بالمؤشر 1 وحجم 1. يجب أن تحصل على [3] ومؤشر 3."
+        },
+        {
+          "id": "document-pagination-3",
+          "prompt": "أدرج مستنداً جاهزاً بمعرّف 5 بعد الصفحة الأولى. تابع وتحقق من ظهور 4 و5 في الصفحة الثانية دون تكرار 1 أو 3."
+        }
+      ],
+      "mistake": "إذا عادت أول صفحة مرة أخرى، افحص أن العميل يرسل المؤشر وأن الاستعلام يستعمل id > after. الشرط الأكبر أو المساوي يكرّر آخر صف.",
+      "comparison": "الاستعلام بلا ORDER BY لا يعطي عقد ترتيب. الترتيب بمفتاح فريد مع شرط متابعة يمنع إعادة الصف الحدّي. لأعمدة غير فريدة استعمل مركباً ينتهي بالمعرف.",
+      "solutions": [
+        "استعمل assert page_ids(connection, \"ready\", size=1) == ([1], 1).",
+        "استعمل assert page_ids(connection, \"ready\", after=1, size=1) == ([3], 3). الصف 2 حالته pending.",
+        "بعد قراءة الصفحة الأولى نفّذ INSERT للصف (5, \"ready\"). اقرأ بعد cursor=3 وأكّد أن الجواب ([4, 5], None)."
+      ],
+      "quiz": [
+        {
+          "label": "لماذا يقرأ الاستعلام size + 1؟",
+          "good": "لمعرفة هل توجد صفحة تالية",
+          "wrong": [
+            "لإرجاع صف إضافي دائماً للمستخدم",
+            "لتعويض صف معرّفه صفر"
+          ],
+          "explanation": "الصف الإضافي اختبار وجود فقط. حد العرض يبقى size ولا علاقة لذلك بمعرّف صفر."
+        },
+        {
+          "label": "ماذا تعيد صفحة ready بعد المؤشر 4 على بيانات البداية؟",
+          "good": "قائمة فارغة ومؤشر None",
+          "wrong": [
+            "الصف 4 ثانية",
+            "الصف 2"
+          ],
+          "explanation": "الشرط الأكبر يستبعد 4 وما قبله. الصف 2 ليس جاهزاً ويقع قبل الحد أيضاً."
+        },
+        {
+          "label": "ما الشرط المهم عند ضبط المؤشر؟",
+          "good": "أن يستخدم نفس مفاتيح وترتيب الاستعلام",
+          "wrong": [
+            "أن يساوي عدد كل الصفوف",
+            "أن يحتوي عناوين المستندات كاملة"
+          ],
+          "explanation": "المؤشر يصف موضعاً في الترتيب. العدد وحده لا يحدد الهوية، وعناوين المستندات زائدة عن عقد المثال."
+        }
+      ],
+      "solution": "مرّر حداً راجعاً من API وتوقع نتيجة فارغة ومؤشراً None بعد آخر معرف.",
+      "question": "كيف تحفظ ترتيباً قابلاً للمتابعة إذا كانت قيم الترتيب متعادلة؟",
+      "answer": "أضف مفتاحاً فريداً فاصلاً مثل id واحفظ قيمتي الترتيب في المؤشر وفي شرط متابعة القراءة."
+    },
+    {
+      "id": "http-error-envelope",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/http-error-envelope.html",
+      "title": "FastAPI Error Response Contracts",
+      "objective": "وحّد شكل أخطاء المجال وأخطاء التحقق مع الاحتفاظ بدلالة رمز HTTP.",
+      "concept": "Error Envelope شكل JSON ثابت مثل error.code وerror.message يتيح للعملاء التعامل مع الأخطاء حسب رمز مستقر ومقروء آلياً. يحمل رمز HTTP المعنى العام. يعالج استثناء التحقق قبل دخول دالة المسار، لذلك يحتاج عقد الأخطاء إلى ربط مسار التحقق مع استثناء المجال عند حدود التطبيق.",
+      "use": "عند البحث في فهرس المستندات يمكن لواجهة الموظف أن تعرض إجراءً مختلفاً إذا كان المدخل غير صالح أو كان المستند غائباً. يتغير نص الرسالة حسب اللغة بينما يبقى رمز الخطأ صالحاً لاستخدام الواجهة والاختبارات.",
+      "practice": "اختبر 404 لطلب معرف موجب غير موجود و422 لمحاولة استعمال نص حيث يشترط التطبيق عدداً. احتفظ برسائل محددة مسبقاً كي لا تمرّر النص الخام للطلب أو تفاصيل داخلية. تختبر العينة أن نجاح القراءة يبقى قائماً بعد إضافة المعالجات.",
+      "reference": "https://fastapi.tiangolo.com/tutorial/handling-errors/",
+      "command": "python3 example.py",
+      "output": "document_not_found invalid_request",
+      "code": "from fastapi import FastAPI, Request\nfrom fastapi.exceptions import RequestValidationError\nfrom fastapi.responses import JSONResponse\nfrom fastapi.testclient import TestClient\n\nclass DocumentNotFound(Exception):\n    pass\n\ndef error_response(status: int, code: str, message: str) -> JSONResponse:\n    return JSONResponse(status_code=status, content={\n        \"error\": {\"code\": code, \"message\": message},\n    })\n\napp = FastAPI()\n\n@app.exception_handler(DocumentNotFound)\nasync def missing_document(request: Request, error: DocumentNotFound) -> JSONResponse:\n    return error_response(404, \"document_not_found\", \"Document not found\")\n\n@app.exception_handler(RequestValidationError)\nasync def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:\n    return error_response(422, \"invalid_request\", \"Check request fields\")\n\n@app.get(\"/documents/{identifier}\")\ndef get_document(identifier: int) -> dict:\n    if identifier != 1:\n        raise DocumentNotFound()\n    return {\"id\": identifier, \"title\": \"Shipping terms\"}\n\nif __name__ == \"__main__\":\n    with TestClient(app) as client:\n        assert client.get(\"/documents/1\").json()[\"title\"] == \"Shipping terms\"\n        missing = client.get(\"/documents/2\")\n        invalid = client.get(\"/documents/not-a-number\")\n        assert missing.status_code == 404 and invalid.status_code == 422\n        assert set(invalid.json()[\"error\"]) == {\"code\", \"message\"}\n        print(missing.json()[\"error\"][\"code\"], invalid.json()[\"error\"][\"code\"])\n",
+      "example": "examples/http-error-envelope/example.py",
+      "requirements": "examples/http-error-envelope/requirements.txt",
+      "prerequisites": [
+        "document-pagination"
+      ],
+      "exercises": [
+        {
+          "id": "http-error-envelope-1",
+          "prompt": "أرسل GET إلى /documents/2 وتحقق من رسالة المستند المفقود ورمز التطبيق."
+        },
+        {
+          "id": "http-error-envelope-2",
+          "prompt": "أرسل GET إلى /documents/unknown وتحقق من 422 ومفاتيح error."
+        },
+        {
+          "id": "http-error-envelope-3",
+          "prompt": "أضف خطأ مجال لمستند قيد المراجعة. اختر رمز حالة مناسباً للعقد واختبر أن 404 و422 ما زالا مستقلين."
+        }
+      ],
+      "mistake": "إذا ظهر الشكل الافتراضي detail لحالة 422 فافحص نوع الاستثناء المسجّل. RequestValidationError يخص التحقق من طلب العميل قبل دخول دالة المسار.",
+      "comparison": "إرجاع 200 مع نص خطأ يضعف دلالة HTTP. رفع استثناء مجال وتحويله عند الحدود يثبت رمز الحالة. وعقد JSON موحد يسمح للواجهة بمعالجة الرموز دون تحليل الرسائل.",
+      "solutions": [
+        "افحص response.status_code == 404، ثم response.json()[\"error\"] == {\"code\": \"document_not_found\", \"message\": \"Document not found\"}.",
+        "افحص response.status_code == 422 وأكّد أن set(response.json()[\"error\"]) == {\"code\", \"message\"} ولا يظهر النص الخام للمعرف.",
+        "أضف DocumentUnderReview واربطه مثلاً بـ 409 إذا كان العقد يرفض القراءة بسبب حالة المورد. جرّب معرّفاً لهذه الحالة وتحقق من response.json()[\"error\"][\"code\"]."
+      ],
+      "quiz": [
+        {
+          "label": "أي رمز يتوقعه العميل عند غياب مستند صحيح المعرّف؟",
+          "good": "404",
+          "wrong": [
+            "200",
+            "422"
+          ],
+          "explanation": "المعرف صحيح لكن المورد غير موجود. 200 للقراءة الناجحة و422 للمدخل غير الصالح."
+        },
+        {
+          "label": "ما الذي يرفض المعرف النصي قبل تشغيل get_document؟",
+          "good": "التحقق من نوع معامل المسار",
+          "wrong": [
+            "رفع DocumentNotFound داخل الدالة",
+            "بناء JSONResponse في مسار النجاح"
+          ],
+          "explanation": "توصيف identifier يفرض عدداً. معالج التحقق يتلقى خطأ الطلب قبل الوصول للدالة، لذلك لا تصل إلى استثناء المجال ولا استجابة النجاح."
+        },
+        {
+          "label": "لماذا نثبت error.code حتى عند ترجمة الرسالة؟",
+          "good": "كي يبقى فرع العميل مرتبطاً بعقد مستقر",
+          "wrong": [
+            "كي يتغير رمز HTTP مع كل لغة",
+            "كي نضع المدخل الخام داخل الرسالة"
+          ],
+          "explanation": "رمز التطبيق معرّف للسلوك لا للنص. يمكن ترجمة الرسالة مع حفظ معنى حالة HTTP، ولا يحتاج التعاقد إلى تضمين المدخل."
+        }
+      ],
+      "solution": "أضف معالجاً لنوع الاستثناء الجديد واختبر JSON ورمز HTTP باستعمال TestClient.",
+      "question": "لماذا تستعمل error.code بدلاً من تحليل نص الرسالة؟",
+      "answer": "رمز الخطأ عقد مستقر يستطيع العميل الاعتماد عليه عند تغيير نص الرسالة أو ترجمتها."
+    },
+    {
       "id": "structured-output",
       "stage": "03-structured-output",
       "url": "curriculum/03-structured-output/structured-output.html",
@@ -856,7 +1070,7 @@
       "code": "import json\n\ndef read_priority(raw: str) -> str:\n    result = json.loads(raw)\n    if isinstance(result, dict) and result.get(\"priority\") in (\"normal\", \"urgent\"):\n        return result[\"priority\"]\n    raise ValueError(\"Invalid priority\")\n\nprint(read_priority('{\"priority\": \"normal\"}'))\n",
       "example": "examples/structured-output/example.py",
       "prerequisites": [
-        "document-http-api"
+        "http-error-envelope"
       ],
       "exercises": [
         {

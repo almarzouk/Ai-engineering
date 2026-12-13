@@ -353,6 +353,120 @@ if __name__ == "__main__":
             assert missing.status_code == 404
         print(created.status_code, loaded.status_code, missing.status_code, invalid.status_code)
 ---
+02|sqlite-transactions|FastAPI & Backend Engineering|Atomic Document Registration|احفظ سجل المستند وسجل الحدث في معاملة واحدة واختبر التراجع عند الفشل.|https://docs.python.org/3/library/sqlite3.html#transaction-control
+الذرّية Atomicity تعني أن نجاح المعاملة يثبت عملياتها معاً. إذا فشلت كتابة حدث التسجيل بعد كتابة المستند، يعيد rollback الملف إلى حالته السابقة. اعزل قراءة نتائج الكتابة غير الملتزمة باستعمال اتصال مراقبة منفصل. تختلف تفاصيل بدء المعاملة حسب إصدار Python وإعداد الاتصال، لذلك يعلن المختبر حدها صراحة.
+عند تسجيل وثيقة إدارية، يحتاج قسم العمليات إلى حدث يصف من سجّلها ومتى. لو أُعلن نجاح تسجيل المستند بينما يفشل القيد الداخلي، تُصبح التقارير ناقصة. عندما يقع الأثر على نظام خارجي استخدم سجلاً محلياً للحدث يعالجه عامل لاحق كي تبقى حدود معاملة SQLite قصيرة.
+استعمل isolation_level=None مع BEGIN صريحة. ضع INSERT للمستند وINSERT لحدثه في نفس الاتصال. استعمل معرّف حدث مكرراً عمداً في الاختبار الثاني كي يفشل الإدخال الثاني بالفعل. افتح اتصال قراءة جديداً وأكّد بقاء صف واحد فقط في كل جدول.
+python3 example.py|1 document, 1 event
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+
+def register(path: Path, document_id: str, event_id: str) -> None:
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection, connection:
+        connection.execute("BEGIN")
+        connection.execute("INSERT INTO documents VALUES (?)", (document_id,))
+        connection.execute("INSERT INTO events VALUES (?, ?)", (event_id, document_id))
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "documents.db"
+        with closing(sqlite3.connect(path)) as setup:
+            setup.executescript(
+                "CREATE TABLE documents (id TEXT PRIMARY KEY NOT NULL);"
+                "CREATE TABLE events (id TEXT PRIMARY KEY NOT NULL, document_id TEXT NOT NULL);"
+            )
+
+        register(path, "D-1", "E-1")
+        try:
+            register(path, "D-2", "E-1")
+        except sqlite3.IntegrityError:
+            pass
+        else:
+            raise AssertionError("Expected duplicate event rejection")
+
+        with closing(sqlite3.connect(path)) as connection:
+            documents = connection.execute("SELECT id FROM documents").fetchall()
+            events = connection.execute("SELECT id, document_id FROM events").fetchall()
+        assert documents == [("D-1",)]
+        assert events == [("E-1", "D-1")]
+        print(f"{len(documents)} document, {len(events)} event")
+---
+02|document-pagination|FastAPI & Backend Engineering|Filtered Document Pagination|اكتب استعلاماً يقبل تصفية حالة المستند ويعيد صفحة مرتبة عبر مؤشر متابعة ثابت.|https://docs.python.org/3/library/sqlite3.html
+Cursor Pagination تنقل الحد الذي توقفت عنده الصفحة إلى الطلب التالي. في العينة المفتاح العددي id فريد وصاعد، لذلك يعتمد شرط القراءة على id أكبر من المؤشر مع ORDER BY مماثل. تُقرأ نتيجة إضافية لتحديد هل توجد صفحة أخرى. يظل بروتوكول القائمة مفهوماً عندما تضاف ملفات جديدة بين الطلبات.
+تعرض واجهة المراجعة المستندات الجاهزة فقط. إذا اكتمل ملف جديد أثناء التصفح قد يظهر لاحقاً ما دام موقعه بعد حد القراءة. يحتاج التصدير الذي يطالب بصورة ثابتة إلى قيد إضافي مثل تثبيت الحد الأعلى للمعرّفات أو قراءة لقطة متسقة. يختار التطبيق الضمان حسب حاجة المستخدم.
+نفّذ التصفية قبل LIMIT كي تحسب حد الصفحة من المرشحين الصحيحين. جرّب صفاً غير جاهز بين معرّفين جاهزين وتأكد من تخطيه. ضع حداً أعلى لحجم الصفحة. في قاعدة مكتظة جرّب فهرساً لعمودي state وid ثم افحص خطة الاستعلام قبل اعتماده.
+python3 example.py|[1, 3] [4] None
+from contextlib import closing
+import sqlite3
+
+def page_ids(connection, state, *, after=0, size=2):
+    if state not in {"ready", "pending"} or after < 0 or not 1 <= size <= 100:
+        raise ValueError("Invalid page filter")
+    rows = connection.execute(
+        "SELECT id FROM documents WHERE state = ? AND id > ? ORDER BY id LIMIT ?",
+        (state, after, size + 1),
+    ).fetchall()
+    ids = [row[0] for row in rows[:size]]
+    return ids, ids[-1] if len(rows) > size else None
+
+if __name__ == "__main__":
+    with closing(sqlite3.connect(":memory:")) as connection:
+        connection.execute("CREATE TABLE documents (id INTEGER PRIMARY KEY, state TEXT NOT NULL)")
+        connection.executemany("INSERT INTO documents VALUES (?, ?)", [
+            (1, "ready"), (2, "pending"), (3, "ready"), (4, "ready"),
+        ])
+        first, cursor = page_ids(connection, "ready")
+        second, end = page_ids(connection, "ready", after=cursor)
+        assert cursor == 3 and end is None
+        assert page_ids(connection, "pending") == ([2], None)
+        assert page_ids(connection, "ready", after=4) == ([], None)
+        print(first, second, end)
+---
+02|http-error-envelope|FastAPI & Backend Engineering|FastAPI Error Response Contracts|وحّد شكل أخطاء المجال وأخطاء التحقق مع الاحتفاظ بدلالة رمز HTTP.|https://fastapi.tiangolo.com/tutorial/handling-errors/
+Error Envelope شكل JSON ثابت مثل error.code وerror.message يتيح للعملاء التعامل مع الأخطاء حسب رمز مستقر ومقروء آلياً. يحمل رمز HTTP المعنى العام. يعالج استثناء التحقق قبل دخول دالة المسار، لذلك يحتاج عقد الأخطاء إلى ربط مسار التحقق مع استثناء المجال عند حدود التطبيق.
+عند البحث في فهرس المستندات يمكن لواجهة الموظف أن تعرض إجراءً مختلفاً إذا كان المدخل غير صالح أو كان المستند غائباً. يتغير نص الرسالة حسب اللغة بينما يبقى رمز الخطأ صالحاً لاستخدام الواجهة والاختبارات.
+اختبر 404 لطلب معرف موجب غير موجود و422 لمحاولة استعمال نص حيث يشترط التطبيق عدداً. احتفظ برسائل محددة مسبقاً كي لا تمرّر النص الخام للطلب أو تفاصيل داخلية. تختبر العينة أن نجاح القراءة يبقى قائماً بعد إضافة المعالجات.
+python3 example.py|document_not_found invalid_request
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
+
+class DocumentNotFound(Exception):
+    pass
+
+def error_response(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={
+        "error": {"code": code, "message": message},
+    })
+
+app = FastAPI()
+
+@app.exception_handler(DocumentNotFound)
+async def missing_document(request: Request, error: DocumentNotFound) -> JSONResponse:
+    return error_response(404, "document_not_found", "Document not found")
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
+    return error_response(422, "invalid_request", "Check request fields")
+
+@app.get("/documents/{identifier}")
+def get_document(identifier: int) -> dict:
+    if identifier != 1:
+        raise DocumentNotFound()
+    return {"id": identifier, "title": "Shipping terms"}
+
+if __name__ == "__main__":
+    with TestClient(app) as client:
+        assert client.get("/documents/1").json()["title"] == "Shipping terms"
+        missing = client.get("/documents/2")
+        invalid = client.get("/documents/not-a-number")
+        assert missing.status_code == 404 and invalid.status_code == 422
+        assert set(invalid.json()["error"]) == {"code", "message"}
+        print(missing.json()["error"]["code"], invalid.json()["error"]["code"])
+---
 03|structured-output|LLM Engineering|Structured Output Validation|تحقق من مخرجات نموذج قبل استخدامها في منطق العمل.|https://docs.python.org/3/library/json.html
 Structured Output قيمة تنتظرها برمجياً وفق عقد حقول وأنواع محددة. نجاح قراءة JSON يضمن صحة التركيب فحسب، لذلك يلزم التحقق من المعنى والنطاق قبل التأثير على بيانات الشركة.
 قد يولد النموذج قيمة urgency لنقل تذكرة إلى قائمة الأولويات. تحقق من الخيارات في التطبيق، واضبط خيار المراجعة اليدوية عند التعذّر. أبقِ صلاحية النقل قراراً مستقلاً عن النص المولد.

@@ -27,7 +27,7 @@ python3 -m unittest discover -s projects/document-hub
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install -r examples/fastapi-testing/requirements.txt -r examples/document-http-api/requirements.txt -r examples/pytest-parametrize/requirements.txt
+.venv/bin/python -m pip install -r examples/fastapi-testing/requirements.txt -r examples/document-http-api/requirements.txt -r examples/http-error-envelope/requirements.txt -r examples/pytest-parametrize/requirements.txt
 ACADEMY_EXAMPLE_PYTHON=.venv/bin/python python3 scripts/validate.py
 ```
 
