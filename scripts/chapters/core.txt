@@ -1003,6 +1003,82 @@ ranked = sorted(
 )
 print(ranked[0][0])
 ---
+05|embedding-vector-contract|Embeddings & Vector Databases|Embedding Spaces, Dimensions & Versioning|ارفض المقارنة عندما تختلف نسخة تمثيل المتجه أو أبعاده أو صلاحية أرقامه.|https://developers.openai.com/api/docs/guides/embeddings
+Embedding تمثيل رقمي مرتبط بالنموذج الذي أنشأه. البعد هو عدد عناصر المتجه، وفضاء التمثيل يحدد ما تعنيه مواقع العناصر بالنسبة لبعضها. تساوي البعد وحده لا يجعل المخرجات قابلة للمقارنة، لأن نموذجين قد ينتجان العدد نفسه من العناصر بإحداثيات ذات معان مختلفة.
+أرادت شركة تحديث نموذج تضمين نصوص سياساتها. سجّلت اسم النموذج وإصداره مع كل دفعة فهرسة، وأنشأت فهرساً جديداً قبل نقل الطلبات إليه. تجنّب خلط استعلام من الإصدار الجديد مع مستندات ممثلة بالإصدار القديم، حتى إذا تطابق حجم المتجهين.
+يحدد مختبر العقد معرف فضاء وعدداً متوقعاً من الأبعاد. يتحقق من كل متجه عند دخوله. يشمل الفحص عناصر NaN وInfinity كي لا تصل نتائج غير صالحة إلى خوارزمية الترتيب. في تطبيق فعلي سجّل أيضاً إعدادات التضمين التي تغير مخرجاته مثل نوع المهمة أو حجم المتجه المختار.
+python3 example.py|embedding contract valid
+from dataclasses import dataclass
+from math import isfinite
+
+@dataclass(frozen=True)
+class VectorSpace:
+    version: str
+    dimension: int
+
+    def validate(self, version: str, values: tuple[float, ...]) -> None:
+        if version != self.version or len(values) != self.dimension:
+            raise ValueError("Incompatible embedding space")
+        if not all(isfinite(value) for value in values):
+            raise ValueError("Embedding must contain finite values")
+
+if __name__ == "__main__":
+    space = VectorSpace("docs-v1", 3)
+    space.validate("docs-v1", (1.0, 0.0, 0.5))
+    for version, values in [
+        ("docs-v2", (1.0, 0.0, 0.5)),
+        ("docs-v1", (1.0, 0.0)),
+        ("docs-v1", (1.0, float("nan"), 0.5)),
+    ]:
+        try:
+            space.validate(version, values)
+        except ValueError:
+            continue
+        raise AssertionError("Invalid embedding accepted")
+    print("embedding contract valid")
+---
+05|cosine-similarity|Embeddings & Vector Databases|Cosine Similarity & Zero Vectors|رتّب المتجهات حسب الاتجاه وافحص حالات التوافق والتعامد والاتجاه المعاكس.|https://github.com/pgvector/pgvector
+تشابه جيب التمام Cosine Similarity يقيس قرب الاتجاه بين متجهين. القيمة 1 لاتجاه واحد، والصفر لاتجاهين متعامدين، و−1 لاتجاهين متعاكسين. التمثيل ذو الطول صفر لا يملك اتجاهاً معرّفاً. بعض قواعد البيانات تعرض Cosine Distance لذلك يكون ترتيب المسافة تصاعدياً بينما التشابه تنازلي.
+قد ينتج معاير النص متجهاً أطول لوثيقة طويلة مع بقاء اتجاه معانيها قريباً. في هذا المثال يزيل التطبيع أثر التحجيم، فيُمكن مقارنة الاتجاه. عند اختيار مقياس فعلي اتبع توثيق نموذج التضمين واختبر جودة الاسترجاع على مجموعة مستندات ممثلة.
+تحقق أولاً من أن الأبعاد متساوية وأن الطول صالح. اقسم كل مركبة على طول متجهها، ثم اجمع حاصل الضرب لكل زوج. استخدم isclose عند مقارنة نواتج عشرية تقريبية. عند كبر الفهرس يمكن تخزين المتجهات المطبعة لتجنب إعادة حساب المقام في كل قراءة.
+python3 example.py|1.0 0.0 -1.0
+from math import hypot, isclose, isfinite
+
+def cosine(left: tuple[float, ...], right: tuple[float, ...]) -> float:
+    if len(left) != len(right):
+        raise ValueError("Vector dimensions differ")
+    left_length, right_length = hypot(*left), hypot(*right)
+    if not all(isfinite(length) and length > 0 for length in (left_length, right_length)):
+        raise ValueError("Vectors need finite, non-zero length")
+    return sum((a / left_length) * (b / right_length) for a, b in zip(left, right))
+
+if __name__ == "__main__":
+    query = (1.0, 0.0)
+    scores = [cosine(query, item) for item in ((7.0, 0.0), (0.0, 5.0), (-3.0, 0.0))]
+    assert all(isclose(actual, expected) for actual, expected in zip(scores, (1, 0, -1)))
+    print(*scores)
+---
+05|retrieval-top-k|Embeddings & Vector Databases|Top-K Retrieval, MRR & Hit Rate|قارن قائمتين مرتبتين وتحقق من أن Hit@K وReciprocal Rank يصفان جوانب مختلفة من الاسترجاع.|https://ir-measur.es/en/latest/measures.html#rr
+Top-K هو أول K نتائج وفق الترتيب. Hit@K يسأل هل ظهر مرشح صالح واحد على الأقل ضمن الحد. Reciprocal Rank هو مقلوب رتبة أول نتيجة صالحة، ويكون صفراً إذا غابت من قائمة التقييم. متوسطه عبر عدة استعلامات يسمى MRR. يساعد هذا القياس عندما تهم سرعة ظهور أول دليل.
+لدى فريق الاختبار قائمة استعلامات ومعرفات أدلة مرجعية. عند سؤال عن سياسة الإرجاع قد يعيد إصدار النموذج الدليل المناسب في المرتبة الثانية، بينما يعيده إصدار آخر أولاً. يحصل الإصداران على Hit@3 للسؤال، لكن ترتيب أول نتيجة يظل مختلفاً.
+مرّر معرفات نتائج مرتبة ومجموعة أدلة مرجعية. اختبر قائمة ناجحة في الموضع الأول وأخرى في الموضع الثاني وثالثة دون نتيجة صالحة ضمن K. عند حساب MRR لدفعة اختبارات اجمع درجات الاستعلامات بعد توحيد الحد والمجموعة المرجعية.
+python3 example.py|1 0.50 0 0.00
+def measures(ranked: list[str], relevant: set[str], *, k: int) -> tuple[int, float]:
+    if k <= 0 or not relevant:
+        raise ValueError("Positive K and reference evidence are required")
+    for position, identifier in enumerate(ranked[:k], start=1):
+        if identifier in relevant:
+            return 1, 1 / position
+    return 0, 0.0
+
+if __name__ == "__main__":
+    relevant = {"policy-2"}
+    first = measures(["policy-2"], relevant, k=2)
+    second = measures(["policy-1", "policy-2"], relevant, k=2)
+    missing = measures(["policy-1", "policy-2"], relevant, k=1)
+    assert first == (1, 1.0) and second == (1, 0.5) and missing == (0, 0.0)
+    print(f"{second[0]} {second[1]:.2f} {missing[0]} {missing[1]:.2f}")
+---
 06|grounding|Basic & Advanced RAG|Grounded Answers & Abstention|أعد إجابة مع مرجع معروف أو ارفض الإجابة عند غياب الدليل.|https://docs.python.org/3/library/stdtypes.html
 RAG يضم مواد مسترجعة من مستندات إلى سياق توليد الإجابة. وجود مقتطف لا يكفي لإثبات الاستنتاج، لذلك يحتفظ المسار بهوية المقتطف ويختبر دعم الادعاء في التقييم.
 إذا سأل عامل دعم عن مدة ضمان منتج غير مفهرس، يفيد الامتناع عن الإجابة في منع وعد خاطئ. صمّم نموذج إجابة يستطيع تمثيل غياب الدليل.

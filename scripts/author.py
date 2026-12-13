@@ -128,15 +128,18 @@ projects[0]['milestones'][3].update({
     'command': 'python3 projects/document-hub/extract.py datasets/invoice-text/invoice-ar.txt',
 })
 projects[0]['milestones'][4].update({
-    'lesson': 'vector-baseline',
-    'task': 'حضّر مقتطفات قابلة للفهرسة من ملف PDF مختلط. احتفظ برقم الصفحة وموضع المقتطف وبصمة المصدر، وسجّل صورة الصفحة الثانية كمرشّحة لـ OCR ثم استخدم المقتطفات عند تنفيذ الاسترجاع الدلالي.',
+    'lesson': 'retrieval-top-k',
+    'task': 'حضّر مقتطفات قابلة للفهرسة من ملف PDF مختلط. احتفظ برقم الصفحة وموضع المقتطف وبصمة المصدر، وسجّل صورة الصفحة الثانية كمرشّحة لـ OCR ثم رتّب المقتطفات بمحرك البحث المحلي. قارن خط الأساس اللفظي بخيار التضمين في Ollama، وافحص بقاء الاسترجاع ضمن نطاق العميل.',
     'files': [
+        {'url': 'projects/document-hub/search.py', 'label': 'محرك البحث ومحولات التضمين'},
+        {'url': 'projects/document-hub/test_search.py', 'label': 'اختبارات البحث والعزل'},
         {'url': 'projects/document-hub/pdf_index.py', 'label': 'تهيئة صفحات PDF للفهرسة'},
         {'url': 'projects/document-hub/test_pdf_index.py', 'label': 'اختبارات مسارات الصفحات'},
         {'url': 'datasets/pdf/mixed-pages.pdf', 'label': 'ملف PDF اصطناعي مختلط'},
         {'url': 'projects/document-hub/README.md', 'label': 'خطوات التشغيل'},
     ],
-    'command': 'python3 projects/document-hub/pdf_index.py datasets/pdf/mixed-pages.pdf',
+    'command': 'python3 projects/document-hub/pdf_index.py datasets/pdf/mixed-pages.pdf\n'
+               'python3 projects/document-hub/search.py datasets/pdf/mixed-pages.pdf "returns receipt"',
 })
 projects.append({
     'id': 'business-data-processor', 'title': 'Business Data Processor',
