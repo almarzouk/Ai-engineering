@@ -159,3 +159,15 @@ python3 -m unittest discover -s projects/document-hub -p test_workflow.py
 ```
 
 في وضع القراءة يعرض المختبر معرف الحدث وحالته وحاجته إلى مراجعة. يتوقف طلب الموافقة عند `tool_denied` ويبقى اتخاذ القرار ضمن أمر المراجعة المعتمد. المخطط محلّي وحتمي كي يسهل اختبار القيود، وتبقى واجهة تمرير القرار من نموذج فعلي خطوة مستقلة. يوضح درس LangGraph بناء حالة المسار الشرطي باستعمال نفس حدود المثال.
+
+## 9. خادم MCP محلي لحالة الفاتورة
+
+تحتاج هذه الخطوة إلى Python 3.12. ثبّت تبعياتها في بيئة المختبر، ثم شغّل العميل على قاعدة أنشأتها الخطوة السابعة:
+
+```sh
+.venv/bin/python -m pip install -r projects/document-hub/requirements-mcp.txt
+.venv/bin/python projects/document-hub/mcp_client.py workflow.db office E-1
+.venv/bin/python -m unittest discover -s projects/document-hub -p test_mcp.py
+```
+
+ينشئ العميل عملية الخادم ويهيئ جلسة stdio قبل اكتشاف الأداة. يعرض الخادم `invoice_status` ومورد `invoice://events/{event_id}` ويقرأ ملف SQLite بوضع القراءة فقط. يتحكم المشغّل في نطاق العملية عند بدء التشغيل. يستطيع العميل إرسال معرف الحدث داخل طلب الأداة، وتبقى صلاحية اختيار نطاق التشغيل لدى مشغّل بيئة المختبر.

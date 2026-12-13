@@ -23,10 +23,10 @@ python3 -m unittest discover -s projects/business-data-processor
 python3 -m unittest discover -s projects/document-hub -p test_hub.py
 ```
 
-لتشغيل أمثلة FastAPI وPytest وحساب الرموز ضمن التحقق، ثبّت تبعيات جميع الأمثلة في بيئة افتراضية ثم مرّر مسار مفسرها إلى سكربت التحقق. يتطلب أول استعمال لـ tiktoken تنزيل بيانات الترميز العامة:
+لتشغيل جميع الأمثلة بما فيها MCP ضمن التحقق، ثبّت التبعيات في بيئة افتراضية باستعمال Python 3.12 ثم مرّر مسار مفسرها إلى سكربت التحقق. يتطلب أول استعمال لـ tiktoken تنزيل بيانات الترميز العامة:
 
 ```sh
-python3 -m venv .venv
+python3.12 -m venv .venv
 for requirements in examples/*/requirements.txt; do
   .venv/bin/python -m pip install -r "$requirements" || exit 1
 done

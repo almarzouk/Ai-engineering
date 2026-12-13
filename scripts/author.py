@@ -183,6 +183,18 @@ projects[0]['milestones'][7].update({
     'command': 'python3 projects/document-hub/review_agent.py workflow.db office status E-1\n'
                'python3 projects/document-hub/review_agent.py workflow.db office approve E-1',
 })
+projects[0]['milestones'][8].update({
+    'lesson': 'mcp-stdio-session',
+    'task': 'شغّل عميل MCP على قاعدة سير العمل. افحص اكتشاف أداة الحالة وقراءة مورد الحدث، ثم كرر الطلب في نطاق عميل آخر وتحقق من عزل النتيجة.',
+    'files': [
+        {'url': 'projects/document-hub/mcp_server.py', 'label': 'خادم MCP المحلي'},
+        {'url': 'projects/document-hub/mcp_client.py', 'label': 'عميل MCP عبر stdio'},
+        {'url': 'projects/document-hub/test_mcp.py', 'label': 'اختبارات الجلسة وقراءة المورد'},
+        {'url': 'projects/document-hub/requirements-mcp.txt', 'label': 'تبعيات MCP'},
+        {'url': 'projects/document-hub/README.md', 'label': 'خطوات التشغيل'},
+    ],
+    'command': 'python3 projects/document-hub/mcp_client.py workflow.db office E-1',
+})
 projects.append({
     'id': 'business-data-processor', 'title': 'Business Data Processor',
     'url': 'projects/business-data-processor.html',

@@ -1461,6 +1461,85 @@ def result_for(reply: dict, expected_id: int) -> object:
 
 print(result_for({"jsonrpc": "2.0", "id": 41, "result": 7}, 41))
 ---
+09|mcp-stdio-session|MCP & External Integrations|MCP stdio Initialization and Tool Discovery|افتح جلسة MCP مع خادم محلي، واكتشف عقد الأداة قبل أول استدعاء.|https://modelcontextprotocol.io/specification/latest/basic/lifecycle
+تعمل جلسة MCP فوق ناقل مثل stdio في عملية محلية. عند التهيئة يتبادل العميل والخادم معلومات الإصدار والقدرات قبل استدعاء الوظائف. يستعمل العميل بعدها أدوات البروتوكول لاكتشاف ما يعرضه الخادم من وظائف ومخططات إدخال.
+يمكن لفريق الفواتير تشغيل خادم منفصل يتيح قراءة حالة سجل. يفتح العميل الخادم المعروف من بيئة المشروع ويحدد الأداة من إعلانات الجلسة. بيانات تشخيص العملية تكتب في stderr لأن stdout يحمل رسائل البروتوكول.
+يشغّل المثال ملفه كخادم فرعي عندما يستقبل --server. استعمل sys.executable لضمان اشتراك العميل والخادم في التبعيات. افتح stdio_client ثم ClientSession، وانتظر initialize قبل list_tools. تدير كتل السياق إغلاق الجلسة والعملية عند الخروج.
+python3 example.py|status_lookup event_id
+import asyncio
+from pathlib import Path
+import sys
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from mcp.server.fastmcp import FastMCP
+
+server = FastMCP("invoice-classroom")
+
+@server.tool()
+def status_lookup(event_id: str) -> str:
+    """Return a synthetic invoice status."""
+    return "pending_review" if event_id == "E-1" else "unavailable"
+
+async def discover():
+    params = StdioServerParameters(
+        command=sys.executable, args=[str(Path(__file__).resolve()), "--server"],
+    )
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            tools = (await session.list_tools()).tools
+            assert len(tools) == 1
+            tool = tools[0]
+            print(tool.name, tool.inputSchema["required"][0])
+
+if __name__ == "__main__":
+    if "--server" in sys.argv:
+        server.run(transport="stdio")
+    else:
+        asyncio.run(discover())
+---
+09|mcp-tool-errors|MCP & External Integrations|MCP Call Results & Error Handling|فرّق بين نتيجة أداة ناجحة وخطأ أداة وانقطاع جلسة النقل.|https://modelcontextprotocol.io/specification/latest/server/tools
+يمكن لاستدعاء أداة MCP أن يعيد نتيجة ناجحة أو نتيجة تحمل isError للإبلاغ عن إخفاق تشغيل الأداة. فشل على طبقة البروتوكول أو النقل قد يظهر كاستثناء في العميل. يظل نوع النتيجة جزءاً من عقد التطبيق حتى إذا تشابهت رسالة الخطأ المعروضة للمستخدم.
+قد تُرفض معاملة أو تتعذر قراءة مورد داخل أداة، بينما يستطيع العميل متابعة الجلسة وطلب معلومات أخرى. أما انقطاع عملية الخادم فيؤثر على الطلبات التالية، ويحتاج الطرف المضيف إلى تشخيص النقل وإعادة التهيئة عند الحاجة. لا تعالج كل حالات الفشل بإعادة الطلب آلياً.
+تُحوّل العينة بنية MCP اصطناعية إلى قرار تطبيق. افحص isError أولاً ثم قارِن نوع عناصر content بالعقد المتوقع. أبقِ خطأ الشبكة أو العملية مساراً مستقلاً في نقطة استدعاء العميل، ولا تعرض رسالة تشخيص داخلية للنموذج على أنها معلومة عمل موثوقة.
+python3 example.py|ok tool_error
+def tool_outcome(result: dict) -> dict:
+    if result.get("isError") is True:
+        return {"status": "tool_error"}
+    content = result.get("content")
+    if not isinstance(content, list) or len(content) != 1:
+        raise ValueError("Unexpected content shape")
+    item = content[0]
+    if not isinstance(item, dict) or item.get("type") != "text" or not isinstance(item.get("text"), str):
+        raise ValueError("Expected text content")
+    return {"status": "ok", "text": item["text"]}
+
+if __name__ == "__main__":
+    success = tool_outcome({"content": [{"type": "text", "text": "pending_review"}]})
+    rejected = tool_outcome({"isError": True, "content": [{"type": "text", "text": "Tool rejected input"}]})
+    assert "text" not in rejected
+    print(success["status"], rejected["status"])
+---
+09|mcp-scoped-resources|MCP & External Integrations|MCP Resource URIs & Scoped Lookup|اربط مورداً بمعرّف منطقي وطبّق قيد سياق العميل قبل إرجاع البيانات.|https://modelcontextprotocol.io/specification/latest/server/resources
+MCP Resource مورد يقدّم سياقاً للعميل ويُقرأ بواسطة URI. يمكن أن يمثّل URI سجلاً داخل مخزن التطبيق ولا يحتاج أن يشير إلى مسار ملف قابل للفتح. يحدد الخادم القيد الموثوق الذي يتحكم في كشف المورد، ويفحص كل طلب قراءة ضمنه.
+لدى شركتين ملف بعنوان متطابق ومعرف حدث نفسه. يطلب العميل مورداً وفق invoice://events/E-1، ويعيد الخادم التمثيل الموافق لنطاق العميل. معرفة URI لا تمنح أي صلاحية للقراءة.
+حافظ على تعيين واضح للموارد التي يعرضها المختبر. افصل حل المعرّف عن مسار الملفات واختبر غياب المورد لنطاق مختلف. تتضمن العينة سجلاً داخلياً ونتيجة رفض موحّدة عند غياب المورد ضمن النطاق، حتى لا تفشي وجود بيانات خارج النطاق.
+python3 example.py|pending_review unavailable
+RESOURCES = {
+    ("office", "invoice://events/E-1"): "pending_review",
+    ("warehouse", "invoice://events/E-1"): "approved",
+}
+
+def read_resource(tenant: str, uri: str) -> str:
+    return RESOURCES.get((tenant, uri), "unavailable")
+
+if __name__ == "__main__":
+    target = "invoice://events/E-1"
+    assert read_resource("warehouse", target) == "approved"
+    assert read_resource("office", "file:///etc/hosts") == "unavailable"
+    print(read_resource("office", target), read_resource("unknown", target))
+---
 10|recall|AI Evaluation & Testing|Retrieval Recall at K|احسب حصة الأدلة المطلوبة التي ظهرت في أول K نتائج.|https://docs.python.org/3/library/stdtypes.html#set-types-set-frozenset
 Recall@K يقيس تغطية الأدلة المطلوبة داخل أول K نتائج لسؤال. Precision@K ينظر إلى نسبة النتائج المفيدة ضمن النتائج المعروضة. يمكن أن يرتفع الأول مع زيادة K بينما يزداد الحمل على المولد.
 قبل تغيير تقطيع وثائق الموارد البشرية، اعتمد مجموعة أسئلة ذات معرفات أدلة مرجعية. احتفظ بنسخة ثابتة منها وقارن الإصدارين على الأسئلة نفسها.

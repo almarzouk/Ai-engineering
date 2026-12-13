@@ -3441,6 +3441,220 @@
       "answer": "عندما تقدّم سياقاً قابلاً للقراءة للتطبيق عبر معرّف مورد."
     },
     {
+      "id": "mcp-stdio-session",
+      "stage": "09-mcp-boundaries",
+      "url": "curriculum/09-mcp-boundaries/mcp-stdio-session.html",
+      "title": "MCP stdio Initialization and Tool Discovery",
+      "objective": "افتح جلسة MCP مع خادم محلي، واكتشف عقد الأداة قبل أول استدعاء.",
+      "concept": "تعمل جلسة MCP فوق ناقل مثل stdio في عملية محلية. عند التهيئة يتبادل العميل والخادم معلومات الإصدار والقدرات قبل استدعاء الوظائف. يستعمل العميل بعدها أدوات البروتوكول لاكتشاف ما يعرضه الخادم من وظائف ومخططات إدخال.",
+      "use": "يمكن لفريق الفواتير تشغيل خادم منفصل يتيح قراءة حالة سجل. يفتح العميل الخادم المعروف من بيئة المشروع ويحدد الأداة من إعلانات الجلسة. بيانات تشخيص العملية تكتب في stderr لأن stdout يحمل رسائل البروتوكول.",
+      "practice": "يشغّل المثال ملفه كخادم فرعي عندما يستقبل --server. استعمل sys.executable لضمان اشتراك العميل والخادم في التبعيات. افتح stdio_client ثم ClientSession، وانتظر initialize قبل list_tools. تدير كتل السياق إغلاق الجلسة والعملية عند الخروج.",
+      "reference": "https://modelcontextprotocol.io/specification/latest/basic/lifecycle",
+      "command": "python3 example.py",
+      "output": "status_lookup event_id",
+      "code": "import asyncio\nfrom pathlib import Path\nimport sys\n\nfrom mcp import ClientSession, StdioServerParameters\nfrom mcp.client.stdio import stdio_client\nfrom mcp.server.fastmcp import FastMCP\n\nserver = FastMCP(\"invoice-classroom\")\n\n@server.tool()\ndef status_lookup(event_id: str) -> str:\n    \"\"\"Return a synthetic invoice status.\"\"\"\n    return \"pending_review\" if event_id == \"E-1\" else \"unavailable\"\n\nasync def discover():\n    params = StdioServerParameters(\n        command=sys.executable, args=[str(Path(__file__).resolve()), \"--server\"],\n    )\n    async with stdio_client(params) as (read, write):\n        async with ClientSession(read, write) as session:\n            await session.initialize()\n            tools = (await session.list_tools()).tools\n            assert len(tools) == 1\n            tool = tools[0]\n            print(tool.name, tool.inputSchema[\"required\"][0])\n\nif __name__ == \"__main__\":\n    if \"--server\" in sys.argv:\n        server.run(transport=\"stdio\")\n    else:\n        asyncio.run(discover())\n",
+      "example": "examples/mcp-stdio-session/example.py",
+      "requirements": "examples/mcp-stdio-session/requirements.txt",
+      "prerequisites": [
+        "mcp-boundaries"
+      ],
+      "exercises": [
+        {
+          "id": "mcp-stdio-session-1",
+          "prompt": "شغّل المثال وتحقق من ظهور status_lookup وevent_id."
+        },
+        {
+          "id": "mcp-stdio-session-2",
+          "prompt": "بعد التهيئة استدع الأداة بوسيط event_id=E-1 واطبع نص النتيجة."
+        },
+        {
+          "id": "mcp-stdio-session-3",
+          "prompt": "اختبر طلب أداة غير مسجلة وتحقق من أنه يفشل مع بقاء أسماء الأدوات المكتشفة ثابتة."
+        }
+      ],
+      "mistake": "إذا انقطع stdio عند البدء فافحص المفسر الذي يشغّل الخادم وتأكد من أن أي سجلات تشخيصية تصل إلى stderr. نص عادي على stdout قد يفسد رسائل الجلسة.",
+      "comparison": "إرسال استدعاء باسم مفترض يربط العميل بعقد غير مرئي. التهيئة ثم اكتشاف الأدوات يوضح القدرات. بعد الاكتشاف تحقّق من المدخلات وحدود التشغيل في التطبيق.",
+      "solutions": [
+        "شغّل python3 example.py وتوقع status_lookup event_id دون تشغيل الخادم منفصلاً.",
+        "داخل ClientSession بعد initialize استدع await session.call_tool(\"status_lookup\", {\"event_id\":\"E-1\"}) واقرأ text من عنصر المحتوى.",
+        "استعمل اسماً غير مسجل، وافحص isError أو الاستثناء وفق عقد SDK. أعد list_tools وتحقق من بقاء القائمة على حالها إذا ظلت الجلسة متصلة."
+      ],
+      "quiz": [
+        {
+          "label": "ما أول خطوة على مستوى الجلسة؟",
+          "good": "التهيئة",
+          "wrong": [
+            "تشغيل كل الأدوات",
+            "قراءة ملف عشوائي"
+          ],
+          "explanation": "التهيئة تتبادل قدرة الطرفين، واستدعاء الأدوات والموارد يأتي بعد فتح الجلسة."
+        },
+        {
+          "label": "لماذا تستعمل sys.executable؟",
+          "good": "كي تشترك العملية الفرعية مع العميل في بيئة Python نفسها",
+          "wrong": [
+            "لاستخراج هوية العميل",
+            "لتحويل الرسائل إلى JSON تلقائياً"
+          ],
+          "explanation": "مسار المفسر يحدد أين تعمل العملية وتقرأ التبعيات. هوية المستخدم وترميز البروتوكول مسؤوليتان مستقلتان."
+        },
+        {
+          "label": "أين تكتب سجلات التشخيص للخادم العامل فوق stdio؟",
+          "good": "stderr",
+          "wrong": [
+            "stdout مع رسائل MCP",
+            "داخل معاملات الأداة"
+          ],
+          "explanation": "stdout مخصص للنقل. وضع نص تشخيصي فيه قد يحطم شكل الرسائل."
+        }
+      ],
+      "solution": "استخدم نفس جلسة الاختبار وتحقق من مخطط المدخلات ونتيجة الاستدعاء.",
+      "question": "ما وظيفة initialize في MCP؟",
+      "answer": "تبادل المعلومات والقدرات قبل استعمال وظائف الجلسة."
+    },
+    {
+      "id": "mcp-tool-errors",
+      "stage": "09-mcp-boundaries",
+      "url": "curriculum/09-mcp-boundaries/mcp-tool-errors.html",
+      "title": "MCP Call Results & Error Handling",
+      "objective": "فرّق بين نتيجة أداة ناجحة وخطأ أداة وانقطاع جلسة النقل.",
+      "concept": "يمكن لاستدعاء أداة MCP أن يعيد نتيجة ناجحة أو نتيجة تحمل isError للإبلاغ عن إخفاق تشغيل الأداة. فشل على طبقة البروتوكول أو النقل قد يظهر كاستثناء في العميل. يظل نوع النتيجة جزءاً من عقد التطبيق حتى إذا تشابهت رسالة الخطأ المعروضة للمستخدم.",
+      "use": "قد تُرفض معاملة أو تتعذر قراءة مورد داخل أداة، بينما يستطيع العميل متابعة الجلسة وطلب معلومات أخرى. أما انقطاع عملية الخادم فيؤثر على الطلبات التالية، ويحتاج الطرف المضيف إلى تشخيص النقل وإعادة التهيئة عند الحاجة. لا تعالج كل حالات الفشل بإعادة الطلب آلياً.",
+      "practice": "تُحوّل العينة بنية MCP اصطناعية إلى قرار تطبيق. افحص isError أولاً ثم قارِن نوع عناصر content بالعقد المتوقع. أبقِ خطأ الشبكة أو العملية مساراً مستقلاً في نقطة استدعاء العميل، ولا تعرض رسالة تشخيص داخلية للنموذج على أنها معلومة عمل موثوقة.",
+      "reference": "https://modelcontextprotocol.io/specification/latest/server/tools",
+      "command": "python3 example.py",
+      "output": "ok tool_error",
+      "code": "def tool_outcome(result: dict) -> dict:\n    if result.get(\"isError\") is True:\n        return {\"status\": \"tool_error\"}\n    content = result.get(\"content\")\n    if not isinstance(content, list) or len(content) != 1:\n        raise ValueError(\"Unexpected content shape\")\n    item = content[0]\n    if not isinstance(item, dict) or item.get(\"type\") != \"text\" or not isinstance(item.get(\"text\"), str):\n        raise ValueError(\"Expected text content\")\n    return {\"status\": \"ok\", \"text\": item[\"text\"]}\n\nif __name__ == \"__main__\":\n    success = tool_outcome({\"content\": [{\"type\": \"text\", \"text\": \"pending_review\"}]})\n    rejected = tool_outcome({\"isError\": True, \"content\": [{\"type\": \"text\", \"text\": \"Tool rejected input\"}]})\n    assert \"text\" not in rejected\n    print(success[\"status\"], rejected[\"status\"])\n",
+      "example": "examples/mcp-tool-errors/example.py",
+      "prerequisites": [
+        "mcp-stdio-session"
+      ],
+      "exercises": [
+        {
+          "id": "mcp-tool-errors-1",
+          "prompt": "مرّر محتوى نصياً صالحاً وتحقق من status=ok."
+        },
+        {
+          "id": "mcp-tool-errors-2",
+          "prompt": "مرّر isError=true وتحقق من غياب النص من المخرجات."
+        },
+        {
+          "id": "mcp-tool-errors-3",
+          "prompt": "مرّر نتيجة من نوع صورة إلى محلل الأداة النصية وتوقع رفض العقد."
+        }
+      ],
+      "mistake": "إذا ظهر خطأ الأداة للمستخدم بوصفه نتيجة عمل، افحص isError قبل قراءة content. خزّن حالة الخطأ على نحو منفصل عن نص المصدر.",
+      "comparison": "تحويل كل الردود إلى نص يخلط بين فشل التشغيل والبيانات الصالحة. فحص علامة الخطأ ونوع المحتوى يفصل المسارين. معالجة النقل تبقى عند حدود الجلسة.",
+      "solutions": [
+        "مرّر {\"content\":[{\"type\":\"text\",\"text\":\"available\"}]} وتوقع status=ok وtext=available.",
+        "أضف isError=True للنتيجة وتأكد من أن القاموس النهائي يحوي status=tool_error فقط.",
+        "مرّر عنصراً type=image وتوقع ValueError. ثم أعد طلباً صحيحاً ضمن الجلسة التجريبية لتُظهر استقلال صلاحية النتيجة عن الاتصال."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا تفحص أولاً في نتيجة الأداة؟",
+          "good": "علامة isError",
+          "wrong": [
+            "طول URI",
+            "معرّف العملية المحلية"
+          ],
+          "explanation": "العلامة تعلن إخفاق الأداة حتى لو وُجد نص. تفاصيل المورد والعملية لا تحسم طبيعة النتيجة."
+        },
+        {
+          "label": "ماذا تفعل عند فشل ناقل الاتصال؟",
+          "good": "تعالج الفشل على مستوى الجلسة",
+          "wrong": [
+            "تفسره مباشرة بوصفه حالة فاتورة",
+            "تستعمل النص الأخير بوصفه نتيجة جديدة"
+          ],
+          "explanation": "الناقل منفصل عن نتيجة الأداة. تحويله إلى قيمة عمل أو إعادة قيمة قديمة يخفي الانقطاع."
+        },
+        {
+          "label": "ما المطلوب عند نتيجة محتواها صورة في هذه العينة؟",
+          "good": "رفضها لعدم توافق عقد النص",
+          "wrong": [
+            "تحويل البكسلات إلى نص آلياً",
+            "تجاهل النوع وقبولها"
+          ],
+          "explanation": "المثال يطلب شكلاً نصياً محدداً. معالجة صورة تحتاج عقداً آخر ولا ينجزها حذف فحص النوع."
+        }
+      ],
+      "solution": "اختبر بنية النتيجة وحالة الخطأ دون إعادة محاولة ضمن المحلل.",
+      "question": "كيف يختلف خطأ الأداة عن انقطاع النقل؟",
+      "answer": "قد تبقى الجلسة مفتوحة بعد خطأ أداة، بينما انقطاع النقل يعني تعذر متابعة الاتصال الحالي."
+    },
+    {
+      "id": "mcp-scoped-resources",
+      "stage": "09-mcp-boundaries",
+      "url": "curriculum/09-mcp-boundaries/mcp-scoped-resources.html",
+      "title": "MCP Resource URIs & Scoped Lookup",
+      "objective": "اربط مورداً بمعرّف منطقي وطبّق قيد سياق العميل قبل إرجاع البيانات.",
+      "concept": "MCP Resource مورد يقدّم سياقاً للعميل ويُقرأ بواسطة URI. يمكن أن يمثّل URI سجلاً داخل مخزن التطبيق ولا يحتاج أن يشير إلى مسار ملف قابل للفتح. يحدد الخادم القيد الموثوق الذي يتحكم في كشف المورد، ويفحص كل طلب قراءة ضمنه.",
+      "use": "لدى شركتين ملف بعنوان متطابق ومعرف حدث نفسه. يطلب العميل مورداً وفق invoice://events/E-1، ويعيد الخادم التمثيل الموافق لنطاق العميل. معرفة URI لا تمنح أي صلاحية للقراءة.",
+      "practice": "حافظ على تعيين واضح للموارد التي يعرضها المختبر. افصل حل المعرّف عن مسار الملفات واختبر غياب المورد لنطاق مختلف. تتضمن العينة سجلاً داخلياً ونتيجة رفض موحّدة عند غياب المورد ضمن النطاق، حتى لا تفشي وجود بيانات خارج النطاق.",
+      "reference": "https://modelcontextprotocol.io/specification/latest/server/resources",
+      "command": "python3 example.py",
+      "output": "pending_review unavailable",
+      "code": "RESOURCES = {\n    (\"office\", \"invoice://events/E-1\"): \"pending_review\",\n    (\"warehouse\", \"invoice://events/E-1\"): \"approved\",\n}\n\ndef read_resource(tenant: str, uri: str) -> str:\n    return RESOURCES.get((tenant, uri), \"unavailable\")\n\nif __name__ == \"__main__\":\n    target = \"invoice://events/E-1\"\n    assert read_resource(\"warehouse\", target) == \"approved\"\n    assert read_resource(\"office\", \"file:///etc/hosts\") == \"unavailable\"\n    print(read_resource(\"office\", target), read_resource(\"unknown\", target))\n",
+      "example": "examples/mcp-scoped-resources/example.py",
+      "prerequisites": [
+        "mcp-tool-errors"
+      ],
+      "exercises": [
+        {
+          "id": "mcp-scoped-resources-1",
+          "prompt": "اقرأ E-1 ضمن office وwarehouse وقارن الحالتين."
+        },
+        {
+          "id": "mcp-scoped-resources-2",
+          "prompt": "استعمل URI صحيحاً ضمن tenant مجهول وتحقق من غياب المورد."
+        },
+        {
+          "id": "mcp-scoped-resources-3",
+          "prompt": "جرّب URI يشير لمسار ملف وتحقق من أنه لا يُفسر بوصفه ملفاً في هذا التطبيق."
+        }
+      ],
+      "mistake": "إذا أعادت قراءة URI حالة عميل آخر، افحص معنى tenant القادم من الجلسة ونطاق مفتاح التخزين. تطابق URI وحده لا يكفي.",
+      "comparison": "فتح URI كمسار يخلط تعريف المورد بالتفويض. ربط المعرف المنطقي بسجل محصور يجعل البيانات قابلة للضبط. افحص صلاحية السياق في كل قراءة.",
+      "solutions": [
+        "اقرأ target ضمن office ثم warehouse وتوقع pending_review وapproved بالترتيب.",
+        "مرّر read_resource(\"unknown\",target) وتوقع unavailable دون معلومات عن وجود السجل في نطاق آخر.",
+        "مرّر file:///etc/hosts ضمن office وأثبت أن النتيجة unavailable لأن المعرف ليس ضمن القاموس المصرح به."
+      ],
+      "quiz": [
+        {
+          "label": "ما الذي يمثله URI في هذا المثال؟",
+          "good": "معرف منطقي لمورد",
+          "wrong": [
+            "صلاحية وصول بحد ذاته",
+            "مسار محلي يجب فتحه دائماً"
+          ],
+          "explanation": "المعرف يشير إلى مورد داخل عقد المشروع ولا يعطي إذناً أو يفرض فتح ملف."
+        },
+        {
+          "label": "لماذا يضم المفتاح اسم العميل؟",
+          "good": "لعزل القيم رغم تطابق URI",
+          "wrong": [
+            "لتغيير نوع المورد",
+            "لإلغاء الحاجة إلى تحديد URI"
+          ],
+          "explanation": "النطاق يميّز سجل العميل. URI يبقى جزءاً ضرورياً من المفتاح ويحدد المورد داخل النطاق."
+        },
+        {
+          "label": "ماذا يحصل إذا غاب المرجع من نطاق العميل؟",
+          "good": "نتيجة موحدة تفيد عدم الإتاحة",
+          "wrong": [
+            "عرض نفس المرجع من نطاق آخر",
+            "تغيير العميل تلقائياً"
+          ],
+          "explanation": "الخادم يبقى في النطاق الموثوق ولا يكشف محتوى أو وجود موارد خارجه."
+        }
+      ],
+      "solution": "اختبر وجود قيد النطاق حتى عندما يتطابق المعرف بين العملاء.",
+      "question": "هل يجعل معرفة URI بيانات المورد مقروءة؟",
+      "answer": "القراءة تتطلب التحقق من النطاق والقدرة التي يتيحها الخادم."
+    },
+    {
       "id": "recall",
       "stage": "10-recall",
       "url": "curriculum/10-recall/recall.html",
@@ -3455,7 +3669,7 @@
       "code": "def recall_at_k(ranked: list[str], relevant: set[str], k: int) -> float:\n    if k < 1 or not relevant:\n        raise ValueError(\"Positive k and relevant evidence required\")\n    return len(set(ranked[:k]) & relevant) / len(relevant)\n\nprint(recall_at_k([\"P-1\", \"P-7\", \"P-5\"], {\"P-1\", \"P-5\"}, 2))\n",
       "example": "examples/recall/example.py",
       "prerequisites": [
-        "mcp-boundaries"
+        "mcp-scoped-resources"
       ],
       "exercises": [
         {
@@ -3743,8 +3957,31 @@
           "command": "python3 projects/document-hub/review_agent.py workflow.db office status E-1\npython3 projects/document-hub/review_agent.py workflow.db office approve E-1"
         },
         {
-          "lesson": "mcp-boundaries",
-          "task": "صمّم Resource لسياسة وأداة للبحث. ربط الرسائل واختبار رفض الوصول جزء من قبول التكامل."
+          "lesson": "mcp-stdio-session",
+          "task": "شغّل عميل MCP على قاعدة سير العمل. افحص اكتشاف أداة الحالة وقراءة مورد الحدث، ثم كرر الطلب في نطاق عميل آخر وتحقق من عزل النتيجة.",
+          "files": [
+            {
+              "url": "projects/document-hub/mcp_server.py",
+              "label": "خادم MCP المحلي"
+            },
+            {
+              "url": "projects/document-hub/mcp_client.py",
+              "label": "عميل MCP عبر stdio"
+            },
+            {
+              "url": "projects/document-hub/test_mcp.py",
+              "label": "اختبارات الجلسة وقراءة المورد"
+            },
+            {
+              "url": "projects/document-hub/requirements-mcp.txt",
+              "label": "تبعيات MCP"
+            },
+            {
+              "url": "projects/document-hub/README.md",
+              "label": "خطوات التشغيل"
+            }
+          ],
+          "command": "python3 projects/document-hub/mcp_client.py workflow.db office E-1"
         },
         {
           "lesson": "recall",
