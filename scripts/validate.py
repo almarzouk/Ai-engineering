@@ -59,6 +59,9 @@ def check():
     for project in projects:
         for milestone in project['milestones']:
             assert milestone['lesson'] in lesson_ids and milestone['task'].strip()
+            for item in milestone.get('files', []):
+                assert item['label'].strip()
+                route(item['url'])
         for key in ('starter', 'implementation', 'tests', 'sample'):
             if key in project:
                 route(project[key])

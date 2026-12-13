@@ -132,7 +132,8 @@ async function start() {
   } else if (view === 'project') {
     const project = projects.find(item => item.id === id);
     main.innerHTML = heading(project.title, project.description) + '<ol>' + project.milestones.map(item =>
-      `<li>${lessonLink(byId.get(item.lesson))}<p>${e(item.task)}</p></li>`).join('') + `</ol><label><input id="project-complete" type="checkbox" ${state.projects[id] ? 'checked' : ''}> أكملت خطوات المشروع</label>`;
+      `<li>${lessonLink(byId.get(item.lesson))}<p>${e(item.task)}</p>${item.files ? `<details><summary>ملفات التطبيق المرجعي</summary>
+      ${list(item.files.map(file => link(file.url, file.label)))}${codeBlock(item.command)}</details>` : ''}</li>`).join('') + `</ol><label><input id="project-complete" type="checkbox" ${state.projects[id] ? 'checked' : ''}> أكملت خطوات المشروع</label>`;
     if (project.implementation) {
       main.insertAdjacentHTML('beforeend', section('files', e(project.milestone_label ?? 'ملفات التطبيق'), list([
         link(project.sample, 'بيانات اصطناعية'),

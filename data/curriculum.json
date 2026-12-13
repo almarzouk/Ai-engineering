@@ -1056,6 +1056,220 @@
       "answer": "رمز الخطأ عقد مستقر يستطيع العميل الاعتماد عليه عند تغيير نص الرسالة أو ترجمتها."
     },
     {
+      "id": "sqlite-schema-migrations",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/sqlite-schema-migrations.html",
+      "title": "Versioned SQLite Schema Migrations",
+      "objective": "طوّر مخطط قاعدة مستندات قائمة مع الحفاظ على الصفوف ودعم إعادة تشغيل الترحيل.",
+      "concept": "Schema Migration خطوة ذات إصدار تغيّر شكل التخزين مع الحفاظ على البيانات القائمة. SQLite يتيح PRAGMA user_version كتخزين لرقم إصدار يحدده التطبيق. النقلة من إصدار إلى التالي يجب أن تشمل تغييرات الجداول وتسجيل رقم الإصدار في معاملة واحدة، كي يمثل الرقم ما تحقق فعلاً.",
+      "use": "يضيف فريق الأرشفة حقلاً لحالة المستند إلى فهرس يستعمله الموظفون. تُعطى السجلات السابقة حالة pending كي تظهر في طابور التدقيق. عند وصول نسخة تطبيق قديمة إلى ملف بإصدار أحدث، ارفض بدء التشغيل برسالة واضحة حتى لا يعمل التطبيق وفق مخطط لا يفهمه.",
+      "practice": "تستخدم العينة BEGIN IMMEDIATE قبل قراءة الإصدار لتسلسل محاولات الترقية في قاعدة واحدة. شغّل كل عبارة في الاتصال نفسه. لا تستعمل executescript في مسار معاملة قائمة دون دراسة أثرها على حدود المعاملة. اختبر المسار من الإصدار الأول ومسار إعادة التشغيل على الملف نفسه.",
+      "reference": "https://www.sqlite.org/pragma.html#pragma_user_version",
+      "command": "python3 example.py",
+      "output": "2 pending",
+      "code": "from contextlib import closing\nfrom pathlib import Path\nimport sqlite3\nfrom tempfile import TemporaryDirectory\n\ndef migrate(path: Path) -> None:\n    with closing(sqlite3.connect(path, isolation_level=None)) as connection, connection:\n        connection.execute(\"BEGIN IMMEDIATE\")\n        version = connection.execute(\"PRAGMA user_version\").fetchone()[0]\n        if version > 2:\n            raise ValueError(\"Database schema is newer than this application\")\n        if version == 0:\n            connection.execute(\"CREATE TABLE documents (id TEXT PRIMARY KEY NOT NULL)\")\n            connection.execute(\"PRAGMA user_version = 1\")\n        if version < 2:\n            connection.execute(\n                \"ALTER TABLE documents ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'\"\n            )\n            connection.execute(\"PRAGMA user_version = 2\")\n\nif __name__ == \"__main__\":\n    with TemporaryDirectory() as directory:\n        path = Path(directory) / \"legacy.db\"\n        with closing(sqlite3.connect(path)) as connection, connection:\n            connection.execute(\"CREATE TABLE documents (id TEXT PRIMARY KEY NOT NULL)\")\n            connection.execute(\"INSERT INTO documents VALUES (?)\", (\"D-1\",))\n            connection.execute(\"PRAGMA user_version = 1\")\n        migrate(path)\n        migrate(path)\n        with closing(sqlite3.connect(path)) as connection:\n            version = connection.execute(\"PRAGMA user_version\").fetchone()[0]\n            rows = connection.execute(\"SELECT id, state FROM documents\").fetchall()\n        assert rows == [(\"D-1\", \"pending\")]\n        print(version, rows[0][1])\n",
+      "example": "examples/sqlite-schema-migrations/example.py",
+      "prerequisites": [
+        "http-error-envelope"
+      ],
+      "exercises": [
+        {
+          "id": "sqlite-schema-migrations-1",
+          "prompt": "ابدأ بملف غير موجود وتحقق من الوصول إلى إصدار 2."
+        },
+        {
+          "id": "sqlite-schema-migrations-2",
+          "prompt": "أضف سجلاً ثانياً في النسخة القديمة وتحقق من بقاء المعرفين بعد الترقية."
+        },
+        {
+          "id": "sqlite-schema-migrations-3",
+          "prompt": "اختبر قاعدة عليها user_version = 3. تأكد من رفض البدء وبقاء الإصدار 3."
+        }
+      ],
+      "mistake": "خطأ duplicate column عند إعادة التشغيل يعني أن الخطوة نُفذت من دون تتبّع الحالة أو أن نسخة المخطط لا تطابق شكل الجداول. افحص user_version وtable_info قبل الإصلاح.",
+      "comparison": "إعادة إنشاء الجداول تمحو البيانات. تغيير المخطط بإصدار ثابت يحفظها. يعد الترقيم داخل معاملة خطوة إضافية للتعامل مع الفشل وإعادة المحاولة.",
+      "solutions": [
+        "أنشئ مساراً جديداً داخل TemporaryDirectory، واستدع migrate ثم اقرأ PRAGMA user_version وتحقق من 2.",
+        "أضف D-2 إلى النسخة القديمة واستعمل ORDER BY id عند المقارنة. يجب أن يبقى D-1 وD-2 بحالة pending.",
+        "اضبط PRAGMA user_version = 3 على ملف مؤقت، واعترض ValueError عند migrate ثم اقرأ الإصدار للتأكد من بقائه."
+      ],
+      "quiz": [
+        {
+          "label": "ما حالة السجلات القديمة بعد إضافة العمود؟",
+          "good": "pending",
+          "wrong": [
+            "NULL",
+            "تُحذف"
+          ],
+          "explanation": "DEFAULT يملأ القراءة بالقيمة المحددة في المخطط، والعمود NOT NULL يمنع الغياب. عملية ALTER لا تحذف السجلات في هذا المختبر."
+        },
+        {
+          "label": "متى تُقرأ نسخة المخطط؟",
+          "good": "بعد بدء معاملة الترقية",
+          "wrong": [
+            "بعد حذف الجداول",
+            "بعد إغلاق الاتصال"
+          ],
+          "explanation": "القراءة تحصل تحت حد المعاملة حتى لا تتسابق عمليتا ترقية على رقم قديم. لا تحذف جداول ولا تقرأ من اتصال مغلق."
+        },
+        {
+          "label": "ماذا يحدث عند إعادة تشغيل الترحيل على نسخة 2؟",
+          "good": "تبقى الجداول والإصدار كما هما",
+          "wrong": [
+            "يضاف state مرة ثانية",
+            "يُعاد الإصدار إلى صفر"
+          ],
+          "explanation": "الشرطان ينفذان فقط عند الإصدارات الأقدم. لذلك لا يتكرر تعديل العمود ولا تُصفّر النسخة."
+        }
+      ],
+      "solution": "نفّذ التحقق عبر اتصال جديد واقرأ الإصدار وقائمة الصفوف.",
+      "question": "لماذا تُسجّل نسخة المخطط داخل المعاملة؟",
+      "answer": "كي يتحرك رقم الإصدار مع التغيير الفعلي للمخطط إذا نجحت المعاملة، ويتراجع معه إذا فشلت."
+    },
+    {
+      "id": "backend-settings",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/backend-settings.html",
+      "title": "Typed Service Settings & Dependency Boundaries",
+      "objective": "حوّل الإعدادات النصية إلى قيم واضحة مرة واحدة قبل إنشاء واجهة المستندات.",
+      "concept": "Settings توصيف لقيم النشر التي تتغير بين تشغيل وآخر. متغيرات البيئة تدخل كنصوص، لذا تحتاج الأعداد والمسارات إلى تحويل وتحقق قبل استخدامها. قراءة الإعدادات عند إنشاء التطبيق تجعل الواجهة تعمل بقيم ثابتة طوال عمر النسخة، ويمكن للاختبار تمرير إعداد مستقل.",
+      "use": "تعمل نسخة التطوير بفهرس محلي وبحد صفحة قدره 20، وتشغّل اختبارات التكامل على ملف مؤقت بحد أصغر. إعطاء كل نسخة إعداداً صريحاً يحمي الاختبار من الكتابة في فهرس التطوير. ينبغي حفظ سلسلة اتصال حساسة أو مفتاح خدمة خارجي في مخزن الأسرار المعتمد للبيئة.",
+      "practice": "تلقَّ Mapping داخل دالة التحويل، ثم مرر كائن Settings إلى مصنع التطبيق. في بدء التشغيل مرر os.environ. افصل فشل التحويل العددي عن الأخطاء في كل طلب. افحص قيم الصفر والحروف وتجاوز الحد الأعلى في اختبارات الحدود.",
+      "reference": "https://fastapi.tiangolo.com/advanced/settings/",
+      "command": "python3 example.py",
+      "output": "3 200",
+      "code": "from dataclasses import dataclass\nfrom pathlib import Path\nfrom typing import Mapping\n\nfrom fastapi import FastAPI\nfrom fastapi.testclient import TestClient\n\n@dataclass(frozen=True)\nclass Settings:\n    database: Path\n    page_size: int\n\ndef load_settings(values: Mapping[str, str]) -> Settings:\n    filename = values.get(\"HUB_DATABASE\", \"documents.db\").strip()\n    if not filename:\n        raise ValueError(\"HUB_DATABASE must be a non-empty path\")\n    try:\n        page_size = int(values.get(\"HUB_PAGE_SIZE\", \"20\"))\n    except ValueError as error:\n        raise ValueError(\"HUB_PAGE_SIZE must be an integer\") from error\n    if not 1 <= page_size <= 100:\n        raise ValueError(\"HUB_PAGE_SIZE must be between 1 and 100\")\n    return Settings(Path(filename), page_size)\n\ndef create_app(settings: Settings) -> FastAPI:\n    app = FastAPI()\n\n    @app.get(\"/limits\")\n    def limits() -> dict:\n        return {\"page_size\": settings.page_size}\n\n    return app\n\nif __name__ == \"__main__\":\n    settings = load_settings({\"HUB_PAGE_SIZE\": \"3\", \"HUB_DATABASE\": \"test.db\"})\n    assert settings.database == Path(\"test.db\")\n    assert load_settings({}).page_size == 20\n    try:\n        load_settings({\"HUB_PAGE_SIZE\": \"0\"})\n    except ValueError:\n        pass\n    else:\n        raise AssertionError(\"Invalid setting accepted\")\n    with TestClient(create_app(settings)) as client:\n        response = client.get(\"/limits\")\n        print(response.json()[\"page_size\"], response.status_code)\n",
+      "example": "examples/backend-settings/example.py",
+      "requirements": "examples/backend-settings/requirements.txt",
+      "prerequisites": [
+        "sqlite-schema-migrations"
+      ],
+      "exercises": [
+        {
+          "id": "backend-settings-1",
+          "prompt": "اختبر HUB_PAGE_SIZE بقيمة 1 وتأكد من نجاح التحويل."
+        },
+        {
+          "id": "backend-settings-2",
+          "prompt": "اختبر الحقول 0 و101 وabc وتوقع ValueError بالحالة المناسبة."
+        },
+        {
+          "id": "backend-settings-3",
+          "prompt": "أنشئ تطبيقين بحدين مختلفين، ثم اختبر أن كل عميل يرى إعداداته."
+        }
+      ],
+      "mistake": "ظهور خطأ تحويل القيمة إلى int يعني أن قيمة البيئة ليست عدداً صحيحاً. شخّص الحقل من الرسالة، واضبط القيمة في بيئة النشر قبل إعادة البدء.",
+      "comparison": "فحص متغيرات البيئة داخل كل طلب يؤخر اكتشاف الأخطاء. تحويلها عند بدء التشغيل يعطي فشلاً مبكراً. تمرير كائن إعدادات إلى المصنع يسمح بعزل الاختبارات والتشغيل المتوازي.",
+      "solutions": [
+        "مرّر {\"HUB_PAGE_SIZE\": \"1\"} وتحقق من settings.page_size == 1.",
+        "مرّر 0 ثم 101 وتوقع نص خطأ المجال، ثم abc وتوقع نص خطأ التحويل.",
+        "أنشئ عميل TestClient لكل إعداد بحد مختلف واستدع /limits في كل منهما وتحقق من العددين."
+      ],
+      "quiz": [
+        {
+          "label": "كيف تصل قيمة HUB_PAGE_SIZE من بيئة التشغيل؟",
+          "good": "نص",
+          "wrong": [
+            "عدد صحيح دائماً",
+            "كائن إعدادات جاهز"
+          ],
+          "explanation": "متغيرات البيئة قيم نصية. تنفّذ الدالة التحويل ثم تُنشئ كائن الإعدادات."
+        },
+        {
+          "label": "متى ينبغي رفض حد صفحة غير صالح؟",
+          "good": "عند تحميل الإعداد قبل الطلبات",
+          "wrong": [
+            "بعد كل استعلام",
+            "بعد إعادة استجابة ناجحة"
+          ],
+          "explanation": "يفشل إنشاء التطبيق مبكراً كي لا يفتح مسارات تعمل بإعداد خاطئ. الانتظار إلى وقت الاستعلام يؤجل المشكلة بلا حاجة."
+        },
+        {
+          "label": "لماذا لا يطبع مسار /limits مسار القاعدة؟",
+          "good": "المسار تفصيل تشغيلي لا يحتاجه العميل",
+          "wrong": [
+            "لأن Path لا يحتفظ بقيمته",
+            "لأن الحد لا يمكن حسابه مع المسار"
+          ],
+          "explanation": "العميل يحتاج حد الصفحة فقط. المسار محفوظ في Settings والحد محسوب مستقلاً عنه."
+        }
+      ],
+      "solution": "مرّر mapping مختلفاً لكل تطبيق وتحقق من حمولة /limits.",
+      "question": "ما فائدة تمرير كائن إعدادات إلى مصنع التطبيق؟",
+      "answer": "يتيح تكرار التطبيق بقيم صريحة من دون تعديل بيئة العملية داخل الاختبارات."
+    },
+    {
+      "id": "tenant-isolation",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/tenant-isolation.html",
+      "title": "Scoped SQLite Reads and Updates",
+      "objective": "أثبت أن تعديل مستند يعمل داخل نطاق عميله ويبقي سجل العميل الآخر سليماً.",
+      "concept": "عزل العميل يعني تقييد كل قراءة أو تعديل بهوية النطاق المصرح بها. المفتاح المركب tenant وid يسمح بتكرار معرف المستند في نطاقات مختلفة. يجب أن يظهر القيدان في WHERE حتى لو كان المعرف المنشأ عشوائياً.",
+      "use": "يشغّل مزود أرشفة فهرساً واحداً لشركة صيانة وشركة لوجستيات. تستورد الشركتان ملفاً يحمل الرقم D-1. يتوقع فريق الصيانة تعديل نسخته فقط، حتى عندما تكون بيانات العميلين في قاعدة مشتركة. يستمد التطبيق هوية العميل من سياق موثوق، مثل عضوية تحقق منها الخادم.",
+      "practice": "أنشئ fixture بصفين بمعرّف واحد ونطاقين. أجرِ UPDATE في نطاق office ثم افحص نسختي المستند بقراءات مستقلة. اختبر أيضاً صفاً غائباً. يتعين تكرار نفس تمارين العزل عند إضافة LIST أو DELETE أو تخزين مؤقت.",
+      "reference": "https://www.sqlite.org/lang_createtable.html",
+      "command": "python3 example.py",
+      "output": "Office revised, Warehouse terms",
+      "code": "from contextlib import closing\nimport sqlite3\n\ndef rename(connection, tenant: str, identifier: str, title: str) -> bool:\n    with connection:\n        result = connection.execute(\n            \"UPDATE documents SET title = ? WHERE tenant = ? AND id = ?\",\n            (title, tenant, identifier),\n        )\n    return result.rowcount == 1\n\ndef title_for(connection, tenant: str, identifier: str):\n    row = connection.execute(\n        \"SELECT title FROM documents WHERE tenant = ? AND id = ?\",\n        (tenant, identifier),\n    ).fetchone()\n    return row[0] if row is not None else None\n\nif __name__ == \"__main__\":\n    with closing(sqlite3.connect(\":memory:\")) as connection, connection:\n        connection.execute(\n            \"CREATE TABLE documents (tenant TEXT NOT NULL, id TEXT NOT NULL,\"\n            \"title TEXT NOT NULL, PRIMARY KEY (tenant, id))\"\n        )\n        connection.executemany(\"INSERT INTO documents VALUES (?, ?, ?)\", [\n            (\"office\", \"D-1\", \"Office terms\"),\n            (\"warehouse\", \"D-1\", \"Warehouse terms\"),\n        ])\n        assert rename(connection, \"office\", \"D-1\", \"Office revised\")\n        assert not rename(connection, \"unknown\", \"D-1\", \"Unexpected\")\n        office = title_for(connection, \"office\", \"D-1\")\n        warehouse = title_for(connection, \"warehouse\", \"D-1\")\n        assert office == \"Office revised\" and warehouse == \"Warehouse terms\"\n        print(f\"{office}, {warehouse}\")\n",
+      "example": "examples/tenant-isolation/example.py",
+      "prerequisites": [
+        "backend-settings"
+      ],
+      "exercises": [
+        {
+          "id": "tenant-isolation-1",
+          "prompt": "عدّل مستند office وتأكد من بقاء عنوان warehouse."
+        },
+        {
+          "id": "tenant-isolation-2",
+          "prompt": "اقرأ D-1 بنطاق عشوائي وتحقق من غيابه."
+        },
+        {
+          "id": "tenant-isolation-3",
+          "prompt": "أنشئ دالة DELETE واستعمل قيدَي tenant وid. اختبر أن حذف مستند office لا يحذف سجل warehouse."
+        }
+      ],
+      "mistake": "إذا تغيّر عنوان warehouse بعد تعديل office فتحقق من SQL. غياب tenant من WHERE يجعل id وحده يطابق صفين. اختبر fixture متعمداً فيه المعرف مكرر عبر النطاقات.",
+      "comparison": "معرف المستند يحدد العنصر داخل نطاقه. تقييد الاستعلام بالنطاق يعزل الصفوف. اعتمد مفتاحاً مركباً في الجداول وكرر الاختبارات في القراءة والكتابة معاً.",
+      "solutions": [
+        "استعمل rename(conn, \"office\", \"D-1\", \"Revised\") ثم تحقق من title_for(conn, \"warehouse\", \"D-1\") == \"Warehouse terms\".",
+        "أكّد title_for(conn, \"absent\", \"D-1\") is None رغم وجود نفس المعرف في نطاقين آخرين.",
+        "نفّذ DELETE FROM documents WHERE tenant = ? AND id = ?. بعد الالتزام تحقق من غياب مستند office وبقاء مستند warehouse."
+      ],
+      "quiz": [
+        {
+          "label": "ما الذي يجعل المعرف مكرراً عبر عميلين من دون تعارض؟",
+          "good": "مفتاح مركب على tenant وid",
+          "wrong": [
+            "حذف فهرس العنوان",
+            "تغيير ترتيب القراءة"
+          ],
+          "explanation": "المفتاح المركب يحدد الهوية داخل النطاق. خصائص العنوان وترتيب الاستعلام لا تغير قيد التفرد."
+        },
+        {
+          "label": "ما نتيجة rename لنطاق unknown في العينة؟",
+          "good": "False",
+          "wrong": [
+            "True مع تعديل سجل office",
+            "صف warehouse"
+          ],
+          "explanation": "الشرط يحصر التعديل في unknown وD-1، وهما لا يطابقان أي صف. لا يظهر أي سجل خارج النطاق."
+        },
+        {
+          "label": "من يقرر قيمة النطاق في نظام مصادق عليه؟",
+          "good": "التطبيق من هوية وعضوية تحقق منهما",
+          "wrong": [
+            "معرّف المورد وحده",
+            "عنوان المستند"
+          ],
+          "explanation": "السياق الموثوق يحدد الصلاحية. معرف المورد والعنوان قيم موارد لا تثبت عضوية المستخدم."
+        }
+      ],
+      "solution": "استعمل معاملين مرتبطين في كل عملية وأثبت أثر التغيير على نطاق واحد فقط.",
+      "question": "لماذا تضم حدود الاستعلام tenant حتى إذا كان id فريداً؟",
+      "answer": "للتأكد من أن النتيجة أو التعديل داخل نطاق العميل المصرح به، حتى لو عُرف معرف خارج ذلك النطاق."
+    },
+    {
       "id": "structured-output",
       "stage": "03-structured-output",
       "url": "curriculum/03-structured-output/structured-output.html",
@@ -1070,7 +1284,7 @@
       "code": "import json\n\ndef read_priority(raw: str) -> str:\n    result = json.loads(raw)\n    if isinstance(result, dict) and result.get(\"priority\") in (\"normal\", \"urgent\"):\n        return result[\"priority\"]\n    raise ValueError(\"Invalid priority\")\n\nprint(read_priority('{\"priority\": \"normal\"}'))\n",
       "example": "examples/structured-output/example.py",
       "prerequisites": [
-        "http-error-envelope"
+        "tenant-isolation"
       ],
       "exercises": [
         {
@@ -1419,7 +1633,26 @@
         },
         {
           "lesson": "document-http-api",
-          "task": "اعرض بيانات مستند عبر GET. اكتب حالة نجاح وحالة 404 باستدعاء TestClient."
+          "task": "شغّل واجهة التسجيل والقراءة محلياً. استعمل بصمة CLI لإضافة سجل، وجرّب القراءة بعد إعادة تشغيل التطبيق. تحقّق من الترحيل وتجربة تكرار المعرّف في نطاقين.",
+          "files": [
+            {
+              "url": "projects/document-hub/api.py",
+              "label": "تطبيق FastAPI"
+            },
+            {
+              "url": "projects/document-hub/requirements.txt",
+              "label": "التبعيات"
+            },
+            {
+              "url": "projects/document-hub/test_api.py",
+              "label": "اختبارات التخزين والعزل"
+            },
+            {
+              "url": "projects/document-hub/README.md",
+              "label": "خطوات التشغيل"
+            }
+          ],
+          "command": "python3 -m pip install -r projects/document-hub/requirements.txt\npython3 -m uvicorn api:create_app --factory --app-dir projects/document-hub"
         },
         {
           "lesson": "structured-output",

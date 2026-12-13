@@ -467,6 +467,138 @@ if __name__ == "__main__":
         assert set(invalid.json()["error"]) == {"code", "message"}
         print(missing.json()["error"]["code"], invalid.json()["error"]["code"])
 ---
+02|sqlite-schema-migrations|FastAPI & Backend Engineering|Versioned SQLite Schema Migrations|طوّر مخطط قاعدة مستندات قائمة مع الحفاظ على الصفوف ودعم إعادة تشغيل الترحيل.|https://www.sqlite.org/pragma.html#pragma_user_version
+Schema Migration خطوة ذات إصدار تغيّر شكل التخزين مع الحفاظ على البيانات القائمة. SQLite يتيح PRAGMA user_version كتخزين لرقم إصدار يحدده التطبيق. النقلة من إصدار إلى التالي يجب أن تشمل تغييرات الجداول وتسجيل رقم الإصدار في معاملة واحدة، كي يمثل الرقم ما تحقق فعلاً.
+يضيف فريق الأرشفة حقلاً لحالة المستند إلى فهرس يستعمله الموظفون. تُعطى السجلات السابقة حالة pending كي تظهر في طابور التدقيق. عند وصول نسخة تطبيق قديمة إلى ملف بإصدار أحدث، ارفض بدء التشغيل برسالة واضحة حتى لا يعمل التطبيق وفق مخطط لا يفهمه.
+تستخدم العينة BEGIN IMMEDIATE قبل قراءة الإصدار لتسلسل محاولات الترقية في قاعدة واحدة. شغّل كل عبارة في الاتصال نفسه. لا تستعمل executescript في مسار معاملة قائمة دون دراسة أثرها على حدود المعاملة. اختبر المسار من الإصدار الأول ومسار إعادة التشغيل على الملف نفسه.
+python3 example.py|2 pending
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+
+def migrate(path: Path) -> None:
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version > 2:
+            raise ValueError("Database schema is newer than this application")
+        if version == 0:
+            connection.execute("CREATE TABLE documents (id TEXT PRIMARY KEY NOT NULL)")
+            connection.execute("PRAGMA user_version = 1")
+        if version < 2:
+            connection.execute(
+                "ALTER TABLE documents ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'"
+            )
+            connection.execute("PRAGMA user_version = 2")
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "legacy.db"
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute("CREATE TABLE documents (id TEXT PRIMARY KEY NOT NULL)")
+            connection.execute("INSERT INTO documents VALUES (?)", ("D-1",))
+            connection.execute("PRAGMA user_version = 1")
+        migrate(path)
+        migrate(path)
+        with closing(sqlite3.connect(path)) as connection:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            rows = connection.execute("SELECT id, state FROM documents").fetchall()
+        assert rows == [("D-1", "pending")]
+        print(version, rows[0][1])
+---
+02|backend-settings|FastAPI & Backend Engineering|Typed Service Settings & Dependency Boundaries|حوّل الإعدادات النصية إلى قيم واضحة مرة واحدة قبل إنشاء واجهة المستندات.|https://fastapi.tiangolo.com/advanced/settings/
+Settings توصيف لقيم النشر التي تتغير بين تشغيل وآخر. متغيرات البيئة تدخل كنصوص، لذا تحتاج الأعداد والمسارات إلى تحويل وتحقق قبل استخدامها. قراءة الإعدادات عند إنشاء التطبيق تجعل الواجهة تعمل بقيم ثابتة طوال عمر النسخة، ويمكن للاختبار تمرير إعداد مستقل.
+تعمل نسخة التطوير بفهرس محلي وبحد صفحة قدره 20، وتشغّل اختبارات التكامل على ملف مؤقت بحد أصغر. إعطاء كل نسخة إعداداً صريحاً يحمي الاختبار من الكتابة في فهرس التطوير. ينبغي حفظ سلسلة اتصال حساسة أو مفتاح خدمة خارجي في مخزن الأسرار المعتمد للبيئة.
+تلقَّ Mapping داخل دالة التحويل، ثم مرر كائن Settings إلى مصنع التطبيق. في بدء التشغيل مرر os.environ. افصل فشل التحويل العددي عن الأخطاء في كل طلب. افحص قيم الصفر والحروف وتجاوز الحد الأعلى في اختبارات الحدود.
+python3 example.py|3 200
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+@dataclass(frozen=True)
+class Settings:
+    database: Path
+    page_size: int
+
+def load_settings(values: Mapping[str, str]) -> Settings:
+    filename = values.get("HUB_DATABASE", "documents.db").strip()
+    if not filename:
+        raise ValueError("HUB_DATABASE must be a non-empty path")
+    try:
+        page_size = int(values.get("HUB_PAGE_SIZE", "20"))
+    except ValueError as error:
+        raise ValueError("HUB_PAGE_SIZE must be an integer") from error
+    if not 1 <= page_size <= 100:
+        raise ValueError("HUB_PAGE_SIZE must be between 1 and 100")
+    return Settings(Path(filename), page_size)
+
+def create_app(settings: Settings) -> FastAPI:
+    app = FastAPI()
+
+    @app.get("/limits")
+    def limits() -> dict:
+        return {"page_size": settings.page_size}
+
+    return app
+
+if __name__ == "__main__":
+    settings = load_settings({"HUB_PAGE_SIZE": "3", "HUB_DATABASE": "test.db"})
+    assert settings.database == Path("test.db")
+    assert load_settings({}).page_size == 20
+    try:
+        load_settings({"HUB_PAGE_SIZE": "0"})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Invalid setting accepted")
+    with TestClient(create_app(settings)) as client:
+        response = client.get("/limits")
+        print(response.json()["page_size"], response.status_code)
+---
+02|tenant-isolation|FastAPI & Backend Engineering|Scoped SQLite Reads and Updates|أثبت أن تعديل مستند يعمل داخل نطاق عميله ويبقي سجل العميل الآخر سليماً.|https://www.sqlite.org/lang_createtable.html
+عزل العميل يعني تقييد كل قراءة أو تعديل بهوية النطاق المصرح بها. المفتاح المركب tenant وid يسمح بتكرار معرف المستند في نطاقات مختلفة. يجب أن يظهر القيدان في WHERE حتى لو كان المعرف المنشأ عشوائياً.
+يشغّل مزود أرشفة فهرساً واحداً لشركة صيانة وشركة لوجستيات. تستورد الشركتان ملفاً يحمل الرقم D-1. يتوقع فريق الصيانة تعديل نسخته فقط، حتى عندما تكون بيانات العميلين في قاعدة مشتركة. يستمد التطبيق هوية العميل من سياق موثوق، مثل عضوية تحقق منها الخادم.
+أنشئ fixture بصفين بمعرّف واحد ونطاقين. أجرِ UPDATE في نطاق office ثم افحص نسختي المستند بقراءات مستقلة. اختبر أيضاً صفاً غائباً. يتعين تكرار نفس تمارين العزل عند إضافة LIST أو DELETE أو تخزين مؤقت.
+python3 example.py|Office revised, Warehouse terms
+from contextlib import closing
+import sqlite3
+
+def rename(connection, tenant: str, identifier: str, title: str) -> bool:
+    with connection:
+        result = connection.execute(
+            "UPDATE documents SET title = ? WHERE tenant = ? AND id = ?",
+            (title, tenant, identifier),
+        )
+    return result.rowcount == 1
+
+def title_for(connection, tenant: str, identifier: str):
+    row = connection.execute(
+        "SELECT title FROM documents WHERE tenant = ? AND id = ?",
+        (tenant, identifier),
+    ).fetchone()
+    return row[0] if row is not None else None
+
+if __name__ == "__main__":
+    with closing(sqlite3.connect(":memory:")) as connection, connection:
+        connection.execute(
+            "CREATE TABLE documents (tenant TEXT NOT NULL, id TEXT NOT NULL,"
+            "title TEXT NOT NULL, PRIMARY KEY (tenant, id))"
+        )
+        connection.executemany("INSERT INTO documents VALUES (?, ?, ?)", [
+            ("office", "D-1", "Office terms"),
+            ("warehouse", "D-1", "Warehouse terms"),
+        ])
+        assert rename(connection, "office", "D-1", "Office revised")
+        assert not rename(connection, "unknown", "D-1", "Unexpected")
+        office = title_for(connection, "office", "D-1")
+        warehouse = title_for(connection, "warehouse", "D-1")
+        assert office == "Office revised" and warehouse == "Warehouse terms"
+        print(f"{office}, {warehouse}")
+---
 03|structured-output|LLM Engineering|Structured Output Validation|تحقق من مخرجات نموذج قبل استخدامها في منطق العمل.|https://docs.python.org/3/library/json.html
 Structured Output قيمة تنتظرها برمجياً وفق عقد حقول وأنواع محددة. نجاح قراءة JSON يضمن صحة التركيب فحسب، لذلك يلزم التحقق من المعنى والنطاق قبل التأثير على بيانات الشركة.
 قد يولد النموذج قيمة urgency لنقل تذكرة إلى قائمة الأولويات. تحقق من الخيارات في التطبيق، واضبط خيار المراجعة اليدوية عند التعذّر. أبقِ صلاحية النقل قراراً مستقلاً عن النص المولد.

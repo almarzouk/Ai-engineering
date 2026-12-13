@@ -93,7 +93,18 @@ hub_tasks = [
 ]
 for milestone, task in zip(projects[0]['milestones'], hub_tasks):
     milestone['task'] = task
-projects[0]['milestones'][1]['lesson'] = 'document-http-api'
+projects[0]['milestones'][1].update({
+    'lesson': 'document-http-api',
+    'task': 'شغّل واجهة التسجيل والقراءة محلياً. استعمل بصمة CLI لإضافة سجل، وجرّب القراءة بعد إعادة تشغيل التطبيق. تحقّق من الترحيل وتجربة تكرار المعرّف في نطاقين.',
+    'files': [
+        {'url': 'projects/document-hub/api.py', 'label': 'تطبيق FastAPI'},
+        {'url': 'projects/document-hub/requirements.txt', 'label': 'التبعيات'},
+        {'url': 'projects/document-hub/test_api.py', 'label': 'اختبارات التخزين والعزل'},
+        {'url': 'projects/document-hub/README.md', 'label': 'خطوات التشغيل'},
+    ],
+    'command': 'python3 -m pip install -r projects/document-hub/requirements.txt\n'
+               'python3 -m uvicorn api:create_app --factory --app-dir projects/document-hub',
+})
 projects.append({
     'id': 'business-data-processor', 'title': 'Business Data Processor',
     'url': 'projects/business-data-processor.html',

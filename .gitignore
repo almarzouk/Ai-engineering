@@ -3,3 +3,7 @@ __pycache__/
 .venv/
 .env
 node_modules/
+/hub.db
+/hub.db-journal
+/hub.db-wal
+/hub.db-shm

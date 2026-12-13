@@ -1,0 +1,89 @@
+"""Local document metadata API for step two of the hub."""
+from contextlib import closing
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import sqlite3
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException, Response
+from pydantic import BaseModel, Field
+
+SCHEMA_VERSION = 2
+
+
+@dataclass(frozen=True)
+class Settings:
+    database: Path
+    tenant: str
+
+    @classmethod
+    def from_env(cls):
+        database = os.environ.get("HUB_DATABASE", "hub.db").strip()
+        tenant = os.environ.get("HUB_TENANT", "office").strip()
+        if not database or not tenant:
+            raise ValueError("HUB_DATABASE and HUB_TENANT must be non-empty")
+        return cls(Path(database), tenant)
+
+
+class DocumentInput(BaseModel):
+    id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    title: str = Field(min_length=1, max_length=120)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class DocumentOutput(DocumentInput):
+    state: str
+
+
+def migrate(database: Path) -> None:
+    with closing(sqlite3.connect(database, isolation_level=None)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise ValueError("Unsupported database schema version")
+        if version == 0:
+            connection.execute(
+                "CREATE TABLE documents ("
+                "tenant TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL,"
+                "sha256 TEXT NOT NULL, PRIMARY KEY (tenant, id))"
+            )
+            connection.execute("PRAGMA user_version = 1")
+        if version < 2:
+            connection.execute(
+                "ALTER TABLE documents ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'"
+            )
+            connection.execute("PRAGMA user_version = 2")
+
+
+def create_app(settings: Optional[Settings] = None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    migrate(settings.database)
+    app = FastAPI(title="Intelligent Business Document Hub")
+
+    @app.post("/documents", status_code=201, response_model=DocumentOutput)
+    def register(document: DocumentInput, response: Response) -> dict:
+        with closing(sqlite3.connect(settings.database)) as connection, connection:
+            result = connection.execute(
+                "INSERT INTO documents (tenant, id, title, sha256) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (tenant, id) DO NOTHING",
+                (settings.tenant, document.id, document.title, document.sha256),
+            )
+            if result.rowcount == 0:
+                raise HTTPException(409, "Document identifier already exists")
+        response.headers["Location"] = f"/documents/{document.id}"
+        return {**document.model_dump(), "state": "pending"}
+
+    @app.get("/documents/{identifier}", response_model=DocumentOutput)
+    def lookup(identifier: str) -> dict:
+        with closing(sqlite3.connect(settings.database)) as connection:
+            connection.row_factory = sqlite3.Row
+            row = connection.execute(
+                "SELECT id, title, sha256, state FROM documents WHERE tenant = ? AND id = ?",
+                (settings.tenant, identifier),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Document not found")
+        return dict(row)
+
+    return app

@@ -20,15 +20,17 @@ python3 -m http.server 8000
 python3 scripts/author.py
 python3 scripts/validate.py
 python3 -m unittest discover -s projects/business-data-processor
-python3 -m unittest discover -s projects/document-hub
+python3 -m unittest discover -s projects/document-hub -p test_hub.py
 ```
 
 لتشغيل أمثلة FastAPI وPytest ضمن التحقق، ثبّت تبعيات الأمثلة في بيئة افتراضية ثم مرّر مسار مفسرها إلى سكربت التحقق:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install -r examples/fastapi-testing/requirements.txt -r examples/document-http-api/requirements.txt -r examples/http-error-envelope/requirements.txt -r examples/pytest-parametrize/requirements.txt
+.venv/bin/python -m pip install -r examples/fastapi-testing/requirements.txt -r examples/backend-settings/requirements.txt -r examples/document-http-api/requirements.txt -r examples/http-error-envelope/requirements.txt -r examples/pytest-parametrize/requirements.txt
 ACADEMY_EXAMPLE_PYTHON=.venv/bin/python python3 scripts/validate.py
+.venv/bin/python -m pip install -r projects/document-hub/requirements.txt
+.venv/bin/python -m unittest discover -s projects/document-hub
 ```
 
 يولّد سكربت التأليف JSON وصفحات HTML مستقلة وأمثلة Python. ملفات النشر هي صفحات الجذر ومجلدات `assets` و`curriculum` و`data` و`datasets` و`examples` و`projects`. حافظ على المسارات النسبية عند النشر.
