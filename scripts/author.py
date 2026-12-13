@@ -75,7 +75,7 @@ for block in (chapters / 'core.txt').read_text().strip().split('\n---\n'):
         **({'companion_files': [
             {'path': f'examples/{slug}/{file}', 'label': file} for file in companion_files
         ]} if companion_files else {}),
-        **({'required_env': 'ACADEMY_PGVECTOR_DSN'} if slug == 'pgvector-scoped-search' else {}),
+        **({'required_env': 'ACADEMY_PGVECTOR_DSN'} if slug in {'pgvector-scoped-search', 'postgres-constraint-mapping'} else {}),
         **({'requirements': requirements} if (ROOT / requirements).is_file() else {}),
         'prerequisites': [earlier] if earlier else [],
         'exercises': [
@@ -265,6 +265,14 @@ projects.append({
         {'lesson': 'fastapi-openapi-contract', 'task': 'أضف حسابات محرر وقارئ واختبر منع الكتابة عند دور غير مناسب. تحقق من معرفات عمليات OpenAPI.'},
         {'lesson': 'http-pagination-fence', 'task': 'اقرأ صفحة وثائق بمعرف متابعة وسقف محدود. أضف سجلاً ثم أثبت أن الصفحة التالية ضمن الدورة القديمة تستبعده.'},
         {'lesson': 'http-conditional-update', 'task': 'استعمل ETag للتعديل والحذف، واختبر محاولة ثانية تستعمل إصداراً قديماً وتُرفض.'},
+        {'lesson': 'alembic-expand-schema', 'task': 'رقِّ قاعدة الإصدار الأول إلى إصدار التدقيق. تحقق من بقاء المستندات، واختبر تراجع تحديث عند إخفاق كتابة حدث التدقيق.',
+         'files': [
+             {'url': 'projects/document-management-api/schema_admin.py', 'label': 'أمر الترحيل المسبق'},
+             {'url': 'projects/document-management-api/migrations/versions/0001_management_tables.py', 'label': 'مراجعة المخطط الأولى'},
+             {'url': 'projects/document-management-api/migrations/versions/0002_document_audit.py', 'label': 'مراجعة سجل التدقيق'},
+         ],
+         'command': 'python3 projects/document-management-api/schema_admin.py'},
+
     ],
     'starter': 'projects/document-management-api/starter.py',
     'implementation': 'projects/document-management-api/app.py',

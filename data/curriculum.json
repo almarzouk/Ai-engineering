@@ -2960,6 +2960,367 @@
       "answer": "حتى تفحص قاعدة البيانات الشرط وتعدل الصف كعملية ذرية عبر المستدعين المتزامنين."
     },
     {
+      "id": "sqlalchemy-session-boundary",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/sqlalchemy-session-boundary.html",
+      "title": "SQLAlchemy Session, Flush & Commit Boundaries",
+      "objective": "افحص الفرق بين إرسال تغييرات الجلسة إلى قاعدة البيانات وتثبيتها.",
+      "concept": "Session تمثل وحدة عمل تتبع كيانات Python وتنسق الاستعلامات معها. يرسل flush الأوامر إلى قاعدة البيانات داخل المعاملة؛ قد يحصل الصف على معرف حتى قبل التزامه. Commit يثبت التغييرات ويجعلها متاحة للمعاملات الأخرى حسب مستوى العزل. Rollback يتراجع عن التغييرات غير الملتزمة.",
+      "use": "تنشئ واجهة المستندات كائناً وتحتاج معرفه لإرفاق حدث تدقيق قبل نشر النتيجة. يتيح flush الحصول على المعرف ثم إدخال الحدث داخل نفس المعاملة. إذا فشلت المرحلة الثانية يعيد rollback الكل، ويجب ألا يُعتبر المعرف دليلاً على اكتمال العمل.",
+      "practice": "استعمل جلسة قصيرة داخل مدير سياق. بعد flush افحص المعرف، ثم نفّذ rollback واقرأ عبر جلسة منفصلة. كرر الحفظ داخل Session.begin للتأكد من نجاح الالتزام عند مغادرة الكتلة دون استثناء.",
+      "reference": "https://docs.sqlalchemy.org/en/20/orm/session_basics.html",
+      "command": "python3 example.py",
+      "output": "0 1",
+      "code": "from sqlalchemy import create_engine, func, select\nfrom sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column\n\nclass Base(DeclarativeBase):\n    pass\n\nclass Record(Base):\n    __tablename__ = \"records\"\n    id: Mapped[int] = mapped_column(primary_key=True)\n    label: Mapped[str]\n\nif __name__ == \"__main__\":\n    engine = create_engine(\"sqlite://\")\n    Base.metadata.create_all(engine)\n    count = select(func.count()).select_from(Record)\n    with Session(engine) as staging:\n        candidate = Record(label=\"Uncommitted\")\n        staging.add(candidate)\n        staging.flush()\n        assert candidate.id is not None\n        staging.rollback()\n    with Session(engine) as reader:\n        empty = reader.scalar(count)\n    with Session(engine) as editor, editor.begin():\n        editor.add(Record(label=\"Saved\"))\n    with Session(engine) as reader:\n        print(empty, reader.scalar(count))\n    engine.dispose()\n",
+      "example": "examples/sqlalchemy-session-boundary/example.py",
+      "requirements": "examples/sqlalchemy-session-boundary/requirements.txt",
+      "prerequisites": [
+        "http-conditional-update"
+      ],
+      "exercises": [
+        {
+          "id": "sqlalchemy-session-boundary-1",
+          "prompt": "نفّذ flush وأثبت أن candidate.id أصبح متاحاً."
+        },
+        {
+          "id": "sqlalchemy-session-boundary-2",
+          "prompt": "نفّذ rollback وتحقق من أن جلسة جديدة تقرأ صفراً."
+        },
+        {
+          "id": "sqlalchemy-session-boundary-3",
+          "prompt": "أضف صفاً داخل begin وارفع خطأً قبل الخروج. افحص صفر صفوف، ثم أعد العملية بنجاح."
+        }
+      ],
+      "mistake": "إذا رأيت معرفاً ولم تجد الصف بعد إغلاق الجلسة، افحص موضع flush وcommit. قد تكون كتبت داخل معاملة تراجعت عند نهاية السياق.",
+      "comparison": "الالتزام لكل صف يجزّئ العمل. flush يتيح استعمال المعرف في نفس المعاملة. إغلاق عمل كامل ضمن begin يثبت أو يتراجع حسب نتيجة الكتلة.",
+      "solutions": [
+        "بعد staging.flush افحص candidate.id is not None. لا تتوقع أن يكون الصف مثبتاً.",
+        "بعد rollback افتح Session جديدة وأكّد أن scalar(count)==0.",
+        "أضف صفاً داخل editor.begin وارفع RuntimeError. اقرأ بعد الخروج وتأكد من صفر الصفوف قبل إعادة التجربة دون استثناء."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يضمن flush؟",
+          "good": "إرسال أوامر ضمن المعاملة الحالية",
+          "wrong": [
+            "إتاحة الصف لكل العملاء دائماً",
+            "إغلاق اتصال القاعدة"
+          ],
+          "explanation": "الإرسال يحصل قبل الالتزام. يبقى أثر المعاملة قابلاً للتراجع، ولا يغلق flush الاتصال."
+        },
+        {
+          "label": "أي عمل يثبّت المعاملة؟",
+          "good": "commit",
+          "wrong": [
+            "إنشاء كائن Record",
+            "قراءة id فقط"
+          ],
+          "explanation": "الإنشاء والتعيين لا يثبتان. commit هو الحد الذي يقبل التغييرات."
+        },
+        {
+          "label": "ماذا يحدث داخل begin إذا خرج استثناء؟",
+          "good": "يتراجع مدير المعاملة",
+          "wrong": [
+            "يثبت الصفوف دائماً",
+            "يعيد تسمية الجدول"
+          ],
+          "explanation": "السياق يعالج الإخفاق بالتراجع. التثبيت مشروط بخروج طبيعي."
+        }
+      ],
+      "solution": "قارن القراءة من جلسة منفصلة بعد إغلاق جلسة الكتابة.",
+      "question": "هل وجود id بعد flush يثبت نجاح الالتزام؟",
+      "answer": "يملك الصف معرفاً داخل المعاملة، وقد يختفي بعد rollback."
+    },
+    {
+      "id": "sqlalchemy-atomic-audit",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/sqlalchemy-atomic-audit.html",
+      "title": "Atomic Repository Writes & Audit Records",
+      "objective": "اكتب سجل العمل وسجل التدقيق في معاملة واحدة واختبر التراجع عند إخفاق الخطوة الثانية.",
+      "concept": "المعاملة الذرية تثبت مجموعة العمليات معاً أو تتراجع عنها معاً. يوفر engine.begin أو session.begin حدوداً واضحة. توضع كتابة أثر التدقيق في نفس المعاملة إذا كان يلزم أن يظل متوافقاً مع الصف، ويمكن نقل إرسال الإشعارات الخارجية إلى عامل لاحق بعد تثبيت سجل الحدث.",
+      "use": "تعدل خدمة عنوان سياسة. إذا تغير العنوان وتقاعس تسجيل الحدث بسبب خطأ في القاعدة، يصعب تحديد ما تغيّر ومن طلبه. ترفض طبقة التطبيق تأكيد النجاح حتى تُثبت الكتابتان، ويستطيع اختبار الفشل التأكد من بقاء النسخة السابقة.",
+      "practice": "ينشئ المثال جدولين في SQLite لتجربة حدود SQLAlchemy دون خدمة منفصلة. اختبر إدخال مستند ثم افتعل تكرار معرّف الحدث. يبين العدّ النهائي أن المستند الثاني لم يثبت بعد ظهور IntegrityError من الخطوة الثانية.",
+      "reference": "https://docs.sqlalchemy.org/en/20/orm/session_transaction.html",
+      "command": "python3 example.py",
+      "output": "1 1",
+      "code": "from sqlalchemy import create_engine, text\nfrom sqlalchemy.exc import IntegrityError\n\ndef register(engine, document_id, event_id):\n    with engine.begin() as connection:\n        connection.execute(text(\"INSERT INTO documents VALUES (:id)\"), {\"id\": document_id})\n        connection.execute(text(\"INSERT INTO events VALUES (:id)\"), {\"id\": event_id})\n\nif __name__ == \"__main__\":\n    engine = create_engine(\"sqlite://\")\n    with engine.begin() as connection:\n        connection.execute(text(\"CREATE TABLE documents (id integer primary key)\"))\n        connection.execute(text(\"CREATE TABLE events (id integer primary key)\"))\n    register(engine, 1, 7)\n    try:\n        register(engine, 2, 7)\n    except IntegrityError:\n        pass\n    else:\n        raise AssertionError(\"Expected duplicate audit event\")\n    with engine.connect() as connection:\n        print(connection.scalar(text(\"SELECT count(*) FROM documents\")),\n              connection.scalar(text(\"SELECT count(*) FROM events\")))\n    engine.dispose()\n",
+      "example": "examples/sqlalchemy-atomic-audit/example.py",
+      "requirements": "examples/sqlalchemy-atomic-audit/requirements.txt",
+      "prerequisites": [
+        "sqlalchemy-session-boundary"
+      ],
+      "exercises": [
+        {
+          "id": "sqlalchemy-atomic-audit-1",
+          "prompt": "أنشئ مستنداً وحدثاً بمعرفين صالحين وتأكد من وجودهما."
+        },
+        {
+          "id": "sqlalchemy-atomic-audit-2",
+          "prompt": "أعد استعمال معرّف حدث مع مستند جديد وتحقق من تراجع الإدخالين."
+        },
+        {
+          "id": "sqlalchemy-atomic-audit-3",
+          "prompt": "بدّل ترتيب عمليتي الكتابة وتحقق من أن رفض معرف المستند يتراجع عن حدث جديد أضيف في نفس المعاملة."
+        }
+      ],
+      "mistake": "إذا حصلت على مستند دون حدثه بعد فشل الإدخال، راجع هل تعمل العمليتان على اتصال ومعاملة مشتركين. التزام منفصل يفسر عدم توافق العدّ.",
+      "comparison": "تسجيل التدقيق بعد commit مستقل قد يترك فجوة. ضعه داخل نفس وحدة العمل. لتسليم خارجي استعمل حدثاً محفوظاً عامله عامل مستقل بعد الالتزام.",
+      "solutions": [
+        "نفّذ register(engine,1,7) وتأكد من عد مستند واحد وحدث واحد.",
+        "أعد register(engine,2,7) واعترض IntegrityError. اقرأ جدول المستندات وأكد غياب 2.",
+        "داخل register اكتب الحدث أولاً ثم المستند. استعمل معرف مستند مكرراً مع حدث جديد وتحقق من عدم تثبيت الحدث الجديد."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يفعل التراجع عند إخفاق الإدخال الثاني؟",
+          "good": "يلغي الإدخال الأول من نفس المعاملة",
+          "wrong": [
+            "يلغي كل الصفوف القديمة",
+            "يترك الإدخال الأول دائماً"
+          ],
+          "explanation": "العملية داخل engine.begin وحدة واحدة. لا يتراجع عن معاملة التزمت قبلها."
+        },
+        {
+          "label": "هل يحتوي SQLite في هذا المثال على طبقة HTTP؟",
+          "good": "هو اختبار معاملة بلا خادم HTTP",
+          "wrong": [
+            "يختبر العميل تلقائياً",
+            "لا يدعم المعاملات"
+          ],
+          "explanation": "المثال يختبر حدود SQLAlchemy مع قاعدة محلية. واجهة HTTP اختبار مستقل."
+        },
+        {
+          "label": "ما الحالة التي تؤكد نجاح المعاملة؟",
+          "good": "الخروج دون خطأ وإمكانية رؤية العمليتين بعد الالتزام",
+          "wrong": [
+            "نجاح أول INSERT فقط",
+            "حصول المستند على معرف فقط"
+          ],
+          "explanation": "النجاح يشمل الكتابتين. لا تكفي خطوة جزئية كي تعتبر العملية منتهية."
+        }
+      ],
+      "solution": "استعمل عدّاً من اتصال جديد لتمييز آثار المعاملة السابقة واللاحقة.",
+      "question": "لماذا تكتب سجل التدقيق داخل نفس المعاملة؟",
+      "answer": "حتى لا يثبت تغيير العمل من دون سجله أو يثبت سجل لكتابة تراجعت."
+    },
+    {
+      "id": "postgres-constraint-mapping",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/postgres-constraint-mapping.html",
+      "title": "Named PostgreSQL Constraints and HTTP Conflicts",
+      "objective": "ميّز التعارض المتوقع بواسطة SQLSTATE واسم القيد، دون عرض رسالة قاعدة البيانات.",
+      "concept": "يعيد PostgreSQL SQLSTATE لتصنيف الخطأ بطريقة مستقرة، ويستطيع السائق إتاحة اسم القيد ضمن بيانات تشخيص. لمعالجة تعارض متوقع، طابق الرمز والاسم معاً؛ فقد تكون هناك قيود فريدة أخرى تشير إلى سبب يحتاج معاملة مختلفة. لا تعتمد على تحليل نص قد يتغير بالترجمة أو بين نسخ القاعدة.",
+      "use": "يحمي قيد فريد اسم الحساب من التسجيل المكرر في وقت واحد. يعلن التطبيق 409 عندما يخالف المستدعي قيد اسم المستخدم المعرف، بينما يحتفظ بخطأ غير معروف لمسار تشغيل عام. يحافظ ذلك على رسائل محددة دون تسريب تفاصيل القاعدة أو المدخلات.",
+      "practice": "اضبط ACADEMY_PGVECTOR_DSN إلى قاعدة PostgreSQL للمختبر. ينشئ المثال جدولاً مؤقتاً ويجرب خطأ اسم مستخدم معروفاً. فعّل حدود المعاملة أو rollback بعد الاستثناء قبل الاستعلام من نفس الاتصال. اقرأ النتائج من SQLSTATE والاسم بدلاً من تحليل نص السائق.",
+      "reference": "https://www.postgresql.org/docs/current/errcodes-appendix.html",
+      "command": "python3 example.py",
+      "output": "409 1",
+      "code": "import os\n\nimport psycopg\n\ndef translate(error: psycopg.Error) -> int:\n    if error.sqlstate == \"23505\" and error.diag.constraint_name == \"uq_lab_username\":\n        return 409\n    raise error\n\nif __name__ == \"__main__\":\n    with psycopg.connect(os.environ[\"ACADEMY_PGVECTOR_DSN\"], autocommit=True) as db:\n        db.execute(\n            \"CREATE TEMP TABLE users_lab (username text, CONSTRAINT uq_lab_username UNIQUE (username))\"\n        )\n        db.execute(\"INSERT INTO users_lab VALUES (%s)\", (\"reviewer\",))\n        try:\n            db.execute(\"INSERT INTO users_lab VALUES (%s)\", (\"reviewer\",))\n        except psycopg.Error as error:\n            status = translate(error)\n        else:\n            raise AssertionError(\"Expected PostgreSQL unique constraint\")\n        print(status, db.execute(\"SELECT count(*) FROM users_lab\").fetchone()[0])\n",
+      "example": "examples/postgres-constraint-mapping/example.py",
+      "required_env": "ACADEMY_PGVECTOR_DSN",
+      "requirements": "examples/postgres-constraint-mapping/requirements.txt",
+      "prerequisites": [
+        "sqlalchemy-atomic-audit"
+      ],
+      "exercises": [
+        {
+          "id": "postgres-constraint-mapping-1",
+          "prompt": "شغّل المثال وتحقق من 409 وصف واحد."
+        },
+        {
+          "id": "postgres-constraint-mapping-2",
+          "prompt": "بدّل اسم القيد إلى uq_other وتحقق من أن الدالة لا تحول الخطأ إلى 409 تلقائياً."
+        },
+        {
+          "id": "postgres-constraint-mapping-3",
+          "prompt": "أضف قيد NOT NULL وتحقق من أن SQLSTATE لذلك الإخفاق يختلف عن 23505."
+        }
+      ],
+      "mistake": "إذا رُجع 409 بسبب قيد مختلف، افحص constraint_name وsqlstate معاً. لا تخلط تعارض المستخدم مع خطأ قيمة ناقصة أو عطل تخزين.",
+      "comparison": "رسالة قاعدة خام قد تكشف تفاصيل. ترجمة القيد المعروف تحافظ على عقد HTTP. اترك الأخطاء غير المعرّفة لمسار آمن عام بدلاً من التخمين.",
+      "solutions": [
+        "شغّل قاعدة المختبر وتوقع المخرجات 409 1 بعد فشل المحاولة الثانية.",
+        "غيّر اسم القيد في CREATE TEMP TABLE إلى uq_other، ثم تحقق من انتشار الاستثناء بدلاً من الحصول على 409.",
+        "أضف NOT NULL إلى حقل مستقل واكتب NULL. افحص error.sqlstate وتحقق من أنه ليس 23505."
+      ],
+      "quiz": [
+        {
+          "label": "ما معنى 23505؟",
+          "good": "خرق قيد فريد",
+          "wrong": [
+            "نجاح الالتزام",
+            "رفض المصادقة"
+          ],
+          "explanation": "يرتبط الرمز بفئة التفرد في PostgreSQL. الإتمام والمصادقة لهما دلالات منفصلة."
+        },
+        {
+          "label": "لماذا تطابق اسم القيد؟",
+          "good": "لتمييز قاعدة العمل التي فشلت",
+          "wrong": [
+            "لتخمين كلمة مرور الخادم",
+            "لتحويل كل القيود إلى نجاح"
+          ],
+          "explanation": "قيد فريد على اسم مستخدم يختلف عن تعارض في معرف داخلي. التطبيق يحتاج الاستجابة المناسبة لكل قاعدة."
+        },
+        {
+          "label": "هل ينبغي أن يحتوي 409 نص الاستثناء الداخلي كاملاً؟",
+          "good": "يكفي عقد رسالة عامة مناسب للعميل",
+          "wrong": [
+            "نعم دائماً",
+            "يجب أن يحتوي كل معاملات SQL"
+          ],
+          "explanation": "الرسالة الخام قد تكشف مدخلات أو بنية مخزن. العقد الخارجي يصف الإجراء المتوقع دون تفاصيل داخلية."
+        }
+      ],
+      "solution": "قارن اسم قيد محدد ورمز الخطأ دون فحص نص الرسالة.",
+      "question": "لماذا تفحص اسم القيد إذا كان الرمز 23505 معروفاً؟",
+      "answer": "قد يخالف الطلب قيداً فريداً آخر له معنى مختلف في التطبيق."
+    },
+    {
+      "id": "sqlalchemy-savepoints",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/sqlalchemy-savepoints.html",
+      "title": "Savepoints & Isolated Item Failures",
+      "objective": "استورد دفعة مع التراجع عن الصف المخالف وحده داخل معاملة خارجية واحدة.",
+      "concept": "Savepoint نقطة تراجع داخل معاملة قاعدة البيانات. يسمح begin_nested بالتراجع إلى نقطة محددة ومواصلة المعاملة الخارجية بعد إخفاق عنصر مستقل. في PostgreSQL كثير من أخطاء الكتابة تجعل المعاملة الحالية في حالة فشل إلى أن تتراجع، لذا يُنشأ savepoint قبل الأمر المعرض للفشل، وليس بعده.",
+      "use": "تستورد المؤسسة قائمة معرفات قد تحتوي تكراراً. إذا كانت القاعدة تسمح بقبول العناصر السليمة مستقلة، يحفظ العامل كل عنصر في حدود نقطة تراجع ويجمع تقرير رفض. للعمل الذي يجب أن ينجح بكامله تظل المعاملة الواحدة بلا قبول جزئي هي العقد الصحيح.",
+      "practice": "اختبر ثلاثة أوامر كتابة داخل معاملة واحدة مع فشل الثاني. اعترض IntegrityError خارج كتلة begin_nested كي يُنفّذ التراجع الخاص بها. افحص الناتج من اتصال جديد بعد الالتزام الخارجي.",
+      "reference": "https://docs.sqlalchemy.org/en/20/orm/session_transaction.html#using-savepoint",
+      "command": "python3 example.py",
+      "output": "[1, 2] [1]",
+      "code": "from sqlalchemy import create_engine, text\nfrom sqlalchemy.exc import IntegrityError\n\nif __name__ == \"__main__\":\n    engine = create_engine(\"sqlite://\")\n    rejected = []\n    with engine.begin() as connection:\n        connection.execute(text(\"CREATE TABLE imports (id integer primary key)\"))\n        for identifier in (1, 1, 2):\n            try:\n                with connection.begin_nested():\n                    connection.execute(text(\"INSERT INTO imports VALUES (:id)\"), {\"id\": identifier})\n            except IntegrityError:\n                rejected.append(identifier)\n    with engine.connect() as connection:\n        ids = list(connection.scalars(text(\"SELECT id FROM imports ORDER BY id\")))\n    assert ids == [1, 2]\n    print(ids, rejected)\n    engine.dispose()\n",
+      "example": "examples/sqlalchemy-savepoints/example.py",
+      "requirements": "examples/sqlalchemy-savepoints/requirements.txt",
+      "prerequisites": [
+        "postgres-constraint-mapping"
+      ],
+      "exercises": [
+        {
+          "id": "sqlalchemy-savepoints-1",
+          "prompt": "شغّل المثال وتحقق من حفظ المعرفين وقائمة رفض واحدة."
+        },
+        {
+          "id": "sqlalchemy-savepoints-2",
+          "prompt": "أضف تكراراً لاخر صف وأثبت أن الرفض يحتفظ بترتيبه."
+        },
+        {
+          "id": "sqlalchemy-savepoints-3",
+          "prompt": "ارفع خطأً خارج begin_nested قبل انتهاء المعاملة الخارجية وتحقق من تراجع الصفوف السليمة أيضاً."
+        }
+      ],
+      "mistake": "إذا أصبحت المعاملة غير صالحة بعد أول عنصر مرفوض، افحص أن التقطت الخطأ بعد خروج begin_nested. استمرار الكتابة قبل التراجع إلى النقطة يترك حالة فشل.",
+      "comparison": "التراجع الكامل يحمي العمل الذي يجب أن ينجح معاً. النقاط الداخلية تحصر تأثير فشل عنصر مستقل. اجمع أسباب الرفض وصحح المدخلات قبل إعادة الدفعة.",
+      "solutions": [
+        "استعمل (1,1,2) وتحقق من [1,2] وrejected=[1].",
+        "جرّب (1,1,2,2) وتوقع قائمة رفض [1,2] مع بقاء نفس الصفين المقبولين.",
+        "أضف raise بعد الحلقة وقبل إغلاق engine.begin. افحص الصفوف قبل وبعد التراجع باستخدام جدول أنشأته في معاملة تحضير منفصلة."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يحدث للإدخال المخالف داخل savepoint؟",
+          "good": "يتراجع الجزء المعزول",
+          "wrong": [
+            "تلتزم العملية المخالفة",
+            "تُحذف القاعدة"
+          ],
+          "explanation": "النقطة تعزل أثر العنصر الحالي وتتيح العودة للمعاملة الخارجية بعد التراجع."
+        },
+        {
+          "label": "هل الالتزام الخارجي يبقى ضرورياً؟",
+          "good": "نعم لتثبيت كل المقبول",
+          "wrong": [
+            "لا، كل savepoint يثبت مستقلاً",
+            "لا توجد معاملة خارجية"
+          ],
+          "explanation": "تحرير savepoint لا يثبت الكل خارج المعاملة. يظل العمل خاضعاً للالتزام أو التراجع الخارجي."
+        },
+        {
+          "label": "أين يوضع except في العينة؟",
+          "good": "خارج begin_nested",
+          "wrong": [
+            "قبل الدخول إلى begin_nested",
+            "داخل SELECT النهائي فقط"
+          ],
+          "explanation": "مرور الخطأ خارج الكتلة يتيح لمدير النقطة تنفيذ التراجع قبل أن تتابع المعالجة."
+        }
+      ],
+      "solution": "اختبر الفرق بين تراجع عنصر مستقل وتراجع المعاملة الخارجية بكاملها.",
+      "question": "متى لا يناسبك قبول جزئي عبر savepoint؟",
+      "answer": "عندما تكون جميع عناصر الدفعة عملية أعمال واحدة يجب أن تثبت معاً."
+    },
+    {
+      "id": "alembic-expand-schema",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/alembic-expand-schema.html",
+      "title": "Alembic Revisions & Backward-Compatible Additions",
+      "objective": "أضف عموداً لمخطط قائم وأثبت بقاء البيانات وصلاحية القيمة الافتراضية.",
+      "concept": "Alembic ينظم تغييرات SQLAlchemy في إصدارات لها ترتيب وانتقال. تحدد دالة upgrade كيفية الانتقال إلى الإصدار الجديد. عند إضافة حقل مطلوب إلى جدول به بيانات، تحدد الترقية قيمة افتراضية أو تملأ الصفوف قبل فرض القيد. يشغّل النشر المنضبط الترحيل باستقلال عن كل عملية تطبيق.",
+      "use": "يحتاج مشروع إدارة المستندات إلى سجل تدقيق جديد مع استمرار قراءة المستندات التي أنشأها الإصدار السابق. توسعة المخطط بإضافة جدول أو عمود ملائم للإصدار القديم تقلل مخاطرة نشر العاملين بإصدارين مختلفين، على أن تُختبر الترقية مع بيانات قديمة.",
+      "practice": "يستعمل المختبر Alembic Operations فوق قاعدة SQLite محلية لعرض عملية إضافة عمود، ويستعمل المشروع المستقل ملفات مراجعة PostgreSQL وتاريخ إصدار. افحص القيمة في صف سابق، ثم أضف صفاً بالطريقة القديمة وأكّد أن كليهما يقرأ بنجاح.",
+      "reference": "https://alembic.sqlalchemy.org/en/latest/tutorial.html",
+      "command": "python3 example.py",
+      "output": "[(1, 'draft'), (2, 'draft')]",
+      "code": "from alembic.migration import MigrationContext\nfrom alembic.operations import Operations\nfrom sqlalchemy import Column, String, create_engine, text\n\nif __name__ == \"__main__\":\n    engine = create_engine(\"sqlite://\")\n    with engine.begin() as connection:\n        connection.execute(text(\"CREATE TABLE documents (id integer primary key)\"))\n        connection.execute(text(\"INSERT INTO documents (id) VALUES (1)\"))\n        migration = Operations(MigrationContext.configure(connection))\n        migration.add_column(\"documents\", Column(\"state\", String(16), nullable=False, server_default=\"draft\"))\n        connection.execute(text(\"INSERT INTO documents (id) VALUES (2)\"))\n        result = connection.execute(text(\"SELECT id,state FROM documents ORDER BY id\")).all()\n        assert result == [(1, \"draft\"), (2, \"draft\")]\n        print(result)\n    engine.dispose()\n",
+      "example": "examples/alembic-expand-schema/example.py",
+      "requirements": "examples/alembic-expand-schema/requirements.txt",
+      "prerequisites": [
+        "sqlalchemy-savepoints"
+      ],
+      "exercises": [
+        {
+          "id": "alembic-expand-schema-1",
+          "prompt": "طبّق الإضافة على صف قديم وتحقق من draft."
+        },
+        {
+          "id": "alembic-expand-schema-2",
+          "prompt": "أضف صفاً جديداً من دون state وافحص نجاح القراءة بقيمة draft."
+        },
+        {
+          "id": "alembic-expand-schema-3",
+          "prompt": "جرّب إزالة القيمة الافتراضية في نسخة من المثال وافحص سبب رفض إدخال صف قديم أو جديد عند فرض NOT NULL."
+        }
+      ],
+      "mistake": "رفض إضافة عمود مطلوب لجدول له صفوف يعني أن القيم القديمة تحتاج مسار تعبئة صالح. افحص server_default أو اعمل على مراحل تشمل backfill قبل تشديد القيد.",
+      "comparison": "تغيير الجدول يدوياً يصعّب التكرار. مراجعة Alembic توثق التغيير. اختبار إصدار قديم وبيانات قائمة يثبت توافق الخطوة مع حالة نشر واقعية.",
+      "solutions": [
+        "شغّل المثال وتحقق من ظهور \"draft\" في نتيجة الصف 1 الذي سبق ALTER.",
+        "كرر INSERT باستخدام id فقط بعد الترقية وتحقق من draft للصف 2.",
+        "في قاعدة مؤقتة احذف server_default وحافظ على nullable=False. جرّب إضافة العمود مع وجود الصف القديم واشرح خطأ SQLite، أو افحص فشل إدخال صف بدون الحالة في عقد لا يعطي قيمة."
+      ],
+      "quiz": [
+        {
+          "label": "بماذا تفيد server_default في هذه الترقية؟",
+          "good": "تعطي قيمة صالحة للصفوف أو الإدخالات التي لا تحددها",
+          "wrong": [
+            "تحذف الصفوف القديمة",
+            "تعطل قيد NOT NULL"
+          ],
+          "explanation": "القيمة الافتراضية جزء من المخطط وتدعم القراءة أو الإدخال وفق dialect. القيد يظل مطلوباً."
+        },
+        {
+          "label": "هل يغير create_all مخطط جدول قائم كما يفعل Alembic؟",
+          "good": "لا يصمم لتطبيق تغييرات المراجعات على جداول قائمة",
+          "wrong": [
+            "نعم يعالج كل التغييرات",
+            "يشغل كل مراجعات Alembic تلقائياً"
+          ],
+          "explanation": "create_all ينشئ الجداول الناقصة ولا يحل محل مسار إصدار وترحيل."
+        },
+        {
+          "label": "ماذا ينبغي أن يحتوي اختبار الترقية؟",
+          "good": "بيانات من مخطط سابق",
+          "wrong": [
+            "صفوف تُنشأ بعد الترقية فقط",
+            "معرّف المراجعة دون قاعدة"
+          ],
+          "explanation": "ترقية الإصدار القديم تختبر بقاء البيانات والتوافق. معرّف المراجعة وحده لا يثبت أي تحويل."
+        }
+      ],
+      "solution": "اختبر البيانات السابقة وتوافق الإدخال القديم مع المخطط الجديد.",
+      "question": "لماذا يُفضّل تشغيل الترحيل باستقلال عن عمال التطبيق؟",
+      "answer": "كي يتحكم النشر بترتيب ترقية المخطط ويتجنب سباق عمليات تحاول تنفيذ التغيير نفسه."
+    },
+    {
       "id": "structured-output",
       "stage": "03-structured-output",
       "url": "curriculum/03-structured-output/structured-output.html",
@@ -2974,7 +3335,7 @@
       "code": "import json\n\ndef read_priority(raw: str) -> str:\n    result = json.loads(raw)\n    if isinstance(result, dict) and result.get(\"priority\") in (\"normal\", \"urgent\"):\n        return result[\"priority\"]\n    raise ValueError(\"Invalid priority\")\n\nprint(read_priority('{\"priority\": \"normal\"}'))\n",
       "example": "examples/structured-output/example.py",
       "prerequisites": [
-        "http-conditional-update"
+        "alembic-expand-schema"
       ],
       "exercises": [
         {
@@ -6483,6 +6844,25 @@
         {
           "lesson": "http-conditional-update",
           "task": "استعمل ETag للتعديل والحذف، واختبر محاولة ثانية تستعمل إصداراً قديماً وتُرفض."
+        },
+        {
+          "lesson": "alembic-expand-schema",
+          "task": "رقِّ قاعدة الإصدار الأول إلى إصدار التدقيق. تحقق من بقاء المستندات، واختبر تراجع تحديث عند إخفاق كتابة حدث التدقيق.",
+          "files": [
+            {
+              "url": "projects/document-management-api/schema_admin.py",
+              "label": "أمر الترحيل المسبق"
+            },
+            {
+              "url": "projects/document-management-api/migrations/versions/0001_management_tables.py",
+              "label": "مراجعة المخطط الأولى"
+            },
+            {
+              "url": "projects/document-management-api/migrations/versions/0002_document_audit.py",
+              "label": "مراجعة سجل التدقيق"
+            }
+          ],
+          "command": "python3 projects/document-management-api/schema_admin.py"
         }
       ],
       "starter": "projects/document-management-api/starter.py",

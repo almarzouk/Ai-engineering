@@ -1113,6 +1113,145 @@ if __name__ == "__main__":
     assert document["title"] == "Updated once"
     print(first, stale, f'"{document["revision"]}"')
 ---
+02|sqlalchemy-session-boundary|FastAPI & Backend Engineering|SQLAlchemy Session, Flush & Commit Boundaries|افحص الفرق بين إرسال تغييرات الجلسة إلى قاعدة البيانات وتثبيتها.|https://docs.sqlalchemy.org/en/20/orm/session_basics.html
+Session تمثل وحدة عمل تتبع كيانات Python وتنسق الاستعلامات معها. يرسل flush الأوامر إلى قاعدة البيانات داخل المعاملة؛ قد يحصل الصف على معرف حتى قبل التزامه. Commit يثبت التغييرات ويجعلها متاحة للمعاملات الأخرى حسب مستوى العزل. Rollback يتراجع عن التغييرات غير الملتزمة.
+تنشئ واجهة المستندات كائناً وتحتاج معرفه لإرفاق حدث تدقيق قبل نشر النتيجة. يتيح flush الحصول على المعرف ثم إدخال الحدث داخل نفس المعاملة. إذا فشلت المرحلة الثانية يعيد rollback الكل، ويجب ألا يُعتبر المعرف دليلاً على اكتمال العمل.
+استعمل جلسة قصيرة داخل مدير سياق. بعد flush افحص المعرف، ثم نفّذ rollback واقرأ عبر جلسة منفصلة. كرر الحفظ داخل Session.begin للتأكد من نجاح الالتزام عند مغادرة الكتلة دون استثناء.
+python3 example.py|0 1
+from sqlalchemy import create_engine, func, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+
+class Base(DeclarativeBase):
+    pass
+
+class Record(Base):
+    __tablename__ = "records"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    label: Mapped[str]
+
+if __name__ == "__main__":
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    count = select(func.count()).select_from(Record)
+    with Session(engine) as staging:
+        candidate = Record(label="Uncommitted")
+        staging.add(candidate)
+        staging.flush()
+        assert candidate.id is not None
+        staging.rollback()
+    with Session(engine) as reader:
+        empty = reader.scalar(count)
+    with Session(engine) as editor, editor.begin():
+        editor.add(Record(label="Saved"))
+    with Session(engine) as reader:
+        print(empty, reader.scalar(count))
+    engine.dispose()
+---
+02|sqlalchemy-atomic-audit|FastAPI & Backend Engineering|Atomic Repository Writes & Audit Records|اكتب سجل العمل وسجل التدقيق في معاملة واحدة واختبر التراجع عند إخفاق الخطوة الثانية.|https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+المعاملة الذرية تثبت مجموعة العمليات معاً أو تتراجع عنها معاً. يوفر engine.begin أو session.begin حدوداً واضحة. توضع كتابة أثر التدقيق في نفس المعاملة إذا كان يلزم أن يظل متوافقاً مع الصف، ويمكن نقل إرسال الإشعارات الخارجية إلى عامل لاحق بعد تثبيت سجل الحدث.
+تعدل خدمة عنوان سياسة. إذا تغير العنوان وتقاعس تسجيل الحدث بسبب خطأ في القاعدة، يصعب تحديد ما تغيّر ومن طلبه. ترفض طبقة التطبيق تأكيد النجاح حتى تُثبت الكتابتان، ويستطيع اختبار الفشل التأكد من بقاء النسخة السابقة.
+ينشئ المثال جدولين في SQLite لتجربة حدود SQLAlchemy دون خدمة منفصلة. اختبر إدخال مستند ثم افتعل تكرار معرّف الحدث. يبين العدّ النهائي أن المستند الثاني لم يثبت بعد ظهور IntegrityError من الخطوة الثانية.
+python3 example.py|1 1
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError
+
+def register(engine, document_id, event_id):
+    with engine.begin() as connection:
+        connection.execute(text("INSERT INTO documents VALUES (:id)"), {"id": document_id})
+        connection.execute(text("INSERT INTO events VALUES (:id)"), {"id": event_id})
+
+if __name__ == "__main__":
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE documents (id integer primary key)"))
+        connection.execute(text("CREATE TABLE events (id integer primary key)"))
+    register(engine, 1, 7)
+    try:
+        register(engine, 2, 7)
+    except IntegrityError:
+        pass
+    else:
+        raise AssertionError("Expected duplicate audit event")
+    with engine.connect() as connection:
+        print(connection.scalar(text("SELECT count(*) FROM documents")),
+              connection.scalar(text("SELECT count(*) FROM events")))
+    engine.dispose()
+---
+02|postgres-constraint-mapping|FastAPI & Backend Engineering|Named PostgreSQL Constraints and HTTP Conflicts|ميّز التعارض المتوقع بواسطة SQLSTATE واسم القيد، دون عرض رسالة قاعدة البيانات.|https://www.postgresql.org/docs/current/errcodes-appendix.html
+يعيد PostgreSQL SQLSTATE لتصنيف الخطأ بطريقة مستقرة، ويستطيع السائق إتاحة اسم القيد ضمن بيانات تشخيص. لمعالجة تعارض متوقع، طابق الرمز والاسم معاً؛ فقد تكون هناك قيود فريدة أخرى تشير إلى سبب يحتاج معاملة مختلفة. لا تعتمد على تحليل نص قد يتغير بالترجمة أو بين نسخ القاعدة.
+يحمي قيد فريد اسم الحساب من التسجيل المكرر في وقت واحد. يعلن التطبيق 409 عندما يخالف المستدعي قيد اسم المستخدم المعرف، بينما يحتفظ بخطأ غير معروف لمسار تشغيل عام. يحافظ ذلك على رسائل محددة دون تسريب تفاصيل القاعدة أو المدخلات.
+اضبط ACADEMY_PGVECTOR_DSN إلى قاعدة PostgreSQL للمختبر. ينشئ المثال جدولاً مؤقتاً ويجرب خطأ اسم مستخدم معروفاً. فعّل حدود المعاملة أو rollback بعد الاستثناء قبل الاستعلام من نفس الاتصال. اقرأ النتائج من SQLSTATE والاسم بدلاً من تحليل نص السائق.
+python3 example.py|409 1
+import os
+
+import psycopg
+
+def translate(error: psycopg.Error) -> int:
+    if error.sqlstate == "23505" and error.diag.constraint_name == "uq_lab_username":
+        return 409
+    raise error
+
+if __name__ == "__main__":
+    with psycopg.connect(os.environ["ACADEMY_PGVECTOR_DSN"], autocommit=True) as db:
+        db.execute(
+            "CREATE TEMP TABLE users_lab (username text, CONSTRAINT uq_lab_username UNIQUE (username))"
+        )
+        db.execute("INSERT INTO users_lab VALUES (%s)", ("reviewer",))
+        try:
+            db.execute("INSERT INTO users_lab VALUES (%s)", ("reviewer",))
+        except psycopg.Error as error:
+            status = translate(error)
+        else:
+            raise AssertionError("Expected PostgreSQL unique constraint")
+        print(status, db.execute("SELECT count(*) FROM users_lab").fetchone()[0])
+---
+02|sqlalchemy-savepoints|FastAPI & Backend Engineering|Savepoints & Isolated Item Failures|استورد دفعة مع التراجع عن الصف المخالف وحده داخل معاملة خارجية واحدة.|https://docs.sqlalchemy.org/en/20/orm/session_transaction.html#using-savepoint
+Savepoint نقطة تراجع داخل معاملة قاعدة البيانات. يسمح begin_nested بالتراجع إلى نقطة محددة ومواصلة المعاملة الخارجية بعد إخفاق عنصر مستقل. في PostgreSQL كثير من أخطاء الكتابة تجعل المعاملة الحالية في حالة فشل إلى أن تتراجع، لذا يُنشأ savepoint قبل الأمر المعرض للفشل، وليس بعده.
+تستورد المؤسسة قائمة معرفات قد تحتوي تكراراً. إذا كانت القاعدة تسمح بقبول العناصر السليمة مستقلة، يحفظ العامل كل عنصر في حدود نقطة تراجع ويجمع تقرير رفض. للعمل الذي يجب أن ينجح بكامله تظل المعاملة الواحدة بلا قبول جزئي هي العقد الصحيح.
+اختبر ثلاثة أوامر كتابة داخل معاملة واحدة مع فشل الثاني. اعترض IntegrityError خارج كتلة begin_nested كي يُنفّذ التراجع الخاص بها. افحص الناتج من اتصال جديد بعد الالتزام الخارجي.
+python3 example.py|[1, 2] [1]
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError
+
+if __name__ == "__main__":
+    engine = create_engine("sqlite://")
+    rejected = []
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE imports (id integer primary key)"))
+        for identifier in (1, 1, 2):
+            try:
+                with connection.begin_nested():
+                    connection.execute(text("INSERT INTO imports VALUES (:id)"), {"id": identifier})
+            except IntegrityError:
+                rejected.append(identifier)
+    with engine.connect() as connection:
+        ids = list(connection.scalars(text("SELECT id FROM imports ORDER BY id")))
+    assert ids == [1, 2]
+    print(ids, rejected)
+    engine.dispose()
+---
+02|alembic-expand-schema|FastAPI & Backend Engineering|Alembic Revisions & Backward-Compatible Additions|أضف عموداً لمخطط قائم وأثبت بقاء البيانات وصلاحية القيمة الافتراضية.|https://alembic.sqlalchemy.org/en/latest/tutorial.html
+Alembic ينظم تغييرات SQLAlchemy في إصدارات لها ترتيب وانتقال. تحدد دالة upgrade كيفية الانتقال إلى الإصدار الجديد. عند إضافة حقل مطلوب إلى جدول به بيانات، تحدد الترقية قيمة افتراضية أو تملأ الصفوف قبل فرض القيد. يشغّل النشر المنضبط الترحيل باستقلال عن كل عملية تطبيق.
+يحتاج مشروع إدارة المستندات إلى سجل تدقيق جديد مع استمرار قراءة المستندات التي أنشأها الإصدار السابق. توسعة المخطط بإضافة جدول أو عمود ملائم للإصدار القديم تقلل مخاطرة نشر العاملين بإصدارين مختلفين، على أن تُختبر الترقية مع بيانات قديمة.
+يستعمل المختبر Alembic Operations فوق قاعدة SQLite محلية لعرض عملية إضافة عمود، ويستعمل المشروع المستقل ملفات مراجعة PostgreSQL وتاريخ إصدار. افحص القيمة في صف سابق، ثم أضف صفاً بالطريقة القديمة وأكّد أن كليهما يقرأ بنجاح.
+python3 example.py|[(1, 'draft'), (2, 'draft')]
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import Column, String, create_engine, text
+
+if __name__ == "__main__":
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE documents (id integer primary key)"))
+        connection.execute(text("INSERT INTO documents (id) VALUES (1)"))
+        migration = Operations(MigrationContext.configure(connection))
+        migration.add_column("documents", Column("state", String(16), nullable=False, server_default="draft"))
+        connection.execute(text("INSERT INTO documents (id) VALUES (2)"))
+        result = connection.execute(text("SELECT id,state FROM documents ORDER BY id")).all()
+        assert result == [(1, "draft"), (2, "draft")]
+        print(result)
+    engine.dispose()
+---
 03|structured-output|LLM Engineering|Structured Output Validation|تحقق من مخرجات نموذج قبل استخدامها في منطق العمل.|https://docs.python.org/3/library/json.html
 Structured Output قيمة تنتظرها برمجياً وفق عقد حقول وأنواع محددة. نجاح قراءة JSON يضمن صحة التركيب فحسب، لذلك يلزم التحقق من المعنى والنطاق قبل التأثير على بيانات الشركة.
 قد يولد النموذج قيمة urgency لنقل تذكرة إلى قائمة الأولويات. تحقق من الخيارات في التطبيق، واضبط خيار المراجعة اليدوية عند التعذّر. أبقِ صلاحية النقل قراراً مستقلاً عن النص المولد.

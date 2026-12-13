@@ -9,9 +9,11 @@ from typing import Literal, Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import String, create_engine, delete, func, select, update
+from sqlalchemy import ForeignKey, String, create_engine, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+
+from schema_admin import require_current
 
 ROLES = {"admin": {"read", "write", "users"}, "editor": {"read", "write"}, "reader": {"read"}}
 ETAG = re.compile(r'"([1-9][0-9]{0,9})"')
@@ -34,6 +36,23 @@ class Account(Base):
     username: Mapped[str] = mapped_column(String(48), unique=True)
     role: Mapped[str] = mapped_column(String(10))
     token_digest: Mapped[str] = mapped_column(String(64), unique=True)
+
+
+class AuditEvent(Base):
+    __tablename__ = "management_audit"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("management_users.id"))
+    document_id: Mapped[int]
+    action: Mapped[str] = mapped_column(String(12))
+    revision: Mapped[int]
+
+
+class AuditView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    actor_id: int
+    document_id: int
+    action: str
+    revision: int
 
 
 class DocumentInput(BaseModel):
@@ -79,18 +98,24 @@ def require_revision(value: Optional[str] = Header(default=None, alias="If-Match
     return int(match[1])
 
 
-def create_app(dsn: Optional[str] = None, admin_token: Optional[str] = None, *, connect_args=None) -> FastAPI:
+def create_app(dsn: Optional[str] = None, admin_token: Optional[str] = None, *, connect_args=None, require_migrations: Optional[bool] = None) -> FastAPI:
     dsn = dsn if dsn is not None else os.environ.get("DOCUMENTS_DSN", "")
     admin_token = admin_token if admin_token is not None else os.environ.get("DOCUMENTS_ADMIN_TOKEN", "")
     if not dsn.startswith("postgresql+psycopg://") or len(admin_token) < 32:
         raise ValueError("Set a PostgreSQL psycopg URL and an admin token of at least 32 characters")
+    if require_migrations is None:
+        require_migrations = os.environ.get("DOCUMENTS_REQUIRE_MIGRATIONS") == "1"
     engine = create_engine(dsn, connect_args=connect_args or {}, hide_parameters=True, pool_pre_ping=True)
     session_factory = sessionmaker(engine, expire_on_commit=False)
 
     @asynccontextmanager
     async def lifespan(app):
         try:
-            Base.metadata.create_all(engine)
+            if require_migrations:
+                with engine.connect() as connection:
+                    require_current(connection)
+            else:
+                Base.metadata.create_all(engine)
             with session_factory.begin() as db:
                 seed = insert(Account).values(
                     username="bootstrap-admin", role="admin", token_digest=digest(admin_token),
@@ -121,6 +146,7 @@ def create_app(dsn: Optional[str] = None, admin_token: Optional[str] = None, *, 
                 raise HTTPException(401, "Authentication required", headers={"WWW-Authenticate": "Bearer"})
             if action not in ROLES.get(account.role, set()):
                 raise HTTPException(403, "Operation not permitted")
+            return account
         return Depends(authorized)
 
     @app.post("/users", response_model=UserCreated, status_code=201,
@@ -144,10 +170,13 @@ def create_app(dsn: Optional[str] = None, admin_token: Optional[str] = None, *, 
         ]
 
     @app.post("/documents", response_model=DocumentOutput, status_code=201,
-              dependencies=[authorize("write")], operation_id="createDocument")
-    def create_document(document: DocumentInput, response: Response, db: Session = Depends(get_db)):
+              operation_id="createDocument")
+    def create_document(document: DocumentInput, response: Response, actor: Account = authorize("write"),
+                        db: Session = Depends(get_db)):
         row = Document(title=document.title)
         db.add(row)
+        db.flush()
+        db.add(AuditEvent(actor_id=actor.id, document_id=row.id, action="created", revision=row.revision))
         db.commit()
         response.headers["Location"] = str(app.url_path_for("get_document", identifier=row.id))
         response.headers["ETag"] = f'"{row.revision}"'
@@ -184,27 +213,37 @@ def create_app(dsn: Optional[str] = None, admin_token: Optional[str] = None, *, 
         return row
 
     @app.patch("/documents/{identifier}", response_model=DocumentOutput,
-               dependencies=[authorize("write")], operation_id="updateDocument")
+               operation_id="updateDocument")
     def update_document(document: DocumentInput, response: Response,
                         identifier: int = Path(ge=1, le=2_147_483_647),
-                        revision: int = Depends(require_revision), db: Session = Depends(get_db)):
+                        revision: int = Depends(require_revision), actor: Account = authorize("write"),
+                        db: Session = Depends(get_db)):
         row = db.execute(update(Document).where(
             Document.id == identifier, Document.revision == revision,
         ).values(title=document.title, revision=Document.revision + 1).returning(Document)).scalar_one_or_none()
         if row is None:
             raise HTTPException(412, "Document revision did not match")
+        db.add(AuditEvent(actor_id=actor.id, document_id=row.id, action="updated", revision=row.revision))
         db.commit()
         response.headers["ETag"] = f'"{row.revision}"'
         return row
 
-    @app.delete("/documents/{identifier}", status_code=204,
-                dependencies=[authorize("write")], operation_id="deleteDocument")
+    @app.delete("/documents/{identifier}", status_code=204, operation_id="deleteDocument")
     def delete_document(identifier: int = Path(ge=1, le=2_147_483_647),
-                        revision: int = Depends(require_revision), db: Session = Depends(get_db)):
-        result = db.execute(delete(Document).where(Document.id == identifier, Document.revision == revision))
-        if not result.rowcount:
+                        revision: int = Depends(require_revision), actor: Account = authorize("write"),
+                        db: Session = Depends(get_db)):
+        deleted_revision = db.execute(delete(Document).where(
+            Document.id == identifier, Document.revision == revision,
+        ).returning(Document.revision)).scalar_one_or_none()
+        if deleted_revision is None:
             raise HTTPException(412, "Document revision did not match")
+        db.add(AuditEvent(actor_id=actor.id, document_id=identifier, action="deleted", revision=deleted_revision))
         db.commit()
         return Response(status_code=204)
+
+    @app.get("/audit", response_model=list[AuditView], dependencies=[authorize("users")],
+             operation_id="listAuditEvents")
+    def list_audit(limit: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
+        return list(db.scalars(select(AuditEvent).order_by(AuditEvent.id).limit(limit)))
 
     return app

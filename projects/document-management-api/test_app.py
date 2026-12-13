@@ -7,6 +7,10 @@ import unittest
 from fastapi.testclient import TestClient
 import psycopg
 from psycopg import sql
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError
+
+from schema_admin import require_current, upgrade_schema
 
 from app import create_app
 
@@ -18,23 +22,29 @@ def bearer(token):
 
 
 @unittest.skipUnless(DSN, "Set DOCUMENTS_DSN to an isolated PostgreSQL lab database")
-class ManagementTests(unittest.TestCase):
+class PostgresCase(unittest.TestCase):
     def setUp(self):
         self.schema = "management_test_" + uuid4().hex
         self.admin = secrets.token_urlsafe(32)
         with psycopg.connect(DSN.replace("postgresql+psycopg:", "postgresql:", 1), autocommit=True) as db:
             db.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(self.schema)))
         self.addCleanup(self.drop_schema)
-        self.client = TestClient(create_app(
-            DSN, self.admin, connect_args={"options": f"-csearch_path={self.schema}"},
-        ))
-        self.client.__enter__()
-        self.addCleanup(self.client.__exit__, None, None, None)
-        self.headers = bearer(self.admin)
+        self.connect_args = {"options": f"-csearch_path={self.schema}"}
+        self.engine = create_engine(DSN, connect_args=self.connect_args)
+        self.addCleanup(self.engine.dispose)
 
     def drop_schema(self):
         with psycopg.connect(DSN.replace("postgresql+psycopg:", "postgresql:", 1), autocommit=True) as db:
             db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(self.schema)))
+
+
+class ManagementTests(PostgresCase):
+    def setUp(self):
+        super().setUp()
+        self.client = self.enterContext(TestClient(create_app(
+            DSN, self.admin, connect_args=self.connect_args,
+        )))
+        self.headers = bearer(self.admin)
 
     def post_document(self, title):
         response = self.client.post("/documents", headers=self.headers, json={"title": title})
@@ -98,3 +108,41 @@ class ManagementTests(unittest.TestCase):
             statuses = sorted(workers.map(write, ("First edit", "Second edit")))
         self.assertEqual(statuses, [200, 412])
         self.assertEqual(self.client.get(path, headers=self.headers).json()["revision"], 2)
+
+
+    def test_audit_history_shares_the_write_transaction(self):
+        created = self.post_document("Kept document")
+        path = created.headers["location"]
+        version = created.headers["etag"]
+        with self.engine.begin() as connection:
+            connection.execute(text(
+                "ALTER TABLE management_audit ADD CONSTRAINT lab_block_updates CHECK (action <> 'updated')"
+            ))
+        with self.assertRaises(IntegrityError):
+            self.client.patch(path, headers={**self.headers, "If-Match": version},
+                              json={"title": "Must roll back"})
+        kept = self.client.get(path, headers=self.headers)
+        self.assertEqual(kept.headers["etag"], version)
+        self.assertEqual(kept.json()["title"], "Kept document")
+        history = self.client.get("/audit", headers=self.headers).json()
+        self.assertEqual([row["action"] for row in history], ["created"])
+
+
+class MigrationTests(PostgresCase):
+    def test_existing_documents_survive_explicit_upgrade(self):
+        with self.engine.begin() as connection:
+            upgrade_schema(connection, "0001_management_tables")
+            connection.execute(text(
+                "INSERT INTO management_documents (title,revision) VALUES ('Pre-upgrade document',1)"
+            ))
+        with self.engine.connect() as connection, self.assertRaises(RuntimeError):
+            require_current(connection)
+        with self.engine.begin() as connection:
+            upgrade_schema(connection)
+            require_current(connection)
+        with TestClient(create_app(
+            DSN, self.admin, connect_args=self.connect_args, require_migrations=True,
+        )) as client:
+            response = client.get("/documents", headers=bearer(self.admin)).json()
+            self.assertEqual(response["documents"][0]["title"], "Pre-upgrade document")
+            self.assertEqual(client.get("/audit", headers=bearer(self.admin)).json(), [])
