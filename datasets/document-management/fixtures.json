@@ -1,0 +1,4 @@
+{
+  "users": [{"username": "reviewer", "role": "reader"}, {"username": "editor", "role": "editor"}],
+  "documents": [{"title": "Return policy"}, {"title": "Warehouse guide"}, {"title": "Invoice review"}]
+}

@@ -251,6 +251,28 @@ projects.append({
     'command': 'python3 projects/business-data-processor/processor.py datasets/invoices.csv',
     'test_command': 'python3 -m unittest discover -s projects/business-data-processor',
 })
+projects.append({
+    'id': 'document-management-api', 'title': 'Document Management REST API',
+    'url': 'projects/document-management-api.html',
+    'description': 'مشروع FastAPI مستقل يدير المستندات والحسابات في PostgreSQL باستخدام SQLAlchemy، ويختبر الصلاحيات والتصفح وتحديث النسخ.',
+    'milestones': [
+        {'lesson': 'fastapi-dependency-overrides', 'task': 'ابدأ من مسار المعاينة. استخرج جلسة PostgreSQL إلى اعتماد يوفّر اتصال العمل لكل طلب.',
+         'files': [
+             {'url': 'projects/document-management-api/README.md', 'label': 'خطوات الإعداد والقبول'},
+             {'url': 'projects/document-management-api/requirements.txt', 'label': 'تبعيات المشروع'},
+         ],
+         'command': 'python3 -m pip install -r projects/document-management-api/requirements.txt'},
+        {'lesson': 'fastapi-openapi-contract', 'task': 'أضف حسابات محرر وقارئ واختبر منع الكتابة عند دور غير مناسب. تحقق من معرفات عمليات OpenAPI.'},
+        {'lesson': 'http-pagination-fence', 'task': 'اقرأ صفحة وثائق بمعرف متابعة وسقف محدود. أضف سجلاً ثم أثبت أن الصفحة التالية ضمن الدورة القديمة تستبعده.'},
+        {'lesson': 'http-conditional-update', 'task': 'استعمل ETag للتعديل والحذف، واختبر محاولة ثانية تستعمل إصداراً قديماً وتُرفض.'},
+    ],
+    'starter': 'projects/document-management-api/starter.py',
+    'implementation': 'projects/document-management-api/app.py',
+    'tests': 'projects/document-management-api/test_app.py',
+    'sample': 'datasets/document-management/fixtures.json',
+    'command': 'python3 -m uvicorn app:create_app --factory --app-dir projects/document-management-api --no-access-log',
+    'test_command': 'python3 -m unittest discover -s projects/document-management-api -v',
+})
 (ROOT / 'data/curriculum.json').write_text(json.dumps({
     'stages': list(stages.values()), 'lessons': lessons, 'projects': projects,
 }, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')

@@ -2602,6 +2602,364 @@
       "answer": "للتأكد من أن النتيجة أو التعديل داخل نطاق العميل المصرح به، حتى لو عُرف معرف خارج ذلك النطاق."
     },
     {
+      "id": "fastapi-dependency-overrides",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/fastapi-dependency-overrides.html",
+      "title": "FastAPI Dependencies & Request-Level Substitution",
+      "objective": "استبدل مصدر البيانات في اختبار HTTP دون تغيير شيفرة المسار.",
+      "concept": "Dependency وظيفة يطلب FastAPI نتيجتها عند إعداد الاستدعاء. تفصل حقن الاعتمادات بناء المورد عن استعماله، وتسمح بتوفير مستودع معيّن في التشغيل وبديل مضبوط في الاختبار. يستعمل dependency_overrides كائن دالة الاعتماد الأصلي مفتاحاً للاستبدال.",
+      "use": "يعرض تطبيق فهرساً للمستندات ويريد الفريق تأكيد شكل الرد دون تجهيز قاعدة حقيقية لكل اختبار HTTP. يحقن اختبار المسار قائمة قصيرة، بينما تبقى اختبارات المستودع منفصلة للتحقق من الاستعلام والتخزين.",
+      "practice": "كوّن تطبيقاً جديداً للاختبار أو أزل override في finally كي لا يؤثر على اختبارات أخرى. أثبت أن مسار HTTP يقرأ بيانات البديل أثناء وجوده، وأنه يعود إلى التبعية المعتادة بعد تنظيف الإعداد. لا تغطِّ فشل التبعية الحقيقية باختبار واجهة فقط.",
+      "reference": "https://fastapi.tiangolo.com/advanced/testing-dependencies/",
+      "command": "python3 example.py",
+      "output": "synthetic original",
+      "code": "from fastapi import Depends, FastAPI\nfrom fastapi.testclient import TestClient\n\napp = FastAPI()\n\ndef document_title() -> str:\n    return \"original\"\n\n@app.get(\"/document\")\ndef document(title: str = Depends(document_title)) -> dict:\n    return {\"title\": title}\n\nif __name__ == \"__main__\":\n    app.dependency_overrides[document_title] = lambda: \"synthetic\"\n    try:\n        with TestClient(app) as client:\n            replaced = client.get(\"/document\").json()[\"title\"]\n    finally:\n        app.dependency_overrides.pop(document_title)\n    with TestClient(app) as client:\n        original = client.get(\"/document\").json()[\"title\"]\n    print(replaced, original)\n",
+      "example": "examples/fastapi-dependency-overrides/example.py",
+      "requirements": "examples/fastapi-dependency-overrides/requirements.txt",
+      "prerequisites": [
+        "tenant-isolation"
+      ],
+      "exercises": [
+        {
+          "id": "fastapi-dependency-overrides-1",
+          "prompt": "شغّل الطلب الأول وتحقق من synthetic."
+        },
+        {
+          "id": "fastapi-dependency-overrides-2",
+          "prompt": "غيّر البديل إلى fixture-title وتحقق من أنه يصل إلى حمولة HTTP."
+        },
+        {
+          "id": "fastapi-dependency-overrides-3",
+          "prompt": "ارفع خطأ تجريبياً داخل كتلة الاختبار وأثبت أن finally ينظف مفتاح override."
+        }
+      ],
+      "mistake": "إذا ظهر الرد original أثناء الاختبار فافحص هل مفتاح القاموس هو كائن document_title نفسه الذي مررته إلى Depends. الاسم النصي لا يبدل الوظيفة.",
+      "comparison": "تغيير متغير عام للمصدر يربط الاختبارات. override يستبدل التبعية عند المسار. تنظيفه يمنع تداخل الاختبارات، وفحص المستودع يحتاج اتصالاً حقيقياً في اختبار مستقل.",
+      "solutions": [
+        "شغّل العينة وتوقع synthetic ثم original.",
+        "بدّل lambda إلى fixture-title وتحقق من client.get(\"/document\").json() أثناء وجود override.",
+        "ضع raise RuntimeError داخل try واجعل finally تزيل المفتاح. اعترض الخطأ خارج الكتلة وأكد عدم وجود document_title في dependency_overrides."
+      ],
+      "quiz": [
+        {
+          "label": "ما المفتاح الصحيح للاستبدال؟",
+          "good": "كائن دالة الاعتماد الأصلية",
+          "wrong": [
+            "عنوان URL",
+            "نص عنوان المستند"
+          ],
+          "explanation": "FastAPI يربط الوظيفة الأصلية بالبديل. عنوان المسار والبيانات أشياء أخرى."
+        },
+        {
+          "label": "متى ينبغي تنظيف override؟",
+          "good": "بعد انتهاء حاجة الاختبار إليه",
+          "wrong": [
+            "بعد نشر النظام فقط",
+            "قبل كل استدعاء للبديل"
+          ],
+          "explanation": "التنظيف بعد الاستعمال يعزل الاختبارات، أما التنظيف قبل الطلب فيعطل الاستبدال."
+        },
+        {
+          "label": "ما الذي لا يغطيه هذا الاختبار؟",
+          "good": "سلوك مستودع حقيقي خلف الاعتماد",
+          "wrong": [
+            "وجود مسار GET",
+            "حقل title في الرد"
+          ],
+          "explanation": "البديل يزيل الاعتماد الحقيقي من التشغيل، بينما ما زال يختبر المسار ونتيجة HTTP."
+        }
+      ],
+      "solution": "اختبر حالة البديل ثم الطلب بعد إزالته ضمن نفس تطبيق الاختبار.",
+      "question": "ماذا يختبر الاستبدال؟",
+      "answer": "الجزء من المسار الذي يعتمد على البيانات المحقونة، دون إثبات سلوك المصدر الحقيقي."
+    },
+    {
+      "id": "fastapi-shared-lifespan",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/fastapi-shared-lifespan.html",
+      "title": "FastAPI Lifespan & Shared HTTP Clients",
+      "objective": "أنشئ عميلاً مشتركاً عند الإقلاع وحرره مرة واحدة عند توقف الخدمة.",
+      "concept": "Lifespan هو حد إنشاء وتهدئة التطبيق. تدير دالة async context manager الموارد المستمرة مثل عميل HTTP أو pool اتصال، ثم تغلقها بعد الخروج. إعادة استخدام العميل تسمح بإعادة استخدام الاتصالات. لا تعالج كتابة استدعاءات blocking داخل async لمجرد وضعها في lifespan.",
+      "use": "تتصل خدمة الاسترجاع بمزوّد حالة خارجي. بدل إنشاء عميل لكل طلب، تحتفظ النسخة بعميل قائم وتطبق مهلة الاتصال لكل استدعاء. عند انتهاء الخدمة، يغلق عداد الموارد وتستطيع الاختبارات مراقبة عمر العميل كاملاً.",
+      "practice": "في المختبر يستخدم mock transport كي تتجنب الشبكة الخارجية. افتح TestClient كمدير سياق لتشغيل lifespan. قبل الخروج، افحص أن المسار يستخدم العميل الذي أُنشئ. بعد الخروج تأكد من is_closed كي تختبر التنظيف لا الاستجابة وحدها.",
+      "reference": "https://fastapi.tiangolo.com/advanced/events/",
+      "command": "python3 example.py",
+      "output": "ready closed",
+      "code": "from contextlib import asynccontextmanager\n\nfrom fastapi import FastAPI, Request\nfrom fastapi.testclient import TestClient\nimport httpx\n\n@asynccontextmanager\nasync def lifespan(app):\n    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={\"status\": \"ready\"}))\n    async with httpx.AsyncClient(base_url=\"https://provider.test\", transport=transport) as client:\n        app.state.provider = client\n        yield\n\napp = FastAPI(lifespan=lifespan)\n\n@app.get(\"/provider-status\")\nasync def provider_status(request: Request):\n    reply = await request.app.state.provider.get(\"/state\")\n    reply.raise_for_status()\n    return reply.json()\n\nif __name__ == \"__main__\":\n    with TestClient(app) as test:\n        result = test.get(\"/provider-status\").json()\n        provider = app.state.provider\n        assert not provider.is_closed\n    assert provider.is_closed\n    print(result[\"status\"], \"closed\")\n",
+      "example": "examples/fastapi-shared-lifespan/example.py",
+      "requirements": "examples/fastapi-shared-lifespan/requirements.txt",
+      "prerequisites": [
+        "fastapi-dependency-overrides"
+      ],
+      "exercises": [
+        {
+          "id": "fastapi-shared-lifespan-1",
+          "prompt": "شغّل المسار وتحقق من ready."
+        },
+        {
+          "id": "fastapi-shared-lifespan-2",
+          "prompt": "أرسل طلبين داخل نفس TestClient وأثبت أن app.state.provider له الهوية نفسها."
+        },
+        {
+          "id": "fastapi-shared-lifespan-3",
+          "prompt": "بدّل الناقل ليرجع 503 واستعمل جلسة تنتهي بعد الفشل، ثم تحقق من إغلاق العميل."
+        }
+      ],
+      "mistake": "خطأ بأن provider لا يوجد في app.state قد ينتج من تشغيل الاختبار دون سياق TestClient. افحص أن الإقلاع حدث وأن مفتاح الحالة هو نفسه.",
+      "comparison": "إنشاء عميل لكل طلب يفقد إعادة استعمال الاتصال. lifespan يدير عمراً أطول بإغلاق واضح. يحتاج كل مورد إلى حد وتحقق منفصل عند التشغيل.",
+      "solutions": [
+        "استعمل TestClient مع with وتوقع ready ثم assert provider.is_closed خارج الكتلة.",
+        "نفّذ GET مرتين وخذ app.state.provider قبل وبعد. استخدم is للمقارنة وتوقع نفس الكائن.",
+        "بدّل MockTransport كي يعيد 503. استعمل TestClient مع raise_server_exceptions=False أو اعترض HTTPStatusError، ثم افحص الإغلاق بعد انتهاء السياق."
+      ],
+      "quiz": [
+        {
+          "label": "متى ينشأ العميل المشترك؟",
+          "good": "عند دخول lifespan",
+          "wrong": [
+            "عند استيراد test فقط",
+            "بعد إغلاق التطبيق"
+          ],
+          "explanation": "تستدعي مرحلة الدخول async with. بعد الإغلاق ينتهي العميل بدلاً من إنشائه."
+        },
+        {
+          "label": "من يقرر مهلة اتصال المورد؟",
+          "good": "إعدادات العميل أو الطلب",
+          "wrong": [
+            "عنوان المسار وحده",
+            "اسم async مع الدالة"
+          ],
+          "explanation": "المهلة سياسة يجب ضبطها. async لا يفرض حدود زمن تلقائياً."
+        },
+        {
+          "label": "كيف يثبت الاختبار تحرير المورد؟",
+          "good": "بفحص is_closed بعد الخروج",
+          "wrong": [
+            "بوطباعة ready فقط",
+            "بإنشاء عميل ثانٍ"
+          ],
+          "explanation": "رد HTTP لا يثبت تحرير الموارد. is_closed بعد السياق يفحص حالة العميل نفسه."
+        }
+      ],
+      "solution": "راقب هوية العميل وحالة إغلاقه بشكل منفصل عن حمولة المسار.",
+      "question": "لماذا تستعمل TestClient داخل with لاختبار lifespan؟",
+      "answer": "لتشغيل مراحل الإقلاع والإغلاق عند الدخول والخروج من السياق."
+    },
+    {
+      "id": "fastapi-openapi-contract",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/fastapi-openapi-contract.html",
+      "title": "OpenAPI Contract and Stable Operation IDs",
+      "objective": "تحقق آلياً من اسم العملية ومدخلاتها ونموذج الاستجابة في OpenAPI.",
+      "concept": "OpenAPI مخطط قابل للقراءة آلياً يصف المسارات والطرق وأنواع البيانات. operationId معرّف ثابت تستعمله أدوات توليد العميل لتسمية الاستدعاءات. يمكن لاختبار المخطط أن يكشف إزالة اسم أو حالة نجاح يعتمد عليها عميل خارجي، لكن اختبارات الاستدعاء تبقى لازمة لسلوك العملية.",
+      "use": "يستعمل مشروع الأرشفة عميلين أحدهما مكتوب بـ TypeScript. إذا تغير اسم دالة توليد العميل عند إعادة تسمية دالة Python، قد ينكسر توليد الواجهة. يعلن الفريق operation_id عمداً ويراجع تغيرات العقد عند تطوير الاستجابة.",
+      "practice": "عرّف اسم عملية مستقلاً عن اسم دالة Python. اقرأ المخطط المولد وعناصر المسار ثم اختبر وجود مخطط نجاح 200 ونوع معامل المسار. لا تتعلق بأجزاء المخطط التي لا تعتمد عليها التطبيقات مثل ترتيب العناصر في JSON.",
+      "reference": "https://fastapi.tiangolo.com/tutorial/path-operation-advanced-configuration/",
+      "command": "python3 example.py",
+      "output": "getDocument 200",
+      "code": "from fastapi import FastAPI\nfrom pydantic import BaseModel\n\nclass Document(BaseModel):\n    id: int\n    title: str\n\napp = FastAPI()\n\n@app.get(\"/documents/{identifier}\", response_model=Document, operation_id=\"getDocument\")\ndef detail(identifier: int) -> Document:\n    return Document(id=identifier, title=\"Policy\")\n\nif __name__ == \"__main__\":\n    operation = app.openapi()[\"paths\"][\"/documents/{identifier}\"][\"get\"]\n    field, = operation[\"parameters\"]\n    assert field[\"in\"] == \"path\" and field[\"schema\"][\"type\"] == \"integer\"\n    assert operation[\"responses\"][\"200\"][\"content\"][\"application/json\"][\"schema\"][\"$ref\"]\n    print(operation[\"operationId\"], \"200\")\n",
+      "example": "examples/fastapi-openapi-contract/example.py",
+      "requirements": "examples/fastapi-openapi-contract/requirements.txt",
+      "prerequisites": [
+        "fastapi-shared-lifespan"
+      ],
+      "exercises": [
+        {
+          "id": "fastapi-openapi-contract-1",
+          "prompt": "طبّق اختباراً على operationId وتوقع getDocument."
+        },
+        {
+          "id": "fastapi-openapi-contract-2",
+          "prompt": "بدّل اسم دالة detail وأثبت أن operationId لم يتغير."
+        },
+        {
+          "id": "fastapi-openapi-contract-3",
+          "prompt": "حوّل identifier إلى str في نسخة محلية وتحقق من إخفاق فحص النوع ثم حدّث العقد إذا كان التغيير مقصوداً."
+        }
+      ],
+      "mistake": "إذا توقف توليد عميل بعد تغيير اسم دالة Python افحص operationId في نسخة المخطط المصدرة. معرّف العملية الثابت يمنع هذا التغير العرضي.",
+      "comparison": "اختبار الاستجابة وحده لا يختبر ما يستهلكه مولد العميل. فحص أجزاء المخطط المهمة يثبت المدخلات المعلنة. اختبار HTTP مستقل يتأكد من تنفيذها.",
+      "solutions": [
+        "استعمل assert operation[\"operationId\"]==\"getDocument\" بعد بناء المخطط.",
+        "غيّر اسم الدالة من detail إلى show_document وأبق operation_id كما هو. شغّل المثال وتحقق من بقاء المعرف.",
+        "استبدل identifier:int بـ str وأبق الاختبار يتوقع integer. تحقق من فشل الفحص، ثم راجع هل ينبغي قبول تغيير العقد."
+      ],
+      "quiz": [
+        {
+          "label": "ما الذي يميز operationId؟",
+          "good": "اسم العملية لأدوات توليد العميل",
+          "wrong": [
+            "عنوان قاعدة البيانات",
+            "شكل رمز الخطأ فقط"
+          ],
+          "explanation": "المعرف يدعم الربط المستقر مع العميل. المسار والمخططات تصف أجزاء أخرى من الاستدعاء."
+        },
+        {
+          "label": "أين يوصف identifier؟",
+          "good": "في parameters بوصفه path",
+          "wrong": [
+            "في responses فقط",
+            "في اسم ملف Python"
+          ],
+          "explanation": "يعلن OpenAPI معامل المسار ومخططه ضمن parameters لكل عملية."
+        },
+        {
+          "label": "هل يثبت اختبـار OpenAPI أن صفاً يُقرأ فعلياً من التخزين؟",
+          "good": "يحتاج ذلك اختبار HTTP وتخزين",
+          "wrong": [
+            "يثبته دائماً",
+            "يثبته اسم getDocument فقط"
+          ],
+          "explanation": "المخطط يصف العقد ولا يشغّل منطق القراءة. اختبار التكامل يتحقق من السلوك."
+        }
+      ],
+      "solution": "اثبت اتساق المخطط مع متطلبات العميل واستعمل استدعاء HTTP منفصلاً للسلوك.",
+      "question": "ما الذي قد ينكسر عند تغيير operationId؟",
+      "answer": "أسماء الدوال في عملاء يولدونها من عقد OpenAPI."
+    },
+    {
+      "id": "http-pagination-fence",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/http-pagination-fence.html",
+      "title": "Keyset Pagination with an Upper Bound",
+      "objective": "ثبّت سقفاً لمعرفات نتائج التصفح حتى لا تظهر إدخالات لاحقة ذات مفاتيح أعلى.",
+      "concept": "يستعمل Keyset Pagination مفتاحاً مرتباً لإكمال الصفحة عند حد حالي. إضافة سقف أعلى through للطلب الأول تقيّد التصفح بنفس مجال المعرفات عبر الطلبات التالية. هذا السقف لا يثبت لقطة كاملة؛ يمكن للحذف والتحديث، أو التزام معاملة لاحقاً بمعرف أقل، أن يغير ما يراه المستخدم.",
+      "use": "يقرأ المشغّل فهرس الوثائق صفحة صفحة. لا يريد استمرار نمو عدد الصفحات كلما أضيف مستند جديد أثناء جولته العادية. يحفظ المستعرض آخر معرف وسقف البحث الأول. أما تقرير تدقيق يتطلب لقطة صارمة فقد يحتاج استراتيجية تصدير منفصلة.",
+      "practice": "استعمل ترتيباً حتمياً ومعرفاً متزايداً وفريداً. يختار المختبر سقفاً في أول قراءة ثم يرسل المجال نفسه للصفحة التالية. قارن التصفح بعد إدخال وثيقة بمعرف أعلى وتأكد من غيابها حتى يبدأ المستخدم جولة جديدة.",
+      "reference": "https://www.postgresql.org/docs/current/transaction-iso.html",
+      "command": "python3 example.py",
+      "output": "[1, 2] [3, 4]",
+      "code": "def page(ids: list[int], after: int, through: int, size: int) -> list[int]:\n    if not 0 <= after <= through or size < 1:\n        raise ValueError(\"Invalid page bounds\")\n    return [identifier for identifier in sorted(ids) if after < identifier <= through][:size]\n\nif __name__ == \"__main__\":\n    ids = [1, 2, 3, 4]\n    through = max(ids)\n    first = page(ids, 0, through, 2)\n    ids.append(5)\n    second = page(ids, first[-1], through, 2)\n    assert page(ids, second[-1], through, 2) == []\n    print(first, second)\n",
+      "example": "examples/http-pagination-fence/example.py",
+      "prerequisites": [
+        "fastapi-openapi-contract"
+      ],
+      "exercises": [
+        {
+          "id": "http-pagination-fence-1",
+          "prompt": "استخرج أول صفين واستعمل آخر معرف للمواصلة."
+        },
+        {
+          "id": "http-pagination-fence-2",
+          "prompt": "أضف 5 بعد الصفحة الأولى وافحص غيابه مع through=4."
+        },
+        {
+          "id": "http-pagination-fence-3",
+          "prompt": "ابدأ جولة جديدة بسقف 5 وافحص ظهور المعرف. احذف 3 من البيانات أثناء الجولة القديمة وراقب لماذا ليس السقف لقطة ثابتة."
+        }
+      ],
+      "mistake": "إذا ظهرت عناصر جديدة من معرفات أعلى رغم استخدام through، راجع شرط <= ورمز الصفحة التالية. يجب إعادة إرسال الحديّن بدقة وتطبيق ترتيب ثابت.",
+      "comparison": "الإزاحة تتأثر بالإدخال والحذف أمام الموضع. Keyset يثبت حد الاستمرار. سقف المعرف يحجب الإضافات الأعلى، بينما اللقطة المتسقة تحتاج ضماناً منفصلاً.",
+      "solutions": [
+        "استعمل page([1,2,3,4],0,4,2) وتوقع [1,2].",
+        "أضف 5 ثم استعمل page(ids,2,4,2) وتوقع [3,4].",
+        "استعمل سقف 5 وتحقق من ظهور 5 بعد الصفحة التي تنتهي بـ 4. حذف 3 في الجولة السابقة يغير النتائج رغم ثبات السقف."
+      ],
+      "quiz": [
+        {
+          "label": "ما شرط الحد السفلي في المثال؟",
+          "good": "id > after",
+          "wrong": [
+            "id >= after",
+            "id < after"
+          ],
+          "explanation": "أكبر من الحد يمنع تكرار آخر عنصر في الصفحة الماضية. المساواة تعيده، والأقل يرجع للخلف."
+        },
+        {
+          "label": "ماذا يحدث للمعرف 5 مع through=4؟",
+          "good": "يبقى خارج الجولة الحالية",
+          "wrong": [
+            "يتكرر في الصفحة الأولى",
+            "يغير رقم through تلقائياً"
+          ],
+          "explanation": "السقف ثابت ويُرسل من الجولة السابقة. يبدأ سقف جديد مع جولة جديدة فقط."
+        },
+        {
+          "label": "هل يمنع السقف حذف عنصر داخل النطاق؟",
+          "good": "لا، الحذف قد يغير النتائج",
+          "wrong": [
+            "يمنعه دائماً",
+            "يحذف معرّفات أعلى فقط"
+          ],
+          "explanation": "النطاق يصف مفاتيح مختارة ولا يقفل الصفوف أو يثبت نسخة قاعدة البيانات."
+        }
+      ],
+      "solution": "اكتب اختباراً لإدخال أعلى السقف وآخر لحذف موجود داخله.",
+      "question": "ماذا يثبّت سقف المعرفات بالضبط؟",
+      "answer": "يقيّد مجال المفاتيح، ولا يحفظ بالضرورة محتويات الصفوف على حالها."
+    },
+    {
+      "id": "http-conditional-update",
+      "stage": "02-http-contract",
+      "url": "curriculum/02-http-contract/http-conditional-update.html",
+      "title": "Conditional Updates with If-Match and ETag",
+      "objective": "استخدم إصداراً معلناً للوثيقة كي يتعذر على تعديل قديم الكتابة فوق نسخة أحدث.",
+      "concept": "ETag معرّف للتمثيل يعيده الخادم ويمكن للعميل إعادة إرساله في If-Match. عندما يرسل العميل شرطاً لا يطابق النسخة الحالية، يرفض الخادم العملية باستخدام 412. يجب على مخزن البيانات تطبيق شرط الإصدار أثناء الكتابة نفسها حتى يعمل عبر عمليات ومستخدمين متزامنين.",
+      "use": "يقرأ محرران نفس عنوان مستند. يحفظ الأول تحديثاً ثم يحاول الثاني حفظ عنوان مختلف من نسخة قديمة. يحتفظ الخادم بالتعديل الأول ويعرض أن شرط النسخة لم يعد صالحاً. يقرأ المحرر الثاني النسخة الجديدة ويقرر إعادة الدمج بصورة واضحة.",
+      "practice": "تقبل العينة وسم نسخة واحداً مقتبساً وتتحقق من تطابقه. بعد نجاح التعديل تغير الوسم. في المثال الفعلي اكتب تحديثاً مشروطاً بالمعرف والإصدار، واختبر رفض الوسم القديم حتى لو كان صحيح الشكل. تدعم مواصفة HTTP صيغاً أخرى غير مدعومة في عقد المختبر المقيد.",
+      "reference": "https://www.rfc-editor.org/rfc/rfc9110.html#name-if-match",
+      "command": "python3 example.py",
+      "output": "200 412 \"2\"",
+      "code": "def update(document: dict, expected: str, title: str) -> int:\n    if expected != f'\"{document[\"revision\"]}\"':\n        return 412\n    document[\"title\"] = title\n    document[\"revision\"] += 1\n    return 200\n\nif __name__ == \"__main__\":\n    document = {\"title\": \"Original\", \"revision\": 1}\n    first = update(document, '\"1\"', \"Updated once\")\n    stale = update(document, '\"1\"', \"Stale edit\")\n    assert document[\"title\"] == \"Updated once\"\n    print(first, stale, f'\"{document[\"revision\"]}\"')\n",
+      "example": "examples/http-conditional-update/example.py",
+      "prerequisites": [
+        "http-pagination-fence"
+      ],
+      "exercises": [
+        {
+          "id": "http-conditional-update-1",
+          "prompt": "حدّث نسخة تحمل الوسم \"1\" وتوقع 200."
+        },
+        {
+          "id": "http-conditional-update-2",
+          "prompt": "أعد استعمال \"1\" بعد التحديث وتوقع 412."
+        },
+        {
+          "id": "http-conditional-update-3",
+          "prompt": "نفّذ تحديثاً ثانياً بالوسم \"2\" وتحقق من حفظ القيمة الجديدة وإعلان وسم \"3\"."
+        }
+      ],
+      "mistake": "إذا بقي الوسم بعد تغير المحتوى فراجع تحديث الإصدار. إذا حدثت كتابتان رغم اختلاف النسختين فافحص شرط UPDATE في التخزين.",
+      "comparison": "التحديث الأخير يفوز دائماً وقد يمحو تغييراً. مقارنة ETag قبل الكتابة تقلل الضرر، وتطبيق الشرط في قاعدة البيانات يغلق فجوة القراءة ثم الكتابة.",
+      "solutions": [
+        "استعمل update(document,'\"1\"',\"First\") وتوقع 200 وrevision=2.",
+        "استعمل الوسم القديم '\"1\"' باسم مختلف وتوقع 412 مع بقاء First.",
+        "استعمل '\"2\"' واستقبل 200. أكّد أن revision يساوي 3 وأن العنوان تغير للمرة الثانية فقط."
+      ],
+      "quiz": [
+        {
+          "label": "أي رمز يصف إخفاق الشرط If-Match؟",
+          "good": "412",
+          "wrong": [
+            "201",
+            "204 دائماً"
+          ],
+          "explanation": "412 يعلن عدم تحقق الشرط. الأكواد الأخرى تشير إلى إنشاء أو نجاح بلا محتوى."
+        },
+        {
+          "label": "من يعلن نسخة المورد؟",
+          "good": "الخادم عبر ETag",
+          "wrong": [
+            "المستخدم من خلال العنوان فقط",
+            "رقم المنفذ"
+          ],
+          "explanation": "الوسم يمثل النسخة وفق عقد الخادم. عنوان الوثيقة قد يتغير والمنفذ لا يحدد النسخة."
+        },
+        {
+          "label": "كيف تمنع سباق الاستدعاءات المتزامنة؟",
+          "good": "شرط الإصدار جزء من UPDATE الذرية",
+          "wrong": [
+            "اقرأ النسخة ثم اكتب بلا شرط",
+            "اطبع الإصدار بعد نجاح الكتابة فقط"
+          ],
+          "explanation": "التحقق المنفصل يترك فجوة زمنية. الشرط الذري يقبل تحديثاً واحداً لنفس النسخة."
+        }
+      ],
+      "solution": "أثبت بقاء أول تحديث عند فشل شرط النسخة القديمة.",
+      "question": "لماذا تُكتب مطابقة الإصدار داخل عبارة التحديث؟",
+      "answer": "حتى تفحص قاعدة البيانات الشرط وتعدل الصف كعملية ذرية عبر المستدعين المتزامنين."
+    },
+    {
       "id": "structured-output",
       "stage": "03-structured-output",
       "url": "curriculum/03-structured-output/structured-output.html",
@@ -2616,7 +2974,7 @@
       "code": "import json\n\ndef read_priority(raw: str) -> str:\n    result = json.loads(raw)\n    if isinstance(result, dict) and result.get(\"priority\") in (\"normal\", \"urgent\"):\n        return result[\"priority\"]\n    raise ValueError(\"Invalid priority\")\n\nprint(read_priority('{\"priority\": \"normal\"}'))\n",
       "example": "examples/structured-output/example.py",
       "prerequisites": [
-        "tenant-isolation"
+        "http-conditional-update"
       ],
       "exercises": [
         {
@@ -6092,6 +6450,47 @@
       "sample": "datasets/invoices.csv",
       "command": "python3 projects/business-data-processor/processor.py datasets/invoices.csv",
       "test_command": "python3 -m unittest discover -s projects/business-data-processor"
+    },
+    {
+      "id": "document-management-api",
+      "title": "Document Management REST API",
+      "url": "projects/document-management-api.html",
+      "description": "مشروع FastAPI مستقل يدير المستندات والحسابات في PostgreSQL باستخدام SQLAlchemy، ويختبر الصلاحيات والتصفح وتحديث النسخ.",
+      "milestones": [
+        {
+          "lesson": "fastapi-dependency-overrides",
+          "task": "ابدأ من مسار المعاينة. استخرج جلسة PostgreSQL إلى اعتماد يوفّر اتصال العمل لكل طلب.",
+          "files": [
+            {
+              "url": "projects/document-management-api/README.md",
+              "label": "خطوات الإعداد والقبول"
+            },
+            {
+              "url": "projects/document-management-api/requirements.txt",
+              "label": "تبعيات المشروع"
+            }
+          ],
+          "command": "python3 -m pip install -r projects/document-management-api/requirements.txt"
+        },
+        {
+          "lesson": "fastapi-openapi-contract",
+          "task": "أضف حسابات محرر وقارئ واختبر منع الكتابة عند دور غير مناسب. تحقق من معرفات عمليات OpenAPI."
+        },
+        {
+          "lesson": "http-pagination-fence",
+          "task": "اقرأ صفحة وثائق بمعرف متابعة وسقف محدود. أضف سجلاً ثم أثبت أن الصفحة التالية ضمن الدورة القديمة تستبعده."
+        },
+        {
+          "lesson": "http-conditional-update",
+          "task": "استعمل ETag للتعديل والحذف، واختبر محاولة ثانية تستعمل إصداراً قديماً وتُرفض."
+        }
+      ],
+      "starter": "projects/document-management-api/starter.py",
+      "implementation": "projects/document-management-api/app.py",
+      "tests": "projects/document-management-api/test_app.py",
+      "sample": "datasets/document-management/fixtures.json",
+      "command": "python3 -m uvicorn app:create_app --factory --app-dir projects/document-management-api --no-access-log",
+      "test_command": "python3 -m unittest discover -s projects/document-management-api -v"
     }
   ]
 }

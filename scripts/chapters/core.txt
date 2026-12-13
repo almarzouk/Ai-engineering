@@ -988,6 +988,131 @@ if __name__ == "__main__":
         assert office == "Office revised" and warehouse == "Warehouse terms"
         print(f"{office}, {warehouse}")
 ---
+02|fastapi-dependency-overrides|FastAPI & Backend Engineering|FastAPI Dependencies & Request-Level Substitution|استبدل مصدر البيانات في اختبار HTTP دون تغيير شيفرة المسار.|https://fastapi.tiangolo.com/advanced/testing-dependencies/
+Dependency وظيفة يطلب FastAPI نتيجتها عند إعداد الاستدعاء. تفصل حقن الاعتمادات بناء المورد عن استعماله، وتسمح بتوفير مستودع معيّن في التشغيل وبديل مضبوط في الاختبار. يستعمل dependency_overrides كائن دالة الاعتماد الأصلي مفتاحاً للاستبدال.
+يعرض تطبيق فهرساً للمستندات ويريد الفريق تأكيد شكل الرد دون تجهيز قاعدة حقيقية لكل اختبار HTTP. يحقن اختبار المسار قائمة قصيرة، بينما تبقى اختبارات المستودع منفصلة للتحقق من الاستعلام والتخزين.
+كوّن تطبيقاً جديداً للاختبار أو أزل override في finally كي لا يؤثر على اختبارات أخرى. أثبت أن مسار HTTP يقرأ بيانات البديل أثناء وجوده، وأنه يعود إلى التبعية المعتادة بعد تنظيف الإعداد. لا تغطِّ فشل التبعية الحقيقية باختبار واجهة فقط.
+python3 example.py|synthetic original
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
+
+app = FastAPI()
+
+def document_title() -> str:
+    return "original"
+
+@app.get("/document")
+def document(title: str = Depends(document_title)) -> dict:
+    return {"title": title}
+
+if __name__ == "__main__":
+    app.dependency_overrides[document_title] = lambda: "synthetic"
+    try:
+        with TestClient(app) as client:
+            replaced = client.get("/document").json()["title"]
+    finally:
+        app.dependency_overrides.pop(document_title)
+    with TestClient(app) as client:
+        original = client.get("/document").json()["title"]
+    print(replaced, original)
+---
+02|fastapi-shared-lifespan|FastAPI & Backend Engineering|FastAPI Lifespan & Shared HTTP Clients|أنشئ عميلاً مشتركاً عند الإقلاع وحرره مرة واحدة عند توقف الخدمة.|https://fastapi.tiangolo.com/advanced/events/
+Lifespan هو حد إنشاء وتهدئة التطبيق. تدير دالة async context manager الموارد المستمرة مثل عميل HTTP أو pool اتصال، ثم تغلقها بعد الخروج. إعادة استخدام العميل تسمح بإعادة استخدام الاتصالات. لا تعالج كتابة استدعاءات blocking داخل async لمجرد وضعها في lifespan.
+تتصل خدمة الاسترجاع بمزوّد حالة خارجي. بدل إنشاء عميل لكل طلب، تحتفظ النسخة بعميل قائم وتطبق مهلة الاتصال لكل استدعاء. عند انتهاء الخدمة، يغلق عداد الموارد وتستطيع الاختبارات مراقبة عمر العميل كاملاً.
+في المختبر يستخدم mock transport كي تتجنب الشبكة الخارجية. افتح TestClient كمدير سياق لتشغيل lifespan. قبل الخروج، افحص أن المسار يستخدم العميل الذي أُنشئ. بعد الخروج تأكد من is_closed كي تختبر التنظيف لا الاستجابة وحدها.
+python3 example.py|ready closed
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+import httpx
+
+@asynccontextmanager
+async def lifespan(app):
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"status": "ready"}))
+    async with httpx.AsyncClient(base_url="https://provider.test", transport=transport) as client:
+        app.state.provider = client
+        yield
+
+app = FastAPI(lifespan=lifespan)
+
+@app.get("/provider-status")
+async def provider_status(request: Request):
+    reply = await request.app.state.provider.get("/state")
+    reply.raise_for_status()
+    return reply.json()
+
+if __name__ == "__main__":
+    with TestClient(app) as test:
+        result = test.get("/provider-status").json()
+        provider = app.state.provider
+        assert not provider.is_closed
+    assert provider.is_closed
+    print(result["status"], "closed")
+---
+02|fastapi-openapi-contract|FastAPI & Backend Engineering|OpenAPI Contract and Stable Operation IDs|تحقق آلياً من اسم العملية ومدخلاتها ونموذج الاستجابة في OpenAPI.|https://fastapi.tiangolo.com/tutorial/path-operation-advanced-configuration/
+OpenAPI مخطط قابل للقراءة آلياً يصف المسارات والطرق وأنواع البيانات. operationId معرّف ثابت تستعمله أدوات توليد العميل لتسمية الاستدعاءات. يمكن لاختبار المخطط أن يكشف إزالة اسم أو حالة نجاح يعتمد عليها عميل خارجي، لكن اختبارات الاستدعاء تبقى لازمة لسلوك العملية.
+يستعمل مشروع الأرشفة عميلين أحدهما مكتوب بـ TypeScript. إذا تغير اسم دالة توليد العميل عند إعادة تسمية دالة Python، قد ينكسر توليد الواجهة. يعلن الفريق operation_id عمداً ويراجع تغيرات العقد عند تطوير الاستجابة.
+عرّف اسم عملية مستقلاً عن اسم دالة Python. اقرأ المخطط المولد وعناصر المسار ثم اختبر وجود مخطط نجاح 200 ونوع معامل المسار. لا تتعلق بأجزاء المخطط التي لا تعتمد عليها التطبيقات مثل ترتيب العناصر في JSON.
+python3 example.py|getDocument 200
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+class Document(BaseModel):
+    id: int
+    title: str
+
+app = FastAPI()
+
+@app.get("/documents/{identifier}", response_model=Document, operation_id="getDocument")
+def detail(identifier: int) -> Document:
+    return Document(id=identifier, title="Policy")
+
+if __name__ == "__main__":
+    operation = app.openapi()["paths"]["/documents/{identifier}"]["get"]
+    field, = operation["parameters"]
+    assert field["in"] == "path" and field["schema"]["type"] == "integer"
+    assert operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+    print(operation["operationId"], "200")
+---
+02|http-pagination-fence|FastAPI & Backend Engineering|Keyset Pagination with an Upper Bound|ثبّت سقفاً لمعرفات نتائج التصفح حتى لا تظهر إدخالات لاحقة ذات مفاتيح أعلى.|https://www.postgresql.org/docs/current/transaction-iso.html
+يستعمل Keyset Pagination مفتاحاً مرتباً لإكمال الصفحة عند حد حالي. إضافة سقف أعلى through للطلب الأول تقيّد التصفح بنفس مجال المعرفات عبر الطلبات التالية. هذا السقف لا يثبت لقطة كاملة؛ يمكن للحذف والتحديث، أو التزام معاملة لاحقاً بمعرف أقل، أن يغير ما يراه المستخدم.
+يقرأ المشغّل فهرس الوثائق صفحة صفحة. لا يريد استمرار نمو عدد الصفحات كلما أضيف مستند جديد أثناء جولته العادية. يحفظ المستعرض آخر معرف وسقف البحث الأول. أما تقرير تدقيق يتطلب لقطة صارمة فقد يحتاج استراتيجية تصدير منفصلة.
+استعمل ترتيباً حتمياً ومعرفاً متزايداً وفريداً. يختار المختبر سقفاً في أول قراءة ثم يرسل المجال نفسه للصفحة التالية. قارن التصفح بعد إدخال وثيقة بمعرف أعلى وتأكد من غيابها حتى يبدأ المستخدم جولة جديدة.
+python3 example.py|[1, 2] [3, 4]
+def page(ids: list[int], after: int, through: int, size: int) -> list[int]:
+    if not 0 <= after <= through or size < 1:
+        raise ValueError("Invalid page bounds")
+    return [identifier for identifier in sorted(ids) if after < identifier <= through][:size]
+
+if __name__ == "__main__":
+    ids = [1, 2, 3, 4]
+    through = max(ids)
+    first = page(ids, 0, through, 2)
+    ids.append(5)
+    second = page(ids, first[-1], through, 2)
+    assert page(ids, second[-1], through, 2) == []
+    print(first, second)
+---
+02|http-conditional-update|FastAPI & Backend Engineering|Conditional Updates with If-Match and ETag|استخدم إصداراً معلناً للوثيقة كي يتعذر على تعديل قديم الكتابة فوق نسخة أحدث.|https://www.rfc-editor.org/rfc/rfc9110.html#name-if-match
+ETag معرّف للتمثيل يعيده الخادم ويمكن للعميل إعادة إرساله في If-Match. عندما يرسل العميل شرطاً لا يطابق النسخة الحالية، يرفض الخادم العملية باستخدام 412. يجب على مخزن البيانات تطبيق شرط الإصدار أثناء الكتابة نفسها حتى يعمل عبر عمليات ومستخدمين متزامنين.
+يقرأ محرران نفس عنوان مستند. يحفظ الأول تحديثاً ثم يحاول الثاني حفظ عنوان مختلف من نسخة قديمة. يحتفظ الخادم بالتعديل الأول ويعرض أن شرط النسخة لم يعد صالحاً. يقرأ المحرر الثاني النسخة الجديدة ويقرر إعادة الدمج بصورة واضحة.
+تقبل العينة وسم نسخة واحداً مقتبساً وتتحقق من تطابقه. بعد نجاح التعديل تغير الوسم. في المثال الفعلي اكتب تحديثاً مشروطاً بالمعرف والإصدار، واختبر رفض الوسم القديم حتى لو كان صحيح الشكل. تدعم مواصفة HTTP صيغاً أخرى غير مدعومة في عقد المختبر المقيد.
+python3 example.py|200 412 "2"
+def update(document: dict, expected: str, title: str) -> int:
+    if expected != f'"{document["revision"]}"':
+        return 412
+    document["title"] = title
+    document["revision"] += 1
+    return 200
+
+if __name__ == "__main__":
+    document = {"title": "Original", "revision": 1}
+    first = update(document, '"1"', "Updated once")
+    stale = update(document, '"1"', "Stale edit")
+    assert document["title"] == "Updated once"
+    print(first, stale, f'"{document["revision"]}"')
+---
 03|structured-output|LLM Engineering|Structured Output Validation|تحقق من مخرجات نموذج قبل استخدامها في منطق العمل.|https://docs.python.org/3/library/json.html
 Structured Output قيمة تنتظرها برمجياً وفق عقد حقول وأنواع محددة. نجاح قراءة JSON يضمن صحة التركيب فحسب، لذلك يلزم التحقق من المعنى والنطاق قبل التأثير على بيانات الشركة.
 قد يولد النموذج قيمة urgency لنقل تذكرة إلى قائمة الأولويات. تحقق من الخيارات في التطبيق، واضبط خيار المراجعة اليدوية عند التعذّر. أبقِ صلاحية النقل قراراً مستقلاً عن النص المولد.
