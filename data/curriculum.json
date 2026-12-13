@@ -381,6 +381,77 @@
       "answer": "حتى يستطيع المستدعي الاحتفاظ بالقيمة أو استخدامها في دالة أخرى أو فحصها في اختبار."
     },
     {
+      "id": "python-signature-contracts",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-signature-contracts.html",
+      "title": "Positional-Only and Keyword-Only Parameters",
+      "objective": "اكتب توقيع دالة يوضح أي معاملات تؤخذ بالموقع وأيها يجب تسميتها.",
+      "concept": "يحدد توقيع الدالة طريقة إسناد المعاملات إلى الأسماء. العلامة / تجعل الحقول قبلها موضعية، و* تجعل الحقول بعدها مسماة. يعرض inspect.signature التوقيع ويفحص bind شكل استدعاء قبل تشغيل العمل. فحص الربط يخص عدد المعاملات وأسماءها ولا ينفذ تحققاً من أنواع القيم.",
+      "use": "تستدعي مجموعة من الوظائف أداة لتطبيق زيادة مالية. يراد الحفاظ على قابلية إعادة تسمية المعامل الأول داخلياً دون كسر مستدعيه، وفي الوقت نفسه يلزم تسمية cost_cents كي لا تلتبس على قارئ الشيفرة. عندما لا يضيف القيد وضوحاً حقيقياً تكفي طريقة الاستدعاء العادية.",
+      "practice": "شغّل مثال bind بمدخل واحد موضعي ووسيط مسمى. ثم جرّب إرسال المعامل الثاني كقيمة موضعية وتأكد من الرفض. إذا جاءت القيم من طلب خارجي، ضع قواعد الأنواع والمدى في طبقة الإدخال أو في داخل دالة المجال.",
+      "reference": "https://docs.python.org/3/tutorial/controlflow.html#special-parameters",
+      "command": "python3 example.py",
+      "output": "1125",
+      "code": "from inspect import signature\n\ndef quote(subtotal_cents: int, /, *, cost_cents: int = 0) -> int:\n    if min(subtotal_cents, cost_cents) < 0:\n        raise ValueError(\"Negative invoice amount\")\n    return subtotal_cents + cost_cents\n\nif __name__ == \"__main__\":\n    bound = signature(quote).bind(1000, cost_cents=125)\n    try:\n        signature(quote).bind(1000, 125)\n    except TypeError:\n        pass\n    else:\n        raise AssertionError(\"Unexpected positional parameter accepted\")\n    print(quote(*bound.args, **bound.kwargs))\n",
+      "example": "examples/python-signature-contracts/example.py",
+      "prerequisites": [
+        "functions"
+      ],
+      "exercises": [
+        {
+          "id": "python-signature-contracts-1",
+          "prompt": "اربط quote بمعامل 1000 فقط وتأكد من القيمة 1000."
+        },
+        {
+          "id": "python-signature-contracts-2",
+          "prompt": "جرّب cost_cents مسمى بقيمة 125 وتوقع 1125، ثم جرّبه موضعياً وتوقع TypeError."
+        },
+        {
+          "id": "python-signature-contracts-3",
+          "prompt": "أثبت أن bind يقبل شكل استدعاء يحتوي -1، لكن quote نفسها ترفض القيمة عند التنفيذ."
+        }
+      ],
+      "mistake": "TypeError من bind يعني أن الوسائط لم تتوافق مع شكل التوقيع. افحص مكان / و* قبل البحث عن خطأ في حساب القيم.",
+      "comparison": "معاملات موضعية كثيرة تجعل الاستدعاء غامضاً. تسمية المعاملات ذات المعنى تقلل الالتباس. فحص التوقيع مفيد للواجهات الديناميكية مع تحقق مستقل من محتواها.",
+      "solutions": [
+        "استعمل bound=signature(quote).bind(1000) ثم نفّذ quote(*bound.args,**bound.kwargs) وتوقع 1000.",
+        "اكتب quote(1000,cost_cents=125) وتوقع 1125. ثم استعمل quote(1000,125) وتوقع TypeError.",
+        "نفّذ bound=signature(quote).bind(-1) وتأكد من نجاح الربط. عند تنفيذ quote بالوسائط المرتبطة توقع ValueError."
+      ],
+      "quiz": [
+        {
+          "label": "أين يوضع معامل cost_cents؟",
+          "good": "بعد * ليصبح مسمى فقط",
+          "wrong": [
+            "قبل / ليصبح مسمى",
+            "في موضع اختياري عشوائي"
+          ],
+          "explanation": "النجمة تحدد بداية المعاملات المسماة. القسم قبل / موضعي فقط."
+        },
+        {
+          "label": "ماذا يختبر bind؟",
+          "good": "توافق شكل الاستدعاء",
+          "wrong": [
+            "المبلغ يجب أن يكون موجباً",
+            "أن كل القيم تنتمي إلى Type Hint"
+          ],
+          "explanation": "يتحقق من طريقة تمرير المعاملات. شرط الأرقام السالبة يُفحص داخل الدالة."
+        },
+        {
+          "label": "ما النتيجة عند quote(1000)؟",
+          "good": "1000",
+          "wrong": [
+            "0",
+            "TypeError"
+          ],
+          "explanation": "المعامل الأول صالح، والقيمة الافتراضية cost_cents تساوي صفراً، لذلك يبقى المجموع 1000."
+        }
+      ],
+      "solution": "افصل اختبارات شكل الاستدعاء عن قيود بيانات المجال.",
+      "question": "لماذا تستعمل keyword-only في بعض الدوال؟",
+      "answer": "لتمييز دور المعامل في موضع الاستدعاء ومنع ترتيب غير مقصود."
+    },
+    {
       "id": "python-modules-packages",
       "stage": "01-python",
       "url": "curriculum/01-python/python-modules-packages.html",
@@ -409,7 +480,7 @@
         }
       ],
       "prerequisites": [
-        "functions"
+        "python-signature-contracts"
       ],
       "exercises": [
         {
@@ -537,6 +608,77 @@
       "answer": "في نطاق الدالة الحاضنة الموجودة عند إنشاء add_shipping."
     },
     {
+      "id": "python-decorator-wraps",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-decorator-wraps.html",
+      "title": "Decorators, Metadata & Wrapped Calls",
+      "objective": "أضف ملاحظة تشغيل حول دالة مع حفظ سلوكها وتوقيعها الظاهر.",
+      "concept": "Decorator يأخذ دالة ويعيد قيمة تُستعمل مكانها، غالباً دالة وسيطة تضيف سلوكاً قبل الاستدعاء أو بعده. يحافظ functools.wraps على اسم الدالة ووثائقها ويضيف رابط __wrapped__ لتستطيع أدوات الفحص الرجوع إلى الأصل. ينبغي أن يعيد الغلاف نفس القيمة ويترك للأخطاء مسارها المقصود.",
+      "use": "يسجل عامل الفواتير اسم العملية التي استُدعيت لتشخيص تعطل دفعة. إذا فقدت الخدمة اسم الدالة وتوقيعها بعد التغليف، قد تعجز أداة التوثيق أو التوجيه عن تقديم وصف صحيح. تجنب تغليف كل وظيفة إذا كان الحد التشغيلي الأنسب هو المسار HTTP أو مهمة العامل.",
+      "practice": "مرّر *args و**kwargs للدالة الأصلية وأعد القيمة الناتجة منها. استعمل finally لتسجيل المحاولة حتى عند الفشل في هذه العينة. اختبر حفظ اسم الدالة ومعاملاتها وانتقال استثناء الدالة إلى المستدعي.",
+      "reference": "https://docs.python.org/3/library/functools.html#functools.wraps",
+      "command": "python3 example.py",
+      "output": "invoice_total 150 2",
+      "code": "from functools import wraps\nfrom inspect import signature\n\ndef trace_calls(events):\n    def decorate(function):\n        @wraps(function)\n        def wrapper(*args, **kwargs):\n            try:\n                return function(*args, **kwargs)\n            finally:\n                events.append(function.__name__)\n        return wrapper\n    return decorate\n\nif __name__ == \"__main__\":\n    calls = []\n\n    @trace_calls(calls)\n    def invoice_total(amount: int, *, quantity: int) -> int:\n        if quantity < 1:\n            raise ValueError(\"Invalid quantity\")\n        return amount * quantity\n\n    total = invoice_total(50, quantity=3)\n    try:\n        invoice_total(50, quantity=0)\n    except ValueError:\n        pass\n    else:\n        raise AssertionError(\"Wrapped exception was lost\")\n    assert list(signature(invoice_total).parameters) == [\"amount\", \"quantity\"]\n    print(invoice_total.__name__, total, len(calls))\n",
+      "example": "examples/python-decorator-wraps/example.py",
+      "prerequisites": [
+        "python-name-scope"
+      ],
+      "exercises": [
+        {
+          "id": "python-decorator-wraps-1",
+          "prompt": "استدع الدالة بعد التغليف وتأكد من بقاء الاسم ونتيجة الحساب."
+        },
+        {
+          "id": "python-decorator-wraps-2",
+          "prompt": "افحص توقيع الدالة باستعمال inspect.signature قبل حذف wraps وبعد حذفه في نسخة المختبر."
+        },
+        {
+          "id": "python-decorator-wraps-3",
+          "prompt": "ارفع ValueError داخل الدالة وتأكد من وصول الخطأ إلى المستدعي مع تسجيل المحاولة."
+        }
+      ],
+      "mistake": "إذا ظهر wrapper عوضاً عن invoice_total في السجل أو التوثيق، راجع وضع @wraps(function). ثم تأكد من أن الغلاف يعيد نتيجة العمل ويعيد تمرير المعاملات.",
+      "comparison": "غلاف بدون wraps يغيّر بيانات الدالة المرئية. wraps تحفظ الاسم والتوثيق ورابط الفحص. اختبار النتيجة والخطأ يضمن أن إضافة القياس لم تغير عقد العمل.",
+      "solutions": [
+        "استعمل invoice_total(50,quantity=3) وتحقق من 150 و__name__ يساوي invoice_total.",
+        "قارن list(signature(invoice_total).parameters) قبل إزالة wraps وبعدها في نسخة محلية. بدونها سترى معاملات الغلاف.",
+        "استعمل invoice_total(50,quantity=0) وتوقع ValueError بعد تسجيل اسم العملية مرة إضافية."
+      ],
+      "quiz": [
+        {
+          "label": "ما فائدة finally هنا؟",
+          "good": "يسجل المحاولة حتى عند فشل الدالة",
+          "wrong": [
+            "يكتم الاستثناء تلقائياً",
+            "يغير كمية الفاتورة"
+          ],
+          "explanation": "تنفّذ finally قبل انتقال الاستثناء إلى المستدعي. التسجيل لا يغير الكمية ولا يمنع الاستثناء."
+        },
+        {
+          "label": "ما الذي يتيح الرجوع إلى توقيع الدالة الأصلية؟",
+          "good": "الرابط __wrapped__ الذي يضيفه wraps",
+          "wrong": [
+            "معامل الكمية",
+            "إغلاق الدالة داخل Python دائماً"
+          ],
+          "explanation": "أداة inspect تستفيد من الرابط. الكمية نفسها لا تربط التوقيع، ولا توفر كل دالة الرابط تلقائياً."
+        },
+        {
+          "label": "ماذا تعيد الدالة المغلفة عندما ينجح الحساب؟",
+          "good": "نتيجة الحساب الأصلية",
+          "wrong": [
+            "قائمة أسماء الاستدعاءات",
+            "None دائماً"
+          ],
+          "explanation": "الغلاف يعيد function(*args, **kwargs). تسجل finally الأثر الجانبي دون استبدال القيمة."
+        }
+      ],
+      "solution": "اختبر القيمة والخطأ والاسم كعقود مختلفة.",
+      "question": "لماذا نستعمل wraps؟",
+      "answer": "للحفاظ على معلومات الدالة الأصلية ولتمكين أدوات الفحص من الوصول إليها."
+    },
+    {
       "id": "function-defaults",
       "stage": "01-python",
       "url": "curriculum/01-python/function-defaults.html",
@@ -551,7 +693,7 @@
       "code": "from typing import Optional\n\ndef add_rejection(message: str, previous: Optional[list[str]] = None) -> list[str]:\n    result = [] if previous is None else list(previous)\n    result.append(message)\n    return result\n\nassert add_rejection(\"line 2\") == [\"line 2\"]\nassert add_rejection(\"line 3\") == [\"line 3\"]\ninitial = [\"line 1\"]\nassert add_rejection(\"line 4\", initial) == [\"line 1\", \"line 4\"]\nassert initial == [\"line 1\"]\nprint(add_rejection(\"line 4\"))\n",
       "example": "examples/function-defaults/example.py",
       "prerequisites": [
-        "python-name-scope"
+        "python-decorator-wraps"
       ],
       "exercises": [
         {
@@ -1105,6 +1247,77 @@
       "answer": "ليُطبّق على إنشاء الكائن من جميع الواجهات التي تستعمله."
     },
     {
+      "id": "python-structured-logging",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-structured-logging.html",
+      "title": "Structured Logging & Explicit Event Fields",
+      "objective": "حوّل حدث تطبيق إلى JSON بأسماء حقول محددة وأثبت غياب قيم خارج العقد.",
+      "concept": "Structured Logging سجل يقدّم اسماً للحدث وحقولاً معنونة قابلة للفرز. يستعمل نظام logging كائن LogRecord ثم يمرره إلى Formatter لإنتاج النص. يحدد اختيار الحقول ما الذي يخرج فعلاً من التطبيق، ويمنع وجود معلومة في LogRecord من تسربها إلى السجل ما لم يطبعها المنسق.",
+      "use": "يريد مشغلو خدمة الفواتير عدّ العمليات المصنفة invalid دون نشر معرفات الفواتير أو نصوص المستندات. يحتفظون بنتيجة العمل واسم العملية في كل حدث، ويقيدون المسارات الأخرى مثل السجل الافتراضي للإطار أيضاً.",
+      "practice": "يستخدم المثال StringIO لاختبار سلسلة السجل دون ملف خارجي. افحص أن JSON صالح وأن المخرجات تطابق قائمة الحقول المسموحة. لا تمرر مخرجات الاستثناء الخام أو نص المستخدم إلى أسماء الأحداث، لأن اسم الحقل المقصود لا يقيّد محتواه تلقائياً.",
+      "reference": "https://docs.python.org/3/howto/logging-cookbook.html",
+      "command": "python3 example.py",
+      "output": "invoice.checked invalid",
+      "code": "from io import StringIO\nimport json\nimport logging\n\nclass EventFormatter(logging.Formatter):\n    def format(self, record):\n        return json.dumps({\"event\": record.getMessage(), \"outcome\": record.outcome})\n\nif __name__ == \"__main__\":\n    output = StringIO()\n    handler = logging.StreamHandler(output)\n    handler.setFormatter(EventFormatter())\n    logger = logging.Logger(\"invoice\", level=logging.INFO)\n    logger.addHandler(handler)\n    logger.info(\"invoice.checked\", extra={\"outcome\": \"invalid\", \"raw\": \"private value\"})\n\n    rendered = output.getvalue()\n    data = json.loads(rendered)\n    assert set(data) == {\"event\", \"outcome\"} and \"private value\" not in rendered\n    print(data[\"event\"], data[\"outcome\"])\n",
+      "example": "examples/python-structured-logging/example.py",
+      "prerequisites": [
+        "dataclasses"
+      ],
+      "exercises": [
+        {
+          "id": "python-structured-logging-1",
+          "prompt": "شغّل المثال وتحقق من حدث invoice.checked بالنتيجة invalid."
+        },
+        {
+          "id": "python-structured-logging-2",
+          "prompt": "أضف معرفاً إلى extra وتأكد من عدم ظهوره في JSON."
+        },
+        {
+          "id": "python-structured-logging-3",
+          "prompt": "أضف Formatter يسمح بحقل مستقر جديد ثم اكتب اختباراً يرفض ظهور حقول أخرى."
+        }
+      ],
+      "mistake": "إذا ظهرت قيمة raw على الرغم من فحص الأدوات، افحص تنسيق كل Handler والمخرجات التي تُجمع منه. منسق واحد لا يحكم القنوات الأخرى.",
+      "comparison": "طباعة كائن LogRecord كاملاً قد تكشف حقولاً إضافية. إخراج حقول ثابتة يسهل القياس والتدقيق. راقب محتوى الحقول المختارة كي لا تحمل أسماء أحداث مأخوذة من مستخدم.",
+      "solutions": [
+        "شغّل example.py وتوقع invoice.checked invalid. افحص JSON من StringIO للتأكد من القيمة.",
+        "أرسل extra={\"outcome\":\"invalid\",\"invoice_id\":\"D-private\"} ثم أكد أن D-private غير موجود في rendered.",
+        "أضف event_version في القاموس الذي يعيده format. عدّل الاختبار ليسمح بهذا الحقل فقط ويرفض raw في المخرجات."
+      ],
+      "quiz": [
+        {
+          "label": "ما الذي يحدد النص الفعلي لسجل JSON؟",
+          "good": "Formatter للكائن LogRecord",
+          "wrong": [
+            "المستند الذي يجري استيراده",
+            "نوع المتغير extra فقط"
+          ],
+          "explanation": "المنسق يختار الحقول وطريقة تسلسلها. وجود بيانات في extra لا يعني ظهورها إلا إذا قرأها المنسق."
+        },
+        {
+          "label": "هل تحصل كل القنوات تلقائياً على نفس الخصوصية؟",
+          "good": "يجب فحص كل قناة تسجيل مستقلة",
+          "wrong": [
+            "نعم دائماً",
+            "نعم إذا تم استعمال StringIO"
+          ],
+          "explanation": "قد يملك كل Handler تنسيقاً مختلفاً. StringIO يلتقط القناة التجريبية فقط."
+        },
+        {
+          "label": "ما النتيجة المتوقعة لنص private value؟",
+          "good": "يبقى خارج السجل المطبوع",
+          "wrong": [
+            "يظهر كاسم حدث",
+            "يتحول إلى شيفرة خطأ"
+          ],
+          "explanation": "المنسق لا يقرأ الحقل raw. حقلا الحدث والنتيجة هما فقط المخرجان المسموحان."
+        }
+      ],
+      "solution": "حلل JSON وافحص المفاتيح قبل تحليل المحتوى.",
+      "question": "لماذا نختبر السجل الناتج فعلياً؟",
+      "answer": "قد تنتج Formatter أو إعدادات logging حقولاً إضافية، ولذلك يثبت الاختبار ما كُتب لا ما نويت كتابته."
+    },
+    {
       "id": "pytest-parametrize",
       "stage": "01-python",
       "url": "curriculum/01-python/pytest-parametrize.html",
@@ -1120,7 +1333,7 @@
       "example": "examples/pytest-parametrize/example.py",
       "requirements": "examples/pytest-parametrize/requirements.txt",
       "prerequisites": [
-        "dataclasses"
+        "python-structured-logging"
       ],
       "exercises": [
         {
@@ -1177,6 +1390,149 @@
       "answer": "يحدّد pytest معرف الصف الذي فشل ويحتفظ بنتائج الصفوف الأخرى."
     },
     {
+      "id": "python-pytest-fixtures",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-pytest-fixtures.html",
+      "title": "Pytest Fixtures & Isolated Resources",
+      "objective": "أنشئ مستنداً مؤقتاً في fixture وأثبت أن اختباراً لا يرث تغييرات اختبار آخر.",
+      "concept": "Fixture تعريف لكيفية تحضير مورد قبل اختبار، ويمكنه أيضاً إدارة التحرير. يحدد scope كم مرة يعاد إنشاء المورد. في pytest يكون النطاق الافتراضي function، لذا يحصل كل اختبار على حالة جديدة. tmp_path توفر مجلداً مؤقتاً مميزاً لكل اختبار.",
+      "use": "تكتب خدمة الاستيراد تقريراً إلى ملف مؤقت. يريد الفريق اختبار حالة كتابة التقرير وحالة بدء خدمة بلا تقرير دون الاعتماد على ترتيب التنفيذ. توفر fixture نفس شكل الموارد لكل حالة وتسمح بتشغيل أي اختبار بشكل مستقل.",
+      "practice": "سمّ المعامل وفق اسم fixture لتطلبه داخل test. احفظ الملف بترميز معروف. يشغّل المختبر اختبارات pytest على نفسه عند استخدام الأمر الرئيسي. يمكنك أيضاً تشغيل python3 -m pytest -q example.py لعرض النتيجة لكل حالة.",
+      "reference": "https://docs.pytest.org/en/stable/how-to/fixtures.html",
+      "command": "python3 example.py",
+      "output": "fixture tests passed",
+      "code": "from pathlib import Path\nimport subprocess\nimport sys\n\nimport pytest\n\n@pytest.fixture\ndef report(tmp_path: Path) -> Path:\n    path = tmp_path / \"report.txt\"\n    path.write_text(\"fresh\", encoding=\"utf-8\")\n    return path\n\ndef test_mutation(report):\n    report.write_text(\"changed\", encoding=\"utf-8\")\n    assert report.read_text(encoding=\"utf-8\") == \"changed\"\n\ndef test_fresh_resource(report):\n    assert report.read_text(encoding=\"utf-8\") == \"fresh\"\n\nif __name__ == \"__main__\":\n    subprocess.run([sys.executable, \"-m\", \"pytest\", \"-q\", __file__], check=True, capture_output=True)\n    print(\"fixture tests passed\")\n",
+      "example": "examples/python-pytest-fixtures/example.py",
+      "requirements": "examples/python-pytest-fixtures/requirements.txt",
+      "prerequisites": [
+        "pytest-parametrize"
+      ],
+      "exercises": [
+        {
+          "id": "python-pytest-fixtures-1",
+          "prompt": "شغّل المثال وتأكد من نجاح اختبارَي الملف."
+        },
+        {
+          "id": "python-pytest-fixtures-2",
+          "prompt": "شغّل test_fresh_resource وحده وأكد نجاحه بلا اعتماد على الاختبار الآخر."
+        },
+        {
+          "id": "python-pytest-fixtures-3",
+          "prompt": "بدّل ترتيب الاختبارين وجرب حالة ثالثة تتوقع ملفاً مختلفاً، ثم تأكد من استقلال tmp_path."
+        }
+      ],
+      "mistake": "عندما ينجح اختبار وحده ويفشل مع المجموعة، افحص هل يستخدم اختباران نفس الملف أو fixture بنطاق أوسع من الحاجة.",
+      "comparison": "ملف ثابت يربط الاختبارات بالترتيب. fixture مؤقتة تعطي عقد تحضير موحداً. اختبر الحالة الابتدائية صراحة قبل إجراء التغيير.",
+      "solutions": [
+        "استعمل python3 -m pytest -q example.py وتحقق من اجتياز حالتين.",
+        "نفّذ python3 -m pytest -q example.py -k fresh_resource وتحقق من أن النص لا يزال fresh.",
+        "اعكس ترتيب دالتي الاختبار في ملف محلي وشغّل المجموعة. أضف test_no_sibling يطلب tmp_path ويتأكد من عدم وجود report.txt خارج fixture الجديدة."
+      ],
+      "quiz": [
+        {
+          "label": "كيف يطلب الاختبار fixture report؟",
+          "good": "بمعامل اسمه report",
+          "wrong": [
+            "بإدارة tmp_path في ملف نصي خارجي",
+            "باستدعاء decorator من داخل الاختبار دائماً"
+          ],
+          "explanation": "pytest يحل fixture بالاسم ويستدعيها قبل الاختبار. لا يحتاج الاختبار إلى إنشاءها يدوياً."
+        },
+        {
+          "label": "ما النطاق الافتراضي للـ fixture؟",
+          "good": "function",
+          "wrong": [
+            "session",
+            "كل الاختبارات التي تنجح فقط"
+          ],
+          "explanation": "الافتراضي مورد لكل اختبار. يمكن تغيير النطاق إن كانت المشاركة مقصودة وآمنة."
+        },
+        {
+          "label": "ماذا يثبت test_fresh_resource؟",
+          "good": "أن حالة الملف الأولية مستقلة عن تغييرات اختبار آخر",
+          "wrong": [
+            "أن الاختبارات تعمل بالتوازي",
+            "أن تقرير الإنتاج صحيح دائماً"
+          ],
+          "explanation": "الاختبار يقارن محتوى fixture الجديدة. لا يختبر الجدولة أو بيانات الإنتاج."
+        }
+      ],
+      "solution": "اختبر حالة المورد في بداية كل اختبار، لا الملف المتبقي من تشغيل سابق.",
+      "question": "لماذا يكون scope=function مناسباً لملف قابل للتعديل؟",
+      "answer": "لأنه يعطي كل اختبار ملفاً مستقلّاً ويمنع تداخل التغييرات."
+    },
+    {
+      "id": "python-test-doubles",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-test-doubles.html",
+      "title": "Test Doubles, Autospec & Controlled Failures",
+      "objective": "استبدل استدعاء مزوّد خارجي في الاختبار وافحص معاملاته وفرع المهلة.",
+      "concept": "Test Double بديل يوضع مكان تبعية في الاختبار. يحدد Mock قيمة عودة أو استثناءً ويسجل الاستدعاءات. يستخدم create_autospec توقيع الدالة الحقيقية للتحقق من أن المعاملات المقترحة تتبع عقدها. ينبغي أن تُختبر قيمة التطبيق الفعلية مع الاستدعاء حتى لا يكتفي الاختبار بمحاكاة كل السلوك.",
+      "use": "تقرأ مهمة استرجاع فاتورة حالة الموفر الخارجي. يستطيع اختبار الوحدة تشغيل حالة النجاح وحالة المهلة دون فتح الشبكة أو تعديل حساب حقيقي. يبقى اختبار التكامل مطلوباً عند الحاجة للتحقق من ناقل الطلب وناتجه الفعلي.",
+      "practice": "مرّر التبعية صراحة للدالة. أعطِ البديل قيمة عودة ثم استعمل side_effect لمحاكاة TimeoutError. افحص طريقة تمرير المعرف والمهلة. يعمل autospec على شكل التوقيع ولا يتحقق من دلالة الاستجابة أو صلاحية المدخلات.",
+      "reference": "https://docs.python.org/3/library/unittest.mock.html",
+      "command": "python3 example.py",
+      "output": "ready unavailable",
+      "code": "from unittest.mock import create_autospec\n\ndef fetch_document(identifier, *, timeout):\n    raise AssertionError(\"Real network code is intentionally excluded from this lab\")\n\ndef status_for(identifier, fetch):\n    try:\n        return fetch(identifier, timeout=1.5)\n    except TimeoutError:\n        return \"unavailable\"\n\nif __name__ == \"__main__\":\n    fetch = create_autospec(fetch_document, return_value=\"ready\")\n    status = status_for(\"D-1\", fetch)\n    fetch.assert_called_once_with(\"D-1\", timeout=1.5)\n    fetch.side_effect = TimeoutError\n    timed_out = status_for(\"D-2\", fetch)\n    assert fetch.call_count == 2\n    print(status, timed_out)\n",
+      "example": "examples/python-test-doubles/example.py",
+      "prerequisites": [
+        "python-pytest-fixtures"
+      ],
+      "exercises": [
+        {
+          "id": "python-test-doubles-1",
+          "prompt": "اضبط البديل على ready وافحص النتيجة والمعاملات."
+        },
+        {
+          "id": "python-test-doubles-2",
+          "prompt": "حوّل side_effect إلى TimeoutError وتوقع unavailable."
+        },
+        {
+          "id": "python-test-doubles-3",
+          "prompt": "جرّب استدعاء fetch بوسيط timeout موضعي وتحقق من خطأ التوقيع، ثم أثبت أن ValueError من البديل ينتشر خارج status_for."
+        }
+      ],
+      "mistake": "إذا مرّ الاختبار مع طريقة استدعاء تخالف دالة المزود، افحص هل أنشأت Mock بلا spec. استعمل توقيع التبعية المعلنة واجمع فحص المعاملات مع فحص الناتج.",
+      "comparison": "اتصال حقيقي يجعل اختبار الوحدة حساساً للشبكة. بديل محقون يختبر النتيجة دون أثر خارجي. autospec يثبت توافق شكل الطلب عند تغييرات التوقيع.",
+      "solutions": [
+        "استعمل create_autospec مع return_value=\"ready\" ثم status_for(\"D-1\",fetch) وتحقق من assert_called_once_with.",
+        "اضبط fetch.side_effect = TimeoutError وتوقع unavailable عند تغيير المعرف.",
+        "استعمل fetch(\"D-3\",1.5) وتوقع TypeError. ثم اضبط side_effect=ValueError واستدع status_for وتأكد من انتشار ValueError."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يفعل side_effect=TimeoutError؟",
+          "good": "يرفع الاستثناء عند استدعاء البديل",
+          "wrong": [
+            "يغير إعداد مهلة الشبكة الحقيقية",
+            "يضع TimeoutError في النص الراجع"
+          ],
+          "explanation": "البديل يحاكي الفشل برفع الاستثناء. لا يفتح شبكة، والنتيجة تختلف عن إرجاع القيمة كنص."
+        },
+        {
+          "label": "ماذا يثبت assert_called_once_with؟",
+          "good": "عدد الاستدعاءات ومعاملاتها الدقيقة",
+          "wrong": [
+            "نجاح مزوّد حقيقي",
+            "أن كل المستندات صحيحة"
+          ],
+          "explanation": "التحقق يقيس تفاعل الدالة مع بديلها. صحة استجابة شبكة أو بيانات حقيقية تحتاج عقداً آخر."
+        },
+        {
+          "label": "ماذا يفعل status_for عند ValueError؟",
+          "good": "ينتشر الخطأ إلى المستدعي",
+          "wrong": [
+            "يحوّله إلى unavailable",
+            "يعتزم محاولة جديدة دائماً"
+          ],
+          "explanation": "تعالج الدالة TimeoutError حصراً. الأخطاء الأخرى تظل مفيدة للتشخيص دون خلطها بحالة المهلة."
+        }
+      ],
+      "solution": "اختبر عقد المستدعي وعدم معالجة أخطاء غير متوقعة كما لو كانت مهلة.",
+      "question": "ما الذي يضمنه autospec؟",
+      "answer": "توافق شكل الاستدعاء مع التوقيع المعلن، وليس صحة اتصال شبكة أو البيانات."
+    },
+    {
       "id": "http-contract",
       "stage": "02-http-contract",
       "url": "curriculum/02-http-contract/http-contract.html",
@@ -1191,7 +1547,7 @@
       "code": "DOCUMENTS = {\"D-1\": {\"title\": \"Shipping terms\"}}\n\ndef get_document(document_id: str) -> tuple[int, dict]:\n    document = DOCUMENTS.get(document_id)\n    if document is None:\n        return 404, {\"detail\": \"Document not found\"}\n    return 200, document\n\nassert get_document(\"D-1\")[0] == 200\nprint(get_document(\"D-2\")[0])\n",
       "example": "examples/http-contract/example.py",
       "prerequisites": [
-        "pytest-parametrize"
+        "python-test-doubles"
       ],
       "exercises": [
         {
@@ -1205,6 +1561,42 @@
         {
           "id": "http-contract-3",
           "prompt": "صمّم عقد اختبار للتفريق بين مستند مفقود وتعطّل مخزن البيانات."
+        }
+      ],
+      "mistake": "ظهور 200 لعنوان غائب ينتج غالباً من إرجاع حمولة خطأ دون رمز مناسب. اختبر كود الاستجابة أولاً ثم حمولة detail. أعطِ للعطل المؤقت رمزاً مستقلاً.",
+      "comparison": "الرمز الواحد لكل الحالات يجعل العملاء يخمنون المعنى من النص. عقد نجاح وغياب واضح يحفظ تمييز الحالات. اختبارات HTTP تضمن بقاء هذه الدلالة عند إضافة التخزين.",
+      "solutions": [
+        "استعمل assert get_document(\"D-1\")[0]==200 وتحقق من عنوان Shipping terms.",
+        "استعمل status, body = get_document(\"D-2\") ثم أكد status==404 وbody[\"detail\"]==\"Document not found\".",
+        "مثّل مستودعاً يرفع خطأ عدم توفر عند القراءة ووجّه هذا النوع إلى 503 في طبقة HTTP. اختبر نجاح مسار غياب المورد بـ 404 في اختبار مختلف."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يدل 404 هنا؟",
+          "good": "غياب المستند المطلوب ضمن العقد",
+          "wrong": [
+            "تعطل اتصال المخزن حصراً",
+            "نجاح القراءة"
+          ],
+          "explanation": "تحدد 404 عدم وجود المورد المتاح، و503 مناسب لخدمة غير متاحة مؤقتاً في الاختبار المتقدم."
+        },
+        {
+          "label": "أي رمز يعاد للمستند D-1 في العينة؟",
+          "good": "200",
+          "wrong": [
+            "404",
+            "201"
+          ],
+          "explanation": "المسار يقرأ مورداً موجوداً، ولا ينشئ شيئاً. 201 للإنشاء و404 للغياب."
+        },
+        {
+          "label": "لماذا تجري اختبار HTTP على الرمز والحمولة؟",
+          "good": "لكي تثبت العقد الكامل مع العميل",
+          "wrong": [
+            "لأن أحدهما لا يمكن قراءته مطلقاً",
+            "لأن حالة HTTP تساوي عنوان المستند"
+          ],
+          "explanation": "الرمز والمحتوى لهما دور مختلف. قد يكون الشكل صحيحاً والرمز خاطئاً."
         }
       ],
       "solution": "استخدم assert get_document(\"D-1\")[0] == 200 ثم افحص detail في الاستجابة الثانية. مثّل فشل المخزن باستثناء في الاختبار وتحقق من 503 في طبقة HTTP.",
@@ -1241,6 +1633,42 @@
         {
           "id": "fastapi-testing-3",
           "prompt": "أنشئ نموذج استجابة مستقلّاً يضم id وأضف تأكيداً على حقول JSON المعلنة."
+        }
+      ],
+      "mistake": "إذا حصلت على 422 لطلب متوقع نجاحه فاقرأ detail لتحدد الحقل المخالف. تحقق من إرسال JSON إلى المسار الصحيح قبل فحص منطق الدالة.",
+      "comparison": "استدعاء الدالة وحده يختبر الحساب المحلي. TestClient يشمل التوجيه والتحقق وصياغة الناتج. أضف حالات حدود الطول وعقد رد منفصل عند الحاجة.",
+      "solutions": [
+        "أرسل {\"title\":\"A\"*80} باستخدام json= وتوقع 201.",
+        "أرسل {\"title\":\"A\"*81} وتوقع أن يعيد TestClient رمز 422.",
+        "أنشئ DocumentResponse يحوي id وtitle وارجع النموذج من المسار. اضبط response_model واختبر set(response.json()) == {\"id\",\"title\"}."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يختبر TestClient بالإضافة إلى دالة المسار؟",
+          "good": "التوجيه وعقد إدخال الطلب وصياغة الرد",
+          "wrong": [
+            "قاعدة إنتاج خارجية دائماً",
+            "واجهة المستخدم البصرية"
+          ],
+          "explanation": "يمر عبر تطبيق ASGI محلياً. موارد الشبكة والواجهات الأخرى تحتاج اختبارات منفصلة عند وجودها."
+        },
+        {
+          "label": "ما نتيجة عنوان فارغ؟",
+          "good": "422",
+          "wrong": [
+            "201",
+            "404"
+          ],
+          "explanation": "يفشل min_length=1 قبل التنفيذ. المسار موجود لكن نموذج الإدخال غير صالح."
+        },
+        {
+          "label": "أين يُضبط شكل النجاح في هذا المثال؟",
+          "good": "response_model",
+          "wrong": [
+            "اسم ملف example.py",
+            "رمز 201 وحده"
+          ],
+          "explanation": "Pydantic ونموذج الاستجابة يحددان الحقول. الرمز يحدد حالة HTTP لا تركيب JSON."
         }
       ],
       "solution": "عرّف DocumentResponse بحقل id وحقل title، ثم استخدمه في response_model. أعد كائناً يطابقه وأكد أسماء المفاتيح بواسطة set(response.json()).",
@@ -1847,6 +2275,42 @@
         {
           "id": "structured-output-3",
           "prompt": "أضف اختباراً لكل من JSON غير صالح ودرجة خارج العقد."
+        }
+      ],
+      "mistake": "فشل JSONDecodeError يعني أن المزوّد لم يعد نصاً صالحاً للتركيب. ValueError من الأولوية يدل على عقد غير محقق حتى عندما ينجح تحليل JSON.",
+      "comparison": "قراءة قيمة من نص مولّد بلا تحقق يمكن أن تمرر درجة خارج السياسة. تحقق من الجذر والقائمة المسموحة. اختبر الحالات غير المتوقعة بوصفها مسار مراجعة مستقل.",
+      "solutions": [
+        "مرّر '{\"priority\":\"urgent\"}' وتوقع urgent.",
+        "مرّر [] كنص وتوقع ValueError بعد نجاح تحليل JSON.",
+        "اختبر نصاً ناقصاً ينتج JSONDecodeError وقيمة {\"priority\":\"other\"} تنتج ValueError. تأكد أن التطبيق يحتفظ بتشخيص يناسب نوع الفشل."
+      ],
+      "quiz": [
+        {
+          "label": "أي مدخل JSON صالح لكنه مخالف للعقد؟",
+          "good": "{\"priority\":\"other\"}",
+          "wrong": [
+            "{\"priority\":\"urgent\"}",
+            "{\"priority\":"
+          ],
+          "explanation": "الخيار الأول قابل للتحليل لكن الدرجة مرفوضة. urgent ضمن العقد، والنص الأخير ناقص تركيبياً."
+        },
+        {
+          "label": "ما الفحص الذي يحمي استدعاء get على الجذر؟",
+          "good": "isinstance(result,dict)",
+          "wrong": [
+            "طباعة النص",
+            "إرسال JSON إلى العمل مباشرة"
+          ],
+          "explanation": "التحقق من نوع الجذر يسبق قراءة الحقل. طباعة القيمة أو تمريرها للمنطق لا يمنع شكلها الخاطئ."
+        },
+        {
+          "label": "هل تعني النتيجة urgent صلاحية تعديل تذكرة تلقائياً؟",
+          "good": "تظل صلاحية التنفيذ قراراً مستقلاً",
+          "wrong": [
+            "يعتمد الإذن على شكل JSON فقط",
+            "ينتقل رمز HTTP إلى urgent"
+          ],
+          "explanation": "ناتج النموذج مدخل لقرار تطبيق محكوم. تحقق العقد لا يثبت هوية أو عضوية المستخدم."
         }
       ],
       "solution": "استدع read_priority على {\"priority\":\"urgent\"} بوصفه نصاً، وتوقع ValueError عند [] أو {\"priority\":\"other\"}، وتوقع JSONDecodeError للنص الناقص.",

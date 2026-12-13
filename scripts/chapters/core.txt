@@ -59,6 +59,28 @@ else:
     raise AssertionError("Oversized discount accepted")
 print(net_cents(1000, discount=275))
 ---
+01|python-signature-contracts|Python Engineering|Positional-Only and Keyword-Only Parameters|اكتب توقيع دالة يوضح أي معاملات تؤخذ بالموقع وأيها يجب تسميتها.|https://docs.python.org/3/tutorial/controlflow.html#special-parameters
+يحدد توقيع الدالة طريقة إسناد المعاملات إلى الأسماء. العلامة / تجعل الحقول قبلها موضعية، و* تجعل الحقول بعدها مسماة. يعرض inspect.signature التوقيع ويفحص bind شكل استدعاء قبل تشغيل العمل. فحص الربط يخص عدد المعاملات وأسماءها ولا ينفذ تحققاً من أنواع القيم.
+تستدعي مجموعة من الوظائف أداة لتطبيق زيادة مالية. يراد الحفاظ على قابلية إعادة تسمية المعامل الأول داخلياً دون كسر مستدعيه، وفي الوقت نفسه يلزم تسمية cost_cents كي لا تلتبس على قارئ الشيفرة. عندما لا يضيف القيد وضوحاً حقيقياً تكفي طريقة الاستدعاء العادية.
+شغّل مثال bind بمدخل واحد موضعي ووسيط مسمى. ثم جرّب إرسال المعامل الثاني كقيمة موضعية وتأكد من الرفض. إذا جاءت القيم من طلب خارجي، ضع قواعد الأنواع والمدى في طبقة الإدخال أو في داخل دالة المجال.
+python3 example.py|1125
+from inspect import signature
+
+def quote(subtotal_cents: int, /, *, cost_cents: int = 0) -> int:
+    if min(subtotal_cents, cost_cents) < 0:
+        raise ValueError("Negative invoice amount")
+    return subtotal_cents + cost_cents
+
+if __name__ == "__main__":
+    bound = signature(quote).bind(1000, cost_cents=125)
+    try:
+        signature(quote).bind(1000, 125)
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("Unexpected positional parameter accepted")
+    print(quote(*bound.args, **bound.kwargs))
+---
 01|python-modules-packages|Python Engineering|Modules, Packages & Supported Entry Points|قسّم أداة فاتورة إلى حزمة واستورد منطقها دون تشغيل سطر الأوامر.|https://docs.python.org/3/tutorial/modules.html
 Module ملف Python قابل للاستيراد. Package اسم يضم وحدات تُستورد بمسارات مشتركة. في الحزمة المعتادة يعلن __init__.py مدخل الاستيراد، ويشغّل python -m package_name ملف __main__.py. إبقاء منطق العمل في وحدة مستقلة يجعل استدعاءه من CLI أو API ممكناً.
 إذا احتسبت خدمة الفواتير المجموع من ملف CLI، قد تؤدي استيرادات الاختبار إلى قراءة معاملات الطرفية فوراً. فصل دالة الحساب عن نقطة الدخول يحافظ على استيراد قابل للتوقع. يمكن في مشروع يبدأ بملف واحد أن ينقل نقطة الدخول إلى حزمة حين تظهر أكثر من واجهة.
@@ -100,6 +122,44 @@ if __name__ == "__main__":
     regional = with_shipping(350)
     assert local(0) == 0 and regional(0) == 350
     print(local(1000), regional(1000))
+---
+01|python-decorator-wraps|Python Engineering|Decorators, Metadata & Wrapped Calls|أضف ملاحظة تشغيل حول دالة مع حفظ سلوكها وتوقيعها الظاهر.|https://docs.python.org/3/library/functools.html#functools.wraps
+Decorator يأخذ دالة ويعيد قيمة تُستعمل مكانها، غالباً دالة وسيطة تضيف سلوكاً قبل الاستدعاء أو بعده. يحافظ functools.wraps على اسم الدالة ووثائقها ويضيف رابط __wrapped__ لتستطيع أدوات الفحص الرجوع إلى الأصل. ينبغي أن يعيد الغلاف نفس القيمة ويترك للأخطاء مسارها المقصود.
+يسجل عامل الفواتير اسم العملية التي استُدعيت لتشخيص تعطل دفعة. إذا فقدت الخدمة اسم الدالة وتوقيعها بعد التغليف، قد تعجز أداة التوثيق أو التوجيه عن تقديم وصف صحيح. تجنب تغليف كل وظيفة إذا كان الحد التشغيلي الأنسب هو المسار HTTP أو مهمة العامل.
+مرّر *args و**kwargs للدالة الأصلية وأعد القيمة الناتجة منها. استعمل finally لتسجيل المحاولة حتى عند الفشل في هذه العينة. اختبر حفظ اسم الدالة ومعاملاتها وانتقال استثناء الدالة إلى المستدعي.
+python3 example.py|invoice_total 150 2
+from functools import wraps
+from inspect import signature
+
+def trace_calls(events):
+    def decorate(function):
+        @wraps(function)
+        def wrapper(*args, **kwargs):
+            try:
+                return function(*args, **kwargs)
+            finally:
+                events.append(function.__name__)
+        return wrapper
+    return decorate
+
+if __name__ == "__main__":
+    calls = []
+
+    @trace_calls(calls)
+    def invoice_total(amount: int, *, quantity: int) -> int:
+        if quantity < 1:
+            raise ValueError("Invalid quantity")
+        return amount * quantity
+
+    total = invoice_total(50, quantity=3)
+    try:
+        invoice_total(50, quantity=0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Wrapped exception was lost")
+    assert list(signature(invoice_total).parameters) == ["amount", "quantity"]
+    print(invoice_total.__name__, total, len(calls))
 ---
 01|function-defaults|Python Engineering|Mutable Defaults & Scope|اختبر استقلال نتائج دالة تضيف سجلاً عند استدعائها أكثر من مرة.|https://docs.python.org/3/tutorial/controlflow.html#default-argument-values
 تُحسب القيم الافتراضية عند تعريف الدالة. إذا كانت القيمة قائمة، تشترك الاستدعاءات التي تحذف الوسيط في نفس الكائن. الاسم المحلي داخل الدالة له نطاق مستقل، لكن الاسم قد يشير إلى كائن مشترك يمكن تعديله. يمكن استخدام None كعلامة على غياب الوسيط.
@@ -293,6 +353,32 @@ if __name__ == "__main__":
         raise AssertionError("Zero quantity accepted")
     print(InvoiceItem(3, 250).total_cents)
 ---
+01|python-structured-logging|Python Engineering|Structured Logging & Explicit Event Fields|حوّل حدث تطبيق إلى JSON بأسماء حقول محددة وأثبت غياب قيم خارج العقد.|https://docs.python.org/3/howto/logging-cookbook.html
+Structured Logging سجل يقدّم اسماً للحدث وحقولاً معنونة قابلة للفرز. يستعمل نظام logging كائن LogRecord ثم يمرره إلى Formatter لإنتاج النص. يحدد اختيار الحقول ما الذي يخرج فعلاً من التطبيق، ويمنع وجود معلومة في LogRecord من تسربها إلى السجل ما لم يطبعها المنسق.
+يريد مشغلو خدمة الفواتير عدّ العمليات المصنفة invalid دون نشر معرفات الفواتير أو نصوص المستندات. يحتفظون بنتيجة العمل واسم العملية في كل حدث، ويقيدون المسارات الأخرى مثل السجل الافتراضي للإطار أيضاً.
+يستخدم المثال StringIO لاختبار سلسلة السجل دون ملف خارجي. افحص أن JSON صالح وأن المخرجات تطابق قائمة الحقول المسموحة. لا تمرر مخرجات الاستثناء الخام أو نص المستخدم إلى أسماء الأحداث، لأن اسم الحقل المقصود لا يقيّد محتواه تلقائياً.
+python3 example.py|invoice.checked invalid
+from io import StringIO
+import json
+import logging
+
+class EventFormatter(logging.Formatter):
+    def format(self, record):
+        return json.dumps({"event": record.getMessage(), "outcome": record.outcome})
+
+if __name__ == "__main__":
+    output = StringIO()
+    handler = logging.StreamHandler(output)
+    handler.setFormatter(EventFormatter())
+    logger = logging.Logger("invoice", level=logging.INFO)
+    logger.addHandler(handler)
+    logger.info("invoice.checked", extra={"outcome": "invalid", "raw": "private value"})
+
+    rendered = output.getvalue()
+    data = json.loads(rendered)
+    assert set(data) == {"event", "outcome"} and "private value" not in rendered
+    print(data["event"], data["outcome"])
+---
 01|pytest-parametrize|Python Engineering|Pytest Parametrization & Boundaries|حوّل قواعد بند الفاتورة إلى جدول اختبارات يعزل الحالات الحدّية.|https://docs.pytest.org/en/stable/how-to/parametrize.html
 Parametrization يعني تشغيل اختبار واحد مرات متعددة بقيم مستقلة. يصنع pytest لكل صف حالة لها اسم ونتيجة خاصة، ما يسهل معرفة المدخل الذي فشل. استخدمه عندما تتشارك حالات متعددة ترتيب الخطوات والتأكيد، واترك لكل سلوك مختلف اختباراً باسمه.
 في تطبيق الفواتير يتوقع المحاسب قبول كوبون يجعل سعر البند صفراً ورفض بند بكميّة صفرية. يحفظ جدول النجاح حساب الإجمالي مع أقل كمية، ويحفظ جدول الرفض قيود إنشاء كائن البند. عندما تتغير قاعدة العمل يراجع الفريق المدخل والنتيجة جنباً إلى جنب.
@@ -328,6 +414,59 @@ if __name__ == "__main__":
         [sys.executable, "-m", "pytest", "-q", __file__], text=True,
     )
     print(re.search(r"\d+ passed", report)[0])
+---
+01|python-pytest-fixtures|Python Engineering|Pytest Fixtures & Isolated Resources|أنشئ مستنداً مؤقتاً في fixture وأثبت أن اختباراً لا يرث تغييرات اختبار آخر.|https://docs.pytest.org/en/stable/how-to/fixtures.html
+Fixture تعريف لكيفية تحضير مورد قبل اختبار، ويمكنه أيضاً إدارة التحرير. يحدد scope كم مرة يعاد إنشاء المورد. في pytest يكون النطاق الافتراضي function، لذا يحصل كل اختبار على حالة جديدة. tmp_path توفر مجلداً مؤقتاً مميزاً لكل اختبار.
+تكتب خدمة الاستيراد تقريراً إلى ملف مؤقت. يريد الفريق اختبار حالة كتابة التقرير وحالة بدء خدمة بلا تقرير دون الاعتماد على ترتيب التنفيذ. توفر fixture نفس شكل الموارد لكل حالة وتسمح بتشغيل أي اختبار بشكل مستقل.
+سمّ المعامل وفق اسم fixture لتطلبه داخل test. احفظ الملف بترميز معروف. يشغّل المختبر اختبارات pytest على نفسه عند استخدام الأمر الرئيسي. يمكنك أيضاً تشغيل python3 -m pytest -q example.py لعرض النتيجة لكل حالة.
+python3 example.py|fixture tests passed
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+@pytest.fixture
+def report(tmp_path: Path) -> Path:
+    path = tmp_path / "report.txt"
+    path.write_text("fresh", encoding="utf-8")
+    return path
+
+def test_mutation(report):
+    report.write_text("changed", encoding="utf-8")
+    assert report.read_text(encoding="utf-8") == "changed"
+
+def test_fresh_resource(report):
+    assert report.read_text(encoding="utf-8") == "fresh"
+
+if __name__ == "__main__":
+    subprocess.run([sys.executable, "-m", "pytest", "-q", __file__], check=True, capture_output=True)
+    print("fixture tests passed")
+---
+01|python-test-doubles|Python Engineering|Test Doubles, Autospec & Controlled Failures|استبدل استدعاء مزوّد خارجي في الاختبار وافحص معاملاته وفرع المهلة.|https://docs.python.org/3/library/unittest.mock.html
+Test Double بديل يوضع مكان تبعية في الاختبار. يحدد Mock قيمة عودة أو استثناءً ويسجل الاستدعاءات. يستخدم create_autospec توقيع الدالة الحقيقية للتحقق من أن المعاملات المقترحة تتبع عقدها. ينبغي أن تُختبر قيمة التطبيق الفعلية مع الاستدعاء حتى لا يكتفي الاختبار بمحاكاة كل السلوك.
+تقرأ مهمة استرجاع فاتورة حالة الموفر الخارجي. يستطيع اختبار الوحدة تشغيل حالة النجاح وحالة المهلة دون فتح الشبكة أو تعديل حساب حقيقي. يبقى اختبار التكامل مطلوباً عند الحاجة للتحقق من ناقل الطلب وناتجه الفعلي.
+مرّر التبعية صراحة للدالة. أعطِ البديل قيمة عودة ثم استعمل side_effect لمحاكاة TimeoutError. افحص طريقة تمرير المعرف والمهلة. يعمل autospec على شكل التوقيع ولا يتحقق من دلالة الاستجابة أو صلاحية المدخلات.
+python3 example.py|ready unavailable
+from unittest.mock import create_autospec
+
+def fetch_document(identifier, *, timeout):
+    raise AssertionError("Real network code is intentionally excluded from this lab")
+
+def status_for(identifier, fetch):
+    try:
+        return fetch(identifier, timeout=1.5)
+    except TimeoutError:
+        return "unavailable"
+
+if __name__ == "__main__":
+    fetch = create_autospec(fetch_document, return_value="ready")
+    status = status_for("D-1", fetch)
+    fetch.assert_called_once_with("D-1", timeout=1.5)
+    fetch.side_effect = TimeoutError
+    timed_out = status_for("D-2", fetch)
+    assert fetch.call_count == 2
+    print(status, timed_out)
 ---
 02|http-contract|FastAPI & Backend Engineering|HTTP Response Contracts|صمّم عقداً يميز المستند الموجود عن المعرف المفقود.|https://fastapi.tiangolo.com/tutorial/handling-errors/
 عقد HTTP يحدد أثر الطلب وشكل النتيجة ورمز الحالة. GET عملية قراءة، ويعبّر 404 عن غياب المورد ضمن نطاق الصلاحيات. يستطيع العميل معالجة الحالة قبل محاولة تفسير JSON.
