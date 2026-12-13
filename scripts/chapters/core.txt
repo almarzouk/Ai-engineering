@@ -1267,6 +1267,78 @@ def advance(state: str, event: str) -> str:
 
 print(advance(advance("received", "extract"), "approve"))
 ---
+07|workflow-idempotency|AI Workflows & Automation|Idempotent Events & Payload Conflicts|امنع تكرار أثر حدث محفوظ ثم افصل الإعادة المشروعة عن تعارض محتوى المفتاح.|https://www.sqlite.org/lang_upsert.html
+Idempotency خاصية تسمح بتكرار الطلب دون تكرار أثره المقصود. مفتاح الحدث يربط الطلب بأثر سبق حفظه. إذا وصل المفتاح نفسه مع محتوى مختلف، ينبغي رفض التعارض كي لا تُعامل عملية أخرى كإعادة لنفس العملية. ضع بصمة محتوى أو حقولاً ثابتة ضمن السجل.
+قد يعيد موصل البريد تسليم إشعار فاتورة بعد انتهاء مهلة الإقرار. يُسجل المستلم الحدث وإنشاء المهمة في معاملة واحدة، ثم يستطيع إعادة الاستجابة للمفتاح نفسه بعد الانقطاع. في تطبيق متعدد العملاء يُضم العميل إلى مفتاح الحدث حتى لا تتعارض أحداث الشركات.
+استعمل قيد PRIMARY KEY على المفتاح، ثم INSERT ON CONFLICT DO NOTHING. بعد ذلك افحص المحتوى المحفوظ، وطبّق الأثر فقط إذا أُضيف صف جديد. اختبر إعادة حدث متطابق وإعادة تستخدم المحتوى نفسه مع مفتاح مختلف وإعادة متعارضة على مفتاح قديم.
+python3 example.py|created replay conflict
+import sqlite3
+
+def register(connection, event_id: str, digest: str) -> str:
+    with connection:
+        inserted = connection.execute(
+            "INSERT INTO events VALUES (?, ?) ON CONFLICT (id) DO NOTHING",
+            (event_id, digest),
+        )
+        saved, = connection.execute("SELECT digest FROM events WHERE id = ?", (event_id,)).fetchone()
+        if saved != digest:
+            return "conflict"
+        return "created" if inserted.rowcount else "replay"
+
+if __name__ == "__main__":
+    with sqlite3.connect(":memory:") as connection:
+        connection.execute("CREATE TABLE events (id TEXT PRIMARY KEY, digest TEXT NOT NULL)")
+        first = register(connection, "E-1", "same")
+        second = register(connection, "E-1", "same")
+        third = register(connection, "E-1", "different")
+        assert connection.execute("SELECT count(*) FROM events").fetchone()[0] == 1
+        print(first, second, third)
+---
+07|workflow-retry-schedule|AI Workflows & Automation|Retry Schedules, Deadlines & Terminal Failures|حدّد موعد المحاولة التالية من عدد المحاولات واختبر الانتقال إلى حالة نهائية.|https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+Retry يعيد خطوة يمكن تكرارها عندما يكون سبب الفشل عارضاً. Exponential Backoff يزيد تأخير المحاولات المتتالية. يحفظ عامل سير العمل عدد المحاولات والموعد القادم في التخزين لكي يستأنف بعد إعادة التشغيل. عند حد المحاولات، ينقل المهمة إلى حالة فشل نهائية تسمح بالتشخيص أو المراجعة.
+قد يتأخر مزوّد OCR خطوة مؤقتاً فيبحث العامل عن مهمة أخرى إلى أن يحين الموعد التالي. أما عدم وجود تنسيق صالح للمستند فيحتاج قرار مراجعة ولا يستفيد من إعادة المحاولة التلقائية. يمكن إضافة Jitter، وهو اختلاف صغير في التأخير، لتجنب استيقاظ كل العمال في اللحظة نفسها.
+احفظ لحظة الإتاحة ولا تنتظر داخل العامل. في العينة يبدأ التأخير بثانيتين ويُقصّ إلى ثلاثين ثانية. ترمز None إلى انتهاء عدد المحاولات. استعمل وقتاً ثابتاً في الاختبار حتى لا يعتمد على سرعة النظام.
+python3 example.py|102 104 terminal
+from typing import Optional
+
+def retry_at(now: int, attempts: int, *, maximum: int = 3) -> Optional[int]:
+    if not 1 <= attempts <= maximum:
+        raise ValueError("Invalid attempt count")
+    if attempts == maximum:
+        return None
+    return now + min(30, 2 ** min(attempts, 5))
+
+if __name__ == "__main__":
+    assert retry_at(100, 5, maximum=8) == 130
+    assert retry_at(100, 3) is None
+    print(retry_at(100, 1), retry_at(100, 2), "terminal")
+---
+07|workflow-human-review|AI Workflows & Automation|Human Review with Optimistic Revision Checks|امنع قرار مراجعة قديم من الكتابة فوق قرار مستند أحدث.|https://www.sqlite.org/lang_update.html
+Optimistic Concurrency يربط تعديل السجل بالإصدار الذي قرأه المستخدم. إذا تغير السجل في الفاصل بين القراءة والإرسال، يفشل التحديث المشروط ويطلب التطبيق عرض النسخة الحالية. يفيد ذلك في طابور يراجعه أكثر من شخص.
+يفتح موظفان فاتورة بالحالة pending_review. يحفظ الأول موافقة، ثم يحاول الثاني رفضها من الشاشة القديمة. ينبغي أن يتحقق التطبيق من أن الحالة السابقة ما زالت قيد المراجعة وأن رقم المراجعة يطابق ما شاهده الموظف.
+ضع الحالة ورقم الإصدار في شرط UPDATE واحد. زيادة الرقم جزء من الكتابة نفسها. افحص rowcount لتعرف هل قُبل القرار. في التطبيق الفعلي سجّل هوية المراجع التي تحققت منها الخدمة ووقت القرار، وأظهر تعارض التحديث للواجهة.
+python3 example.py|approved 2
+import sqlite3
+
+def decide(connection, identifier: str, revision: int, decision: str) -> bool:
+    if decision not in {"approved", "rejected"}:
+        raise ValueError("Invalid review decision")
+    with connection:
+        result = connection.execute(
+            "UPDATE jobs SET status = ?, revision = revision + 1 "
+            "WHERE id = ? AND revision = ? AND status = 'pending_review'",
+            (decision, identifier, revision),
+        )
+    return result.rowcount == 1
+
+if __name__ == "__main__":
+    with sqlite3.connect(":memory:") as connection:
+        connection.execute("CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, revision INTEGER)")
+        connection.execute("INSERT INTO jobs VALUES ('J-1', 'pending_review', 1)")
+        assert decide(connection, "J-1", 1, "approved")
+        assert not decide(connection, "J-1", 1, "rejected")
+        print(*connection.execute("SELECT status, revision FROM jobs").fetchone())
+---
 08|agent-tools|AI Agents & LangGraph|Bounded Tool Dispatch|افصل اقتراح النموذج عن تنفيذ أداة قراءة مسموحة.|https://docs.python.org/3/tutorial/datastructures.html
 Agent يدير مساراً يعتمد على مخرجات النموذج لاختيار الخطوة التالية. Tool Dispatch هو استدعاء وظيفة يختارها التطبيق من مجموعة مُصرّح بها، بعد التحقق من اسمها ومدخلاتها وحقوق المستخدم.
 يمكن لمساعد مكتب قراءة حالة الشحنة بمُعرّف، ثم إظهارها للموظف. نفّذ خطوة القراءة وفق سياق الجلسة. إذا احتجت تعديلات لاحقاً، اجعل تنفيذها يتطلب قراراً منفصلاً واعتماداً صريحاً.

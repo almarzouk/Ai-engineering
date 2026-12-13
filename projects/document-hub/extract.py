@@ -58,6 +58,10 @@ def parse_eur(field: Field) -> Decimal:
 def extract_invoice(source: Path) -> dict:
     with source.open("rb") as stream:
         raw = stream.read(MAX_SOURCE_BYTES + 1)
+    return extract_bytes(raw, source.name)
+
+
+def extract_bytes(raw: bytes, filename: str) -> dict:
     if len(raw) > MAX_SOURCE_BYTES:
         raise ValueError("Invoice source exceeds the size limit")
     fields = find_fields(raw.decode("utf-8-sig"))
@@ -70,7 +74,7 @@ def extract_invoice(source: Path) -> dict:
     normalized = {"invoice_id": invoice_id.raw}
     normalized.update({key: format(value, ".2f") for key, value in amounts.items()})
     return {
-        "source": {"file": source.name, "sha256": hashlib.sha256(raw).hexdigest()},
+        "source": {"file": filename, "sha256": hashlib.sha256(raw).hexdigest()},
         "currency": "EUR",
         "fields": {
             key: {"value": value, "raw": fields[key].raw, "line": fields[key].line}

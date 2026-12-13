@@ -2943,6 +2943,219 @@
       "answer": "عندما تكون النجاة من إعادة التشغيل وإعادة المحاولة وتتبّع التنفيذ جزءاً من عقد المهمة."
     },
     {
+      "id": "workflow-idempotency",
+      "stage": "07-workflow-state",
+      "url": "curriculum/07-workflow-state/workflow-idempotency.html",
+      "title": "Idempotent Events & Payload Conflicts",
+      "objective": "امنع تكرار أثر حدث محفوظ ثم افصل الإعادة المشروعة عن تعارض محتوى المفتاح.",
+      "concept": "Idempotency خاصية تسمح بتكرار الطلب دون تكرار أثره المقصود. مفتاح الحدث يربط الطلب بأثر سبق حفظه. إذا وصل المفتاح نفسه مع محتوى مختلف، ينبغي رفض التعارض كي لا تُعامل عملية أخرى كإعادة لنفس العملية. ضع بصمة محتوى أو حقولاً ثابتة ضمن السجل.",
+      "use": "قد يعيد موصل البريد تسليم إشعار فاتورة بعد انتهاء مهلة الإقرار. يُسجل المستلم الحدث وإنشاء المهمة في معاملة واحدة، ثم يستطيع إعادة الاستجابة للمفتاح نفسه بعد الانقطاع. في تطبيق متعدد العملاء يُضم العميل إلى مفتاح الحدث حتى لا تتعارض أحداث الشركات.",
+      "practice": "استعمل قيد PRIMARY KEY على المفتاح، ثم INSERT ON CONFLICT DO NOTHING. بعد ذلك افحص المحتوى المحفوظ، وطبّق الأثر فقط إذا أُضيف صف جديد. اختبر إعادة حدث متطابق وإعادة تستخدم المحتوى نفسه مع مفتاح مختلف وإعادة متعارضة على مفتاح قديم.",
+      "reference": "https://www.sqlite.org/lang_upsert.html",
+      "command": "python3 example.py",
+      "output": "created replay conflict",
+      "code": "import sqlite3\n\ndef register(connection, event_id: str, digest: str) -> str:\n    with connection:\n        inserted = connection.execute(\n            \"INSERT INTO events VALUES (?, ?) ON CONFLICT (id) DO NOTHING\",\n            (event_id, digest),\n        )\n        saved, = connection.execute(\"SELECT digest FROM events WHERE id = ?\", (event_id,)).fetchone()\n        if saved != digest:\n            return \"conflict\"\n        return \"created\" if inserted.rowcount else \"replay\"\n\nif __name__ == \"__main__\":\n    with sqlite3.connect(\":memory:\") as connection:\n        connection.execute(\"CREATE TABLE events (id TEXT PRIMARY KEY, digest TEXT NOT NULL)\")\n        first = register(connection, \"E-1\", \"same\")\n        second = register(connection, \"E-1\", \"same\")\n        third = register(connection, \"E-1\", \"different\")\n        assert connection.execute(\"SELECT count(*) FROM events\").fetchone()[0] == 1\n        print(first, second, third)\n",
+      "example": "examples/workflow-idempotency/example.py",
+      "prerequisites": [
+        "workflow-state"
+      ],
+      "exercises": [
+        {
+          "id": "workflow-idempotency-1",
+          "prompt": "سجّل E-1 مرتين بنفس البصمة وتحقق من created ثم replay."
+        },
+        {
+          "id": "workflow-idempotency-2",
+          "prompt": "جرّب المفتاح E-2 مع بصمة E-1 وتأكد من وجود صفين متميزين."
+        },
+        {
+          "id": "workflow-idempotency-3",
+          "prompt": "أعد E-1 ببصمة مختلفة واثبت أن البصمة الأصلية لم تتغير."
+        }
+      ],
+      "mistake": "إذا ظهر أثران رغم مفتاح واحد، افحص موضع تطبيق الأثر بالنسبة إلى القيد. يجعل الفحص ثم الكتابة دون قيد من الممكن أن يمر عاملان في الوقت نفسه.",
+      "comparison": "التحقق بقائمة في الذاكرة لا يصمد بعد إعادة التشغيل. القيد الفريد يحمي الأحداث المخزنة. مقارنة البصمة تمنع إخفاء طلب جديد خلف نفس المفتاح.",
+      "solutions": [
+        "نفذ register(conn,\"E-1\",\"same\") مرتين واطبع created ثم replay، وأكّد بقاء صف واحد.",
+        "نفذ register(conn,\"E-2\",\"same\") بعد E-1. يتغير المفتاح لذا توقع created وصفين.",
+        "نفذ register(conn,\"E-1\",\"different\") وتوقع conflict. اقرأ digest المخزنة وتحقق من أنها ما زالت same."
+      ],
+      "quiz": [
+        {
+          "label": "متى تحصل حالة replay؟",
+          "good": "عند تطابق المفتاح والمحتوى المحفوظ",
+          "wrong": [
+            "عند وجود المفتاح مع محتوى مختلف",
+            "عند استخدام مفتاح جديد"
+          ],
+          "explanation": "العملية المعادة تطابق سجل المفتاح بالكامل، والخلاف تعارض، والمفتاح الجديد ينشئ عملية مستقلة."
+        },
+        {
+          "label": "ما الذي يضمن عدم إضافة صفين بنفس المفتاح؟",
+          "good": "قيد فريد في قاعدة البيانات",
+          "wrong": [
+            "فحص نص الخطأ في المتصفح",
+            "تأخير زمني ثابت قبل الإدخال"
+          ],
+          "explanation": "القيد يعالج الإدخال المتزامن في المخزن. تأخير أو فحص الواجهة لا يمنع سباق عمليتين."
+        },
+        {
+          "label": "ماذا تفعل بعد تعارض البصمة؟",
+          "good": "ترفض العملية وتحافظ على السجل السابق",
+          "wrong": [
+            "تستبدل السجل بصمت",
+            "تكرر الأثر الأصلي مرة أخرى"
+          ],
+          "explanation": "المفتاح استُعمل لحدث آخر في هذا الطلب. لا ينبغي تغيير السابق أو إعادة أثره."
+        }
+      ],
+      "solution": "افحص حالة العودة وصفوف SQL بعد كل طلب.",
+      "question": "هل يكفي رقم الفاتورة بوصفه مفتاح حدث؟",
+      "answer": "يجب أن يمثل المفتاح حدثاً بعينه ويضم نطاقه؛ يمكن أن تتلقى الفاتورة الواحدة أحداثاً متعددة."
+    },
+    {
+      "id": "workflow-retry-schedule",
+      "stage": "07-workflow-state",
+      "url": "curriculum/07-workflow-state/workflow-retry-schedule.html",
+      "title": "Retry Schedules, Deadlines & Terminal Failures",
+      "objective": "حدّد موعد المحاولة التالية من عدد المحاولات واختبر الانتقال إلى حالة نهائية.",
+      "concept": "Retry يعيد خطوة يمكن تكرارها عندما يكون سبب الفشل عارضاً. Exponential Backoff يزيد تأخير المحاولات المتتالية. يحفظ عامل سير العمل عدد المحاولات والموعد القادم في التخزين لكي يستأنف بعد إعادة التشغيل. عند حد المحاولات، ينقل المهمة إلى حالة فشل نهائية تسمح بالتشخيص أو المراجعة.",
+      "use": "قد يتأخر مزوّد OCR خطوة مؤقتاً فيبحث العامل عن مهمة أخرى إلى أن يحين الموعد التالي. أما عدم وجود تنسيق صالح للمستند فيحتاج قرار مراجعة ولا يستفيد من إعادة المحاولة التلقائية. يمكن إضافة Jitter، وهو اختلاف صغير في التأخير، لتجنب استيقاظ كل العمال في اللحظة نفسها.",
+      "practice": "احفظ لحظة الإتاحة ولا تنتظر داخل العامل. في العينة يبدأ التأخير بثانيتين ويُقصّ إلى ثلاثين ثانية. ترمز None إلى انتهاء عدد المحاولات. استعمل وقتاً ثابتاً في الاختبار حتى لا يعتمد على سرعة النظام.",
+      "reference": "https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/",
+      "command": "python3 example.py",
+      "output": "102 104 terminal",
+      "code": "from typing import Optional\n\ndef retry_at(now: int, attempts: int, *, maximum: int = 3) -> Optional[int]:\n    if not 1 <= attempts <= maximum:\n        raise ValueError(\"Invalid attempt count\")\n    if attempts == maximum:\n        return None\n    return now + min(30, 2 ** min(attempts, 5))\n\nif __name__ == \"__main__\":\n    assert retry_at(100, 5, maximum=8) == 130\n    assert retry_at(100, 3) is None\n    print(retry_at(100, 1), retry_at(100, 2), \"terminal\")\n",
+      "example": "examples/workflow-retry-schedule/example.py",
+      "prerequisites": [
+        "workflow-idempotency"
+      ],
+      "exercises": [
+        {
+          "id": "workflow-retry-schedule-1",
+          "prompt": "احسب موعد المحاولة التالية عند الوقت 100 والمحاولة الأولى."
+        },
+        {
+          "id": "workflow-retry-schedule-2",
+          "prompt": "احسب موعد المحاولة الثانية من الوقت نفسه وقارن التأخير."
+        },
+        {
+          "id": "workflow-retry-schedule-3",
+          "prompt": "غيّر الحد إلى 8 واختبر الخامسة والثامنة. تحقق من تشبع التأخير ثم إنهاء المحاولات."
+        }
+      ],
+      "mistake": "تكرار التنفيذ بسرعة قرب موعد الفشل قد ينتج من إظهار المهام قبل available_at. تحقق من الاستعلام الذي يختار المهام ومن قيمة المحاولة المعادة.",
+      "comparison": "إعادة المحاولة داخل الحلقة بلا حد تغلق العامل على خطأ متكرر. حفظ موعد تزايدي يتيح خدمة مهام أخرى. حد المحاولات يعزل الإخفاق الدائم.",
+      "solutions": [
+        "استعمل assert retry_at(100,1) == 102.",
+        "استعمل assert retry_at(100,2) == 104 وقارن التأخير 4 بالتأخير 2 في الأولى.",
+        "استعمل assert retry_at(100,5,maximum=8) == 130 ثم assert retry_at(100,8,maximum=8) is None."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا تعني None في هذه الدالة؟",
+          "good": "بلغت المهمة الحد الأقصى",
+          "wrong": [
+            "أعد المحاولة فوراً",
+            "نجحت المهمة"
+          ],
+          "explanation": "None إشارة انتهاء فرص إعادة المحاولة. لا تمثل نجاح المعالجة ولا موعداً عند الصفر."
+        },
+        {
+          "label": "كم التأخير عند ثاني محاولة فاشلة؟",
+          "good": "4 ثوان",
+          "wrong": [
+            "ثانيتان",
+            "30 ثانية"
+          ],
+          "explanation": "القاعدة التجريبية تستعمل قوة 2 عند المحاولات المبكرة، والحد الأعلى للحالات المتأخرة."
+        },
+        {
+          "label": "أي فشل يناسب إعادة المحاولة عادة؟",
+          "good": "عطل عارض مثل مهلة مؤقتة",
+          "wrong": [
+            "ملف مرفوض دائماً لصيغة غير مدعومة",
+            "قرار مراجعة بشري نهائي"
+          ],
+          "explanation": "الفشل العارض قابل للزوال. التنسيق غير المدعوم وقرار المراجع يتطلبان عملاً مختلفاً."
+        }
+      ],
+      "solution": "قارن طابع الوقت النهائي بعد إضافة التأخير بدلاً من sleep في الاختبار.",
+      "question": "لماذا تخزن موعد المحاولة في مخزن دائم؟",
+      "answer": "ليستأنف عامل جديد الجدول نفسه عند إعادة تشغيل النظام أو تعطل العملية السابقة."
+    },
+    {
+      "id": "workflow-human-review",
+      "stage": "07-workflow-state",
+      "url": "curriculum/07-workflow-state/workflow-human-review.html",
+      "title": "Human Review with Optimistic Revision Checks",
+      "objective": "امنع قرار مراجعة قديم من الكتابة فوق قرار مستند أحدث.",
+      "concept": "Optimistic Concurrency يربط تعديل السجل بالإصدار الذي قرأه المستخدم. إذا تغير السجل في الفاصل بين القراءة والإرسال، يفشل التحديث المشروط ويطلب التطبيق عرض النسخة الحالية. يفيد ذلك في طابور يراجعه أكثر من شخص.",
+      "use": "يفتح موظفان فاتورة بالحالة pending_review. يحفظ الأول موافقة، ثم يحاول الثاني رفضها من الشاشة القديمة. ينبغي أن يتحقق التطبيق من أن الحالة السابقة ما زالت قيد المراجعة وأن رقم المراجعة يطابق ما شاهده الموظف.",
+      "practice": "ضع الحالة ورقم الإصدار في شرط UPDATE واحد. زيادة الرقم جزء من الكتابة نفسها. افحص rowcount لتعرف هل قُبل القرار. في التطبيق الفعلي سجّل هوية المراجع التي تحققت منها الخدمة ووقت القرار، وأظهر تعارض التحديث للواجهة.",
+      "reference": "https://www.sqlite.org/lang_update.html",
+      "command": "python3 example.py",
+      "output": "approved 2",
+      "code": "import sqlite3\n\ndef decide(connection, identifier: str, revision: int, decision: str) -> bool:\n    if decision not in {\"approved\", \"rejected\"}:\n        raise ValueError(\"Invalid review decision\")\n    with connection:\n        result = connection.execute(\n            \"UPDATE jobs SET status = ?, revision = revision + 1 \"\n            \"WHERE id = ? AND revision = ? AND status = 'pending_review'\",\n            (decision, identifier, revision),\n        )\n    return result.rowcount == 1\n\nif __name__ == \"__main__\":\n    with sqlite3.connect(\":memory:\") as connection:\n        connection.execute(\"CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, revision INTEGER)\")\n        connection.execute(\"INSERT INTO jobs VALUES ('J-1', 'pending_review', 1)\")\n        assert decide(connection, \"J-1\", 1, \"approved\")\n        assert not decide(connection, \"J-1\", 1, \"rejected\")\n        print(*connection.execute(\"SELECT status, revision FROM jobs\").fetchone())\n",
+      "example": "examples/workflow-human-review/example.py",
+      "prerequisites": [
+        "workflow-retry-schedule"
+      ],
+      "exercises": [
+        {
+          "id": "workflow-human-review-1",
+          "prompt": "وافق على مهمة عند الإصدار 1 وتأكد من صيرورة الإصدار 2."
+        },
+        {
+          "id": "workflow-human-review-2",
+          "prompt": "حاول رفضها بالإصدار القديم وتحقق من أن الموافقة بقيت."
+        },
+        {
+          "id": "workflow-human-review-3",
+          "prompt": "اختبر قراراً بإصدار حديث لكن مع حالة مختلفة عن pending_review، وتوقع الرفض."
+        }
+      ],
+      "mistake": "إذا نجحت مراجعتان متعارضتان، افحص أن التعرّف على الإصدار وتغييره يجريان في UPDATE واحد. قراءة الإصدار ثم تحديث الصف بلا شرط تعيد سباق الكتابة.",
+      "comparison": "زرّ الواجهة لا يكفي لمنع مراجعتين من عميلين. تحديث مشروط يحمي سجل الحالة. حفظ هوية ووقت القرار يجعل الاختبار والتحقيق ممكناً.",
+      "solutions": [
+        "نفذ decide(conn,\"J-1\",1,\"approved\") وتأكد من status=approved وrevision=2.",
+        "نفذ decide(conn,\"J-1\",1,\"rejected\") بعد النجاح وتوقع False مع بقاء الموافقة.",
+        "نفذ decide(conn,\"J-1\",2,\"rejected\") وتوقع False لأن حالة approved خارج شروط المراجعة حتى مع تطابق الرقم."
+      ],
+      "quiz": [
+        {
+          "label": "أين يُفحص تطابق الإصدار؟",
+          "good": "في WHERE داخل UPDATE",
+          "wrong": [
+            "في السجل بعد التعديل فقط",
+            "في طول معرّف المهمة"
+          ],
+          "explanation": "التحديث المشروط يختبره قبل الكتابة وفي نفس العبارة. لا يفيد قياس الطول أو القراءة بعد الكتابة في منع السباق."
+        },
+        {
+          "label": "ماذا يعني rowcount=0 هنا؟",
+          "good": "لم يطابق أي صف شرط الحالة والإصدار والمعرف",
+          "wrong": [
+            "جرت الكتابة بنجاح",
+            "حُذفت المهمة"
+          ],
+          "explanation": "يعني أن UPDATE لم يغير صفاً. لا يلزم أن يكون السجل محذوفاً فقد تغيرت الحالة أو الإصدار."
+        },
+        {
+          "label": "ما نتيجة القرار الثاني من إصدار قديم؟",
+          "good": "رفض التغيير وطلب تحديث العرض",
+          "wrong": [
+            "الكتابة فوق القرار السابق",
+            "إرجاع الحالة إلى pending_review تلقائياً"
+          ],
+          "explanation": "يتبنى المسار الحالة المحفوظة ولا يعود لدورة سابقة بلا انتقال معلن."
+        }
+      ],
+      "solution": "اختبر قيد الإصدار وقيد الحالة على حدة، وفحص rowcount والصف الناتج.",
+      "question": "لماذا تشمل WHERE حالة المهمة بالإضافة إلى الإصدار؟",
+      "answer": "كي يتحقق التحديث من أن الانتقال مسموح في دورة العمل، حتى مع توفر رقم إصدار حديث."
+    },
+    {
       "id": "agent-tools",
       "stage": "08-agent-tools",
       "url": "curriculum/08-agent-tools/agent-tools.html",
@@ -2957,7 +3170,7 @@
       "code": "def dispatch(tool: str, document: str, visible: dict[str, str]) -> str:\n    if tool != \"lookup_status\":\n        raise ValueError(\"Unknown tool\")\n    if document not in visible:\n        raise LookupError(\"Document unavailable\")\n    return visible[document]\n\nprint(dispatch(\"lookup_status\", \"D-1\", {\"D-1\": \"ready\"}))\n",
       "example": "examples/agent-tools/example.py",
       "prerequisites": [
-        "workflow-state"
+        "workflow-human-review"
       ],
       "exercises": [
         {
@@ -3277,8 +3490,23 @@
           "command": "python3 projects/document-hub/answer.py office \"returns receipt\"\npython3 projects/document-hub/evaluate_search.py --k 2"
         },
         {
-          "lesson": "workflow-state",
-          "task": "ثبّت انتقالات المعالجة إلى حالة مراجعة. جرّب تكرار الحدث وصمّم اختباراً لقرارين متزامنين."
+          "lesson": "workflow-human-review",
+          "task": "سجّل حدث فاتورة مرتين وتأكد من وجود مهمة واحدة. شغّل العامل وافحص نسخة المراجعة، ثم جرّب قراراً صادراً عن شاشة قديمة. اختبر استئناف المهمة بعد انقضاء حجز العامل.",
+          "files": [
+            {
+              "url": "projects/document-hub/workflow.py",
+              "label": "طابور المعالجة والمراجعة"
+            },
+            {
+              "url": "projects/document-hub/test_workflow.py",
+              "label": "اختبارات الاستئناف ومنع التكرار"
+            },
+            {
+              "url": "projects/document-hub/README.md",
+              "label": "خطوات التشغيل"
+            }
+          ],
+          "command": "python3 projects/document-hub/workflow.py workflow.db office submit E-1 datasets/invoice-text/invoice-ar.txt\npython3 projects/document-hub/workflow.py workflow.db office work\npython3 projects/document-hub/workflow.py workflow.db office show E-1"
         },
         {
           "lesson": "agent-tools",

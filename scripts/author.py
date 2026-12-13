@@ -160,6 +160,18 @@ projects[0]['milestones'][5].update({
     'command': 'python3 projects/document-hub/answer.py office "returns receipt"\n'
                'python3 projects/document-hub/evaluate_search.py --k 2',
 })
+projects[0]['milestones'][6].update({
+    'lesson': 'workflow-human-review',
+    'task': 'سجّل حدث فاتورة مرتين وتأكد من وجود مهمة واحدة. شغّل العامل وافحص نسخة المراجعة، ثم جرّب قراراً صادراً عن شاشة قديمة. اختبر استئناف المهمة بعد انقضاء حجز العامل.',
+    'files': [
+        {'url': 'projects/document-hub/workflow.py', 'label': 'طابور المعالجة والمراجعة'},
+        {'url': 'projects/document-hub/test_workflow.py', 'label': 'اختبارات الاستئناف ومنع التكرار'},
+        {'url': 'projects/document-hub/README.md', 'label': 'خطوات التشغيل'},
+    ],
+    'command': 'python3 projects/document-hub/workflow.py workflow.db office submit E-1 datasets/invoice-text/invoice-ar.txt\n'
+               'python3 projects/document-hub/workflow.py workflow.db office work\n'
+               'python3 projects/document-hub/workflow.py workflow.db office show E-1',
+})
 projects.append({
     'id': 'business-data-processor', 'title': 'Business Data Processor',
     'url': 'projects/business-data-processor.html',

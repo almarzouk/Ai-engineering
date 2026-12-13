@@ -130,3 +130,20 @@ python3 -m unittest discover -s projects/document-hub -p test_extract.py
 ```
 
 يرسل الأمر السؤال ومقتطفاته إلى OpenAI Responses. يقبل التطبيق اقتباساً مطابقاً لأحد المقتطفات المعروضة أو امتناعاً صريحاً، ويقرأ الملف ورقم الصفحة من نتيجة الاسترجاع. اختُبر العقد عبر ناقل اصطناعي. التطابق الحرفي يفحص مصدر الاقتباس، ويظل تقييم مدى إجابته عن السؤال معياراً مستقلاً.
+
+## 7. سير عمل قابل للاستئناف ومراجعة المشغّل
+
+```sh
+python3 projects/document-hub/workflow.py workflow.db office submit E-1 datasets/invoice-text/invoice-ar.txt
+python3 projects/document-hub/workflow.py workflow.db office work
+python3 projects/document-hub/workflow.py workflow.db office show E-1
+```
+
+يظهر السجل بالحالة `pending_review` بعد نجاح الاستخراج. افحص التفاصيل واستعمل رقم `revision` الذي عرضه الأمر الأخير. في قاعدة جديدة وبعد أول محاولة ناجحة يكون رقم النسخة 2:
+
+```sh
+python3 projects/document-hub/workflow.py workflow.db office review E-1 2 approved operator
+python3 -m unittest discover -s projects/document-hub -p test_workflow.py
+```
+
+تحتفظ قاعدة المختبر بنسخة محدودة من النص حتى تعمل الإعادة على نفس البيانات. مفتاح الحدث ضمن النطاق يمنع إنشاء عمل مكرر. يعمل أمر `work` على مهمة واحدة، ويمكن استئناف المهمة بعد انتهاء الحجز. يؤجل العامل المهلة العابرة ويوقف الإعادة بعد ثلاث محاولات. يعيد قرار قديم رفضاً حتى يعيد المشغّل قراءة الحالة. اسم المشغّل يمرّ يدوياً في هذا المختبر المحلي؛ تستمد الواجهة الفعلية هوية المشغّل من جلسة مصادق عليها.
