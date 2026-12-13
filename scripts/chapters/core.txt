@@ -705,6 +705,98 @@ if __name__ == "__main__":
     assert len(calls) == 2
     print(label, len(calls))
 ---
+03|llm-conversation-history|LLM Engineering|Message Roles & Bounded Conversation History|كوّن طلب محادثة يحافظ على التعليمات الحالية ويُبقي أحدث الأدوار الكاملة ضمن حد مضبوط.|https://developers.openai.com/api/docs/guides/conversation-state
+رسالة المحادثة تحمل role يبين مصدرها. يضع التطبيق تعليماته في developer، ويحفظ نص المستخدم وتاريخ إجابات المساعد بوصفهما مواد محادثة. إذا أرسل التطبيق تاريخاً بلا حدود ارتفع حجم الطلب، وقد تتكرر فيه مواد قديمة لم تعد ذات صلة.
+تحافظ واجهة خدمة الموظفين على متابعة آخر سؤالين عن سياسة الإرجاع. تختار العينة التاريخ من تخزين التطبيق بدلاً من ربط الطلب بحالة مزوّد خارجية. يفيد ذلك عند ترحيل الخدمة بين واجهات، على أن تُدار سياسة حفظ الرسائل داخل التطبيق.
+مثّل الجولة المكتملة كسؤال وإجابة، ثم كوّن رسالة للسؤال الجاري مهما كان التاريخ قصيراً. يحد هذا المثال عدد الجولات فقط ويجب أن يلي ذلك تحقق ميزانية الرموز. للتاريخ الكبير يمكن تحديد المتاح ثم إسقاط أقدم جولة كاملة، مع إبقاء دور الرسالة وترتيبها.
+python3 example.py|developer user assistant user
+def request_messages(instructions, turns, question, *, keep=2):
+    if keep < 0:
+        raise ValueError("Invalid history size")
+    messages = [{"role": "developer", "content": instructions}]
+    for prompt, answer in turns[max(0, len(turns) - keep):]:
+        messages.extend([
+            {"role": "user", "content": prompt},
+            {"role": "assistant", "content": answer},
+        ])
+    messages.append({"role": "user", "content": question})
+    return messages
+
+if __name__ == "__main__":
+    turns = [("First request", "First answer"), ("Return policy?", "Keep the receipt.")]
+    messages = request_messages("Answer using the policy", turns, "What if it is lost?", keep=1)
+    assert messages[-2]["content"] == "Keep the receipt."
+    assert len(request_messages("Instructions", turns, "Question", keep=0)) == 2
+    print(" ".join(item["role"] for item in messages))
+---
+03|llm-schema-evidence|LLM Engineering|Structured Evidence & Business Validation|عرّف عقد إخراج لمحضر تصنيف واختبر صحة المرجع إلى مقتطف ضمن سياق الطلب.|https://developers.openai.com/api/docs/guides/structured-outputs
+Structured Outputs يضبط شكل الرد المكتمل وفق مخطط يعلن الحقول والأنواع والقيم المسموحة. قواعد الأعمال تحتاج تحققاً لاحقاً يربط النتيجة بسياق الطلب. قد ينتج كائن سليم التركيب مرجعاً إلى صفحة لم تُسترجع، أو يرفق مرجعاً بفئة يفترض أن تذهب للمراجعة.
+عند تصنيف وثيقة كفاتورة، يحتفظ التطبيق بمعرف المقتطف الذي استند إليه القرار. يريد فريق المراجعة فتح ذلك المقتطف قبل تسجيل أثر محاسبي. إذا لم يكن المعرّف ضمن السياق، يرفض التطبيق نتيجة التصنيف ويتجه إلى مسار مراجعة.
+استعمل Pydantic في الوضع الصارم وحدد القيم المسموحة بواسطة Literal. اجعل المعرف قابلاً لـ None مع بقاء مفتاحه مطلوباً. تحقّق من أن الفئة unknown لا تدّعي وجود دليل، وافحص بقية الفئات ضد مجموعة المعرفات المسترجعة.
+python3 example.py|invoice P-1
+from typing import Literal, Optional
+
+from pydantic import BaseModel, ConfigDict
+
+class RoutingDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    category: Literal["invoice", "policy", "unknown"]
+    evidence_id: Optional[str]
+
+def validate_response(raw: str, available: set[str]) -> RoutingDecision:
+    result = RoutingDecision.model_validate_json(raw)
+    if result.category == "unknown":
+        if result.evidence_id is not None:
+            raise ValueError("Unknown classifications may not claim evidence")
+    elif result.evidence_id not in available:
+        raise ValueError("Evidence is not present in the request")
+    return result
+
+if __name__ == "__main__":
+    decision = validate_response('{"category":"invoice","evidence_id":"P-1"}', {"P-1"})
+    assert validate_response('{"category":"unknown","evidence_id":null}', set()).evidence_id is None
+    try:
+        validate_response('{"category":"invoice","evidence_id":"P-3"}', {"P-1"})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Ungrounded evidence accepted")
+    print(decision.category, decision.evidence_id)
+---
+03|llm-responses-contract|LLM Engineering|Responses API Result Parsing & Refusals|استخرج النص المهيكل من الرد الخام وميّز الرفض عن الرد غير المكتمل.|https://developers.openai.com/api/reference/resources/responses/methods/create
+تضم استجابة HTTP الخام من Responses عناصر في output. قد تتنوع هذه العناصر، وتضم رسائل المساعد أجزاء content بأنواع مختلفة مثل output_text وrefusal. تُفحص حالة الاستجابة العامة قبل قراءة المحتوى. تتعامل العينة مع نتيجة تصنيف واحدة وُصفت بالمخطط.
+يستعمل مشروع الأرشفة حقلاً يصنف وثيقة، ولا يجوز تفسير غياب النص بوصفه تصنيفاً صالحاً. ينبغي إظهار مسار مراجعة للرفض، وإظهار تنبيه تشغيلي للاستجابة غير المكتملة كي يراجع الفريق حجم الطلب أو إعداد حد الإجابة.
+افحص completed ثم مرّ على عناصر الرسائل وأجزائها. اقرأ جميع المواضع ذات الصلة قبل قبول النص، وارفض وجود أكثر من نص في عقد هذه العينة. اطلب JSON Schema للمزوّد وتحقق من البيانات محلياً. للمثال مخرجات اصطناعية موضّحة ولا يحتاج إلى حساب مدفوع.
+python3 example.py|policy
+import json
+
+def parse_result(raw: dict) -> dict:
+    if raw.get("status") != "completed":
+        raise ValueError("Response did not complete")
+    texts = []
+    for item in raw.get("output", []):
+        if item.get("type") == "message" and item.get("role") == "assistant":
+            for part in item.get("content", []):
+                if part.get("type") == "refusal":
+                    raise ValueError("Provider refused classification")
+                if part.get("type") == "output_text":
+                    texts.append(part["text"])
+    if len(texts) != 1:
+        raise ValueError("Expected one structured result")
+    value = json.loads(texts[0])
+    if not isinstance(value, dict):
+        raise ValueError("Expected an object")
+    return value
+
+if __name__ == "__main__":
+    raw = {"status": "completed", "output": [
+        {"type": "reasoning"},
+        {"type": "message", "role": "assistant", "content": [
+            {"type": "output_text", "text": '{"category":"policy"}'},
+        ]},
+    ]}
+    print(parse_result(raw)["category"])
+---
 04|invoice-csv|Document Processing|Invoice CSV Normalization|حوّل صفوف الفواتير إلى مخطط داخلي مع وحدة صريحة للمبلغ.|https://docs.python.org/3/library/csv.html
 Normalization توحيد شكل البيانات كي تتوقع الخطوات اللاحقة أسماء الحقول ووحداتها. قيمة 12,50 في ملف ألماني تحتوي فاصلة عشرية، بينما الفاصلة في بعض الملفات فاصل للحقول.
 في المحاسبة يجب أن يؤدي إدخال صف معيب إلى مراجعة واضحة مع رقم الصف. سجّل اسم المصدر مع النتيجة في تشغيل متعدد الملفات كي تتمكن من الرجوع إلى الأصل دون تخمين.

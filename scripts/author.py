@@ -106,8 +106,8 @@ projects[0]['milestones'][1].update({
                'python3 -m uvicorn api:create_app --factory --app-dir projects/document-hub',
 })
 projects[0]['milestones'][2].update({
-    'lesson': 'llm-provider-timeouts',
-    'task': 'شغّل مصنّف المستند مع المزوّد الاصطناعي. أرسل نصاً معروفاً وآخر عاماً لتجربة حالة المراجعة. افحص رفض الفئة المخالفة لعقد التطبيق.',
+    'lesson': 'llm-responses-contract',
+    'task': 'شغّل المصنّف مع المزوّد الاصطناعي ثم افحص اختبارات عقد Responses. جرّب فئة معلومة وأخرى تحتاج مراجعة، وراجع خيار التشغيل الحي في تعليمات الخطوة.',
     'files': [
         {'url': 'projects/document-hub/classify.py', 'label': 'المصنّف ومحوّل المزوّد'},
         {'url': 'projects/document-hub/test_classify.py', 'label': 'اختبارات المصنّف'},

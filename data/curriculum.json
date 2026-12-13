@@ -1521,6 +1521,220 @@
       "answer": "قد يكون المزوّد أنجز الطلب فعلاً، فتحتاج إلى تقييم تكلفة التكرار وأثره وميزانية زمن العميل."
     },
     {
+      "id": "llm-conversation-history",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/llm-conversation-history.html",
+      "title": "Message Roles & Bounded Conversation History",
+      "objective": "كوّن طلب محادثة يحافظ على التعليمات الحالية ويُبقي أحدث الأدوار الكاملة ضمن حد مضبوط.",
+      "concept": "رسالة المحادثة تحمل role يبين مصدرها. يضع التطبيق تعليماته في developer، ويحفظ نص المستخدم وتاريخ إجابات المساعد بوصفهما مواد محادثة. إذا أرسل التطبيق تاريخاً بلا حدود ارتفع حجم الطلب، وقد تتكرر فيه مواد قديمة لم تعد ذات صلة.",
+      "use": "تحافظ واجهة خدمة الموظفين على متابعة آخر سؤالين عن سياسة الإرجاع. تختار العينة التاريخ من تخزين التطبيق بدلاً من ربط الطلب بحالة مزوّد خارجية. يفيد ذلك عند ترحيل الخدمة بين واجهات، على أن تُدار سياسة حفظ الرسائل داخل التطبيق.",
+      "practice": "مثّل الجولة المكتملة كسؤال وإجابة، ثم كوّن رسالة للسؤال الجاري مهما كان التاريخ قصيراً. يحد هذا المثال عدد الجولات فقط ويجب أن يلي ذلك تحقق ميزانية الرموز. للتاريخ الكبير يمكن تحديد المتاح ثم إسقاط أقدم جولة كاملة، مع إبقاء دور الرسالة وترتيبها.",
+      "reference": "https://developers.openai.com/api/docs/guides/conversation-state",
+      "command": "python3 example.py",
+      "output": "developer user assistant user",
+      "code": "def request_messages(instructions, turns, question, *, keep=2):\n    if keep < 0:\n        raise ValueError(\"Invalid history size\")\n    messages = [{\"role\": \"developer\", \"content\": instructions}]\n    for prompt, answer in turns[max(0, len(turns) - keep):]:\n        messages.extend([\n            {\"role\": \"user\", \"content\": prompt},\n            {\"role\": \"assistant\", \"content\": answer},\n        ])\n    messages.append({\"role\": \"user\", \"content\": question})\n    return messages\n\nif __name__ == \"__main__\":\n    turns = [(\"First request\", \"First answer\"), (\"Return policy?\", \"Keep the receipt.\")]\n    messages = request_messages(\"Answer using the policy\", turns, \"What if it is lost?\", keep=1)\n    assert messages[-2][\"content\"] == \"Keep the receipt.\"\n    assert len(request_messages(\"Instructions\", turns, \"Question\", keep=0)) == 2\n    print(\" \".join(item[\"role\"] for item in messages))\n",
+      "example": "examples/llm-conversation-history/example.py",
+      "prerequisites": [
+        "llm-provider-timeouts"
+      ],
+      "exercises": [
+        {
+          "id": "llm-conversation-history-1",
+          "prompt": "مرّر تاريخاً فارغاً وتحقق من وجود تعليمات التطبيق والسؤال الحالي."
+        },
+        {
+          "id": "llm-conversation-history-2",
+          "prompt": "احتفظ بجولتين وتأكد من بقاء أزواج الأدوار بترتيبها."
+        },
+        {
+          "id": "llm-conversation-history-3",
+          "prompt": "جرّب keep=-1 وتأكد من أن القيمة تُرفض قبل بناء الطلب."
+        }
+      ],
+      "mistake": "إذا ظهرت جولات قديمة مع keep=0 فافحص استخدام turns[-keep:]. الصفر السالب يساوي صفراً، فيعيد هذا التقسيم القائمة كاملة. احسب بداية الشريحة من طول القائمة.",
+      "comparison": "دمج جميع الرسائل في نص يفقد أدوارها. إنشاء قوائم رسائل يثبت الأدوار، ثم الاحتفاظ بجولات كاملة ومنحها ميزانية يمنع إنتاج تاريخ مبتور.",
+      "solutions": [
+        "اكتب messages = request_messages(\"Rules\", [], \"Question\"). تحقق من أن roles تساوي [\"developer\", \"user\"].",
+        "استعمل turns في المثال مع keep=2 وأكد أن تسلسل الأدوار developer ثم user وassistant مرتين ثم user للسؤال الجاري.",
+        "جرّب request_messages(\"Rules\", [], \"Question\", keep=-1) داخل اختبار يتوقع ValueError، ثم قارن حالة keep=0 بحالة تاريخ فارغ."
+      ],
+      "quiz": [
+        {
+          "label": "أي دور يمثّل قواعد التطبيق في العينة؟",
+          "good": "developer",
+          "wrong": [
+            "assistant",
+            "user"
+          ],
+          "explanation": "التطبيق يحدد التعليمات بدور developer. الأدوار الأخرى تحمل سؤال المستخدم أو نص المساعد من الماضي."
+        },
+        {
+          "label": "ما الذي تحتفظ به عند keep=1؟",
+          "good": "جولة مكتملة واحدة والسؤال الحالي",
+          "wrong": [
+            "رسالة المساعد الأخيرة فقط",
+            "التاريخ كاملاً"
+          ],
+          "explanation": "الشريحة تختار زوجاً من السؤال والجواب، ثم تضيف السؤال الحالي مستقلاً. لا تفصل الإجابة عن سؤالها."
+        },
+        {
+          "label": "ما القيد الذي يبقى مطلوباً عند الإرسال لمزوّد؟",
+          "good": "فحص ميزانية الرموز",
+          "wrong": [
+            "إزالة جميع أدوار الرسائل",
+            "تغيير السؤال إلى رسالة assistant"
+          ],
+          "explanation": "العدد المحدود من الجولات لا يضمن قصر النص. تبقى الأدوار والسؤال كما هي عند قياس الميزانية."
+        }
+      ],
+      "solution": "تحقّق من ترتيب الأدوار وقيمة السؤال النهائي، واختبر حدود keep.",
+      "question": "ما الفرق بين إدارة التاريخ محلياً وربطه بمزوّد خارجي؟",
+      "answer": "تملك الإدارة المحلية اختيار الرسائل وحدود الحفظ، بينما تعتمد الإدارة الخارجية على معرّف حالة وقواعد المزوّد."
+    },
+    {
+      "id": "llm-schema-evidence",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/llm-schema-evidence.html",
+      "title": "Structured Evidence & Business Validation",
+      "objective": "عرّف عقد إخراج لمحضر تصنيف واختبر صحة المرجع إلى مقتطف ضمن سياق الطلب.",
+      "concept": "Structured Outputs يضبط شكل الرد المكتمل وفق مخطط يعلن الحقول والأنواع والقيم المسموحة. قواعد الأعمال تحتاج تحققاً لاحقاً يربط النتيجة بسياق الطلب. قد ينتج كائن سليم التركيب مرجعاً إلى صفحة لم تُسترجع، أو يرفق مرجعاً بفئة يفترض أن تذهب للمراجعة.",
+      "use": "عند تصنيف وثيقة كفاتورة، يحتفظ التطبيق بمعرف المقتطف الذي استند إليه القرار. يريد فريق المراجعة فتح ذلك المقتطف قبل تسجيل أثر محاسبي. إذا لم يكن المعرّف ضمن السياق، يرفض التطبيق نتيجة التصنيف ويتجه إلى مسار مراجعة.",
+      "practice": "استعمل Pydantic في الوضع الصارم وحدد القيم المسموحة بواسطة Literal. اجعل المعرف قابلاً لـ None مع بقاء مفتاحه مطلوباً. تحقّق من أن الفئة unknown لا تدّعي وجود دليل، وافحص بقية الفئات ضد مجموعة المعرفات المسترجعة.",
+      "reference": "https://developers.openai.com/api/docs/guides/structured-outputs",
+      "command": "python3 example.py",
+      "output": "invoice P-1",
+      "code": "from typing import Literal, Optional\n\nfrom pydantic import BaseModel, ConfigDict\n\nclass RoutingDecision(BaseModel):\n    model_config = ConfigDict(extra=\"forbid\", strict=True)\n    category: Literal[\"invoice\", \"policy\", \"unknown\"]\n    evidence_id: Optional[str]\n\ndef validate_response(raw: str, available: set[str]) -> RoutingDecision:\n    result = RoutingDecision.model_validate_json(raw)\n    if result.category == \"unknown\":\n        if result.evidence_id is not None:\n            raise ValueError(\"Unknown classifications may not claim evidence\")\n    elif result.evidence_id not in available:\n        raise ValueError(\"Evidence is not present in the request\")\n    return result\n\nif __name__ == \"__main__\":\n    decision = validate_response('{\"category\":\"invoice\",\"evidence_id\":\"P-1\"}', {\"P-1\"})\n    assert validate_response('{\"category\":\"unknown\",\"evidence_id\":null}', set()).evidence_id is None\n    try:\n        validate_response('{\"category\":\"invoice\",\"evidence_id\":\"P-3\"}', {\"P-1\"})\n    except ValueError:\n        pass\n    else:\n        raise AssertionError(\"Ungrounded evidence accepted\")\n    print(decision.category, decision.evidence_id)\n",
+      "example": "examples/llm-schema-evidence/example.py",
+      "requirements": "examples/llm-schema-evidence/requirements.txt",
+      "prerequisites": [
+        "llm-conversation-history"
+      ],
+      "exercises": [
+        {
+          "id": "llm-schema-evidence-1",
+          "prompt": "اختبر فئة invoice بمرجع موجود."
+        },
+        {
+          "id": "llm-schema-evidence-2",
+          "prompt": "أرسل فئة policy بمرجع غير معروض وتوقع ValueError."
+        },
+        {
+          "id": "llm-schema-evidence-3",
+          "prompt": "أضف مفتاح confidence لمخطط الرد الحالي وتأكد من رفضه إلى أن يُعلن ضمن النموذج."
+        }
+      ],
+      "mistake": "إذا نجح تحقق النموذج وفشل تحقق المرجع، افحص مجموعة available في الطلب الفعلي. لا تضف المعرّف المرسل إليها لمجرد أن النموذج اقترحه.",
+      "comparison": "قبول JSON القابل للتحليل وحده ضعيف. التحقق الصارم يضبط الحقول. فحص القواعد والسياق يربط القيمة بالقرار الذي يستطيع التطبيق تنفيذه.",
+      "solutions": [
+        "مرّر النص {\"category\":\"invoice\",\"evidence_id\":\"P-1\"} والمجموعة {\"P-1\"} وأكد أن category تساوي invoice.",
+        "مرّر policy مع P-4 وavailable={\"P-1\"} وتوقع رسالة Evidence is not present in the request.",
+        "أضف مفتاحاً باسم confidence إلى JSON الحالي وتوقع ValidationError. أضفه إلى الفئة فقط عند توثيق حدوده وقاعدة استعماله."
+      ],
+      "quiz": [
+        {
+          "label": "هل يمكن حذف evidence_id عند category=unknown؟",
+          "good": "المفتاح مطلوب ويقبل null",
+          "wrong": [
+            "يمكن حذفه دائماً",
+            "يلزم أن يحمل نصاً غير فارغ"
+          ],
+          "explanation": "Nullable يتيح القيمة null. غياب قيمة افتراضية يبقي المفتاح مطلوباً، والعقد يتوقع null عند غياب الدليل."
+        },
+        {
+          "label": "ما نتيجة إرسال invoice ومرجع لا يوجد في available؟",
+          "good": "ValueError بعد تحقق المخطط",
+          "wrong": [
+            "نجاح لأن المعرف نص",
+            "حذف المرجع وقبول التصنيف"
+          ],
+          "explanation": "شكل المعرف صحيح لكن القيد السياقي يفشل. لا يعدل التطبيق النتيجة لإخفاء عدم تحقق الدليل."
+        },
+        {
+          "label": "ما ميزة extra=forbid؟",
+          "good": "رفض الحقول غير المعلنة",
+          "wrong": [
+            "ملء جميع الحقول الناقصة",
+            "التحقق تلقائياً من صحة الأدلة"
+          ],
+          "explanation": "الإعداد يضبط قبول المفاتيح الإضافية. لا يزوّد القيم الناقصة ولا يعرف سياق المستندات."
+        }
+      ],
+      "solution": "افصل اختبار صحة المخطط عن اختبار تطابق مرجع حقيقي مع سياق السؤال.",
+      "question": "لماذا لا يكفي JSON Schema لإثبات الإسناد؟",
+      "answer": "لأنه يضبط شكل الحقل وقيمه، بينما توفر المقتطف في سياق طلب معين يحتاج تحققاً أثناء التنفيذ."
+    },
+    {
+      "id": "llm-responses-contract",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/llm-responses-contract.html",
+      "title": "Responses API Result Parsing & Refusals",
+      "objective": "استخرج النص المهيكل من الرد الخام وميّز الرفض عن الرد غير المكتمل.",
+      "concept": "تضم استجابة HTTP الخام من Responses عناصر في output. قد تتنوع هذه العناصر، وتضم رسائل المساعد أجزاء content بأنواع مختلفة مثل output_text وrefusal. تُفحص حالة الاستجابة العامة قبل قراءة المحتوى. تتعامل العينة مع نتيجة تصنيف واحدة وُصفت بالمخطط.",
+      "use": "يستعمل مشروع الأرشفة حقلاً يصنف وثيقة، ولا يجوز تفسير غياب النص بوصفه تصنيفاً صالحاً. ينبغي إظهار مسار مراجعة للرفض، وإظهار تنبيه تشغيلي للاستجابة غير المكتملة كي يراجع الفريق حجم الطلب أو إعداد حد الإجابة.",
+      "practice": "افحص completed ثم مرّ على عناصر الرسائل وأجزائها. اقرأ جميع المواضع ذات الصلة قبل قبول النص، وارفض وجود أكثر من نص في عقد هذه العينة. اطلب JSON Schema للمزوّد وتحقق من البيانات محلياً. للمثال مخرجات اصطناعية موضّحة ولا يحتاج إلى حساب مدفوع.",
+      "reference": "https://developers.openai.com/api/reference/resources/responses/methods/create",
+      "command": "python3 example.py",
+      "output": "policy",
+      "code": "import json\n\ndef parse_result(raw: dict) -> dict:\n    if raw.get(\"status\") != \"completed\":\n        raise ValueError(\"Response did not complete\")\n    texts = []\n    for item in raw.get(\"output\", []):\n        if item.get(\"type\") == \"message\" and item.get(\"role\") == \"assistant\":\n            for part in item.get(\"content\", []):\n                if part.get(\"type\") == \"refusal\":\n                    raise ValueError(\"Provider refused classification\")\n                if part.get(\"type\") == \"output_text\":\n                    texts.append(part[\"text\"])\n    if len(texts) != 1:\n        raise ValueError(\"Expected one structured result\")\n    value = json.loads(texts[0])\n    if not isinstance(value, dict):\n        raise ValueError(\"Expected an object\")\n    return value\n\nif __name__ == \"__main__\":\n    raw = {\"status\": \"completed\", \"output\": [\n        {\"type\": \"reasoning\"},\n        {\"type\": \"message\", \"role\": \"assistant\", \"content\": [\n            {\"type\": \"output_text\", \"text\": '{\"category\":\"policy\"}'},\n        ]},\n    ]}\n    print(parse_result(raw)[\"category\"])\n",
+      "example": "examples/llm-responses-contract/example.py",
+      "prerequisites": [
+        "llm-schema-evidence"
+      ],
+      "exercises": [
+        {
+          "id": "llm-responses-contract-1",
+          "prompt": "ضع reasoning قبل رسالة المساعد وتحقق من استخراج النص."
+        },
+        {
+          "id": "llm-responses-contract-2",
+          "prompt": "بدّل الحالة إلى incomplete وتحقق من رفض النتيجة."
+        },
+        {
+          "id": "llm-responses-contract-3",
+          "prompt": "كوّن استجابة مكتملة فيها refusal وتأكد من فشل صريح بدلاً من استخراج فئة افتراضية."
+        }
+      ],
+      "mistake": "قد ينجح HTTP ويصل status=incomplete. قارن حالة HTTP بحالة الاستجابة الداخلية ولا ترسل قيمة إلى منطق العمل قبل التحقق منهما.",
+      "comparison": "الفهرسة الثابتة لأول عنصر قد تقرأ reasoning. فحص أنواع العناصر يعتمد على العقد. فحص الرفض والحالة قبل تحويل JSON يسمح بمسارات فشل واضحة.",
+      "solutions": [
+        "استعمل raw كما هو وتأكد من أن parse_result(raw)[\"category\"] == \"policy\".",
+        "استعمل {**raw, \"status\": \"incomplete\"} وتوقع ValueError برسالة توضح أن الرد غير مكتمل.",
+        "أنشئ رسالة assistant بجزء {\"type\":\"refusal\",\"refusal\":\"Unable to classify\"} وتوقع ValueError خاصاً بالرفض حتى مع status=completed."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يفعل المحلّل بعنصر reasoning؟",
+          "good": "يتخطاه",
+          "wrong": [
+            "يقرأه بوصفه JSON",
+            "يعدّه رفضاً"
+          ],
+          "explanation": "فقط أجزاء assistant من النوع الموثق للنص تُقرأ. عنصر reasoning لا يمثل فئة ولا قرار رفض."
+        },
+        {
+          "label": "هل completed يكفي لقبول التصنيف؟",
+          "good": "يجب فحص الرفض والمحتوى والعقد أيضاً",
+          "wrong": [
+            "نعم حتى عند غياب النص",
+            "نعم إذا نجح HTTP فقط"
+          ],
+          "explanation": "حالة الاستجابة تعني انتهاء المعالجة. قد يتضمن الناتج رفضاً أو غياب نص صالح، ويظل التحقق من القيم مطلوباً."
+        },
+        {
+          "label": "ماذا يحصل إذا عاد نص JSON لجذر قائمة؟",
+          "good": "يرفض المحلّل الشكل",
+          "wrong": [
+            "يتحول آلياً إلى قاموس",
+            "يختار أول عنصر منه"
+          ],
+          "explanation": "المحلل يختبر نوع الجذر صراحةً. JSON يسمح بالقائمة، لكن عقد المثال يحتاج كائناً."
+        }
+      ],
+      "solution": "غيّر نسخة القاموس لكل حالة واختبر سبب الفشل قبل محاولة استخدام الفئة.",
+      "question": "لماذا لا تقرأ output[0] مباشرة؟",
+      "answer": "لأن الرد قد يبدأ بعنصر آخر، واستخراج نتيجة النص يعتمد على نوع العنصر والجزء."
+    },
+    {
       "id": "invoice-csv",
       "stage": "04-invoice-csv",
       "url": "curriculum/04-invoice-csv/invoice-csv.html",
@@ -1535,7 +1749,7 @@
       "code": "import csv\nfrom decimal import Decimal\nfrom io import StringIO\n\nsource = StringIO(\"invoice;amount\\nA-7;12,50\\n\")\nrow = next(csv.DictReader(source, delimiter=\";\"))\namount = Decimal(row[\"amount\"].replace(\",\", \".\"))\ncents = amount * 100\nif not cents.is_finite() or cents != cents.to_integral_value():\n    raise ValueError(\"Expected whole cents\")\nprint(int(cents))\n",
       "example": "examples/invoice-csv/example.py",
       "prerequisites": [
-        "llm-provider-timeouts"
+        "llm-responses-contract"
       ],
       "exercises": [
         {
@@ -1871,8 +2085,8 @@
           "command": "python3 -m pip install -r projects/document-hub/requirements.txt\npython3 -m uvicorn api:create_app --factory --app-dir projects/document-hub"
         },
         {
-          "lesson": "llm-provider-timeouts",
-          "task": "شغّل مصنّف المستند مع المزوّد الاصطناعي. أرسل نصاً معروفاً وآخر عاماً لتجربة حالة المراجعة. افحص رفض الفئة المخالفة لعقد التطبيق.",
+          "lesson": "llm-responses-contract",
+          "task": "شغّل المصنّف مع المزوّد الاصطناعي ثم افحص اختبارات عقد Responses. جرّب فئة معلومة وأخرى تحتاج مراجعة، وراجع خيار التشغيل الحي في تعليمات الخطوة.",
           "files": [
             {
               "url": "projects/document-hub/classify.py",

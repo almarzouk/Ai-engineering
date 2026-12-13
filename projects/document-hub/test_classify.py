@@ -1,10 +1,13 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 import httpx
 
-from classify import HttpProvider, MAX_DOCUMENT_BYTES, classify_document, synthetic_provider
+from classify import (
+    HttpProvider, MAX_DOCUMENT_BYTES, ResponsesProvider, classify_document, synthetic_provider,
+)
 
 
 class ClassificationTests(unittest.TestCase):
@@ -51,3 +54,45 @@ class ClassificationTests(unittest.TestCase):
         with self.client(slow) as client:
             with self.assertRaises(httpx.ReadTimeout):
                 classify_document(self.document, HttpProvider(client))
+
+    def test_responses_adapter_sends_schema_and_parses_assistant_message(self):
+        self.document.write_text("Returns policy", encoding="utf-8")
+
+        def responder(request):
+            self.assertEqual(request.url.path, "/v1/responses")
+            self.assertEqual(request.method, "POST")
+            body = json.loads(request.content)
+            self.assertEqual(body["model"], "classroom-model")
+            self.assertEqual(body["input"], "Returns policy")
+            self.assertFalse(body["store"])
+            self.assertTrue(body["text"]["format"]["strict"])
+            self.assertEqual(body["text"]["format"]["schema"]["required"], ["category"])
+            return httpx.Response(200, json={"status": "completed", "output": [
+                {"type": "reasoning"},
+                {"type": "message", "role": "assistant", "content": [
+                    {"type": "output_text", "text": '{"category":"policy"}'},
+                ]},
+            ]})
+
+        with httpx.Client(
+            base_url="https://provider.test/v1/", transport=httpx.MockTransport(responder),
+        ) as client:
+            result = classify_document(self.document, ResponsesProvider(client, "classroom-model"))
+        self.assertEqual(result["category"], "policy")
+        self.assertFalse(result["requires_review"])
+
+    def test_responses_adapter_rejects_incomplete_and_refusal(self):
+        self.document.write_text("Returns policy", encoding="utf-8")
+        cases = [
+            ({"status": "incomplete"}, "did not complete"),
+            ({"status": "completed", "output": [
+                {"type": "message", "role": "assistant", "content": [
+                    {"type": "refusal", "refusal": "Cannot classify"},
+                ]},
+            ]}, "refused"),
+        ]
+        for body, reason in cases:
+            with self.subTest(reason=reason):
+                with self.client(lambda request: httpx.Response(200, json=body)) as client:
+                    with self.assertRaisesRegex(ValueError, reason):
+                        classify_document(self.document, ResponsesProvider(client, "classroom-model"))
