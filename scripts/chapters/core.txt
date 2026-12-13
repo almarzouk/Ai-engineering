@@ -468,6 +468,136 @@ if __name__ == "__main__":
     assert fetch.call_count == 2
     print(status, timed_out)
 ---
+01|python-async-await|Python Engineering|Coroutines, Await & Event Loop|نفّذ عملاً غير متزامن وميّز إنشاء coroutine عن بدء تنفيذها.|https://docs.python.org/3/library/asyncio-task.html
+تعريف async def يجعل ناتج الاستدعاء كائن coroutine. يبدأ تنفيذه حين ينتظره await أو تُجدوله حلقة الأحداث في Task. يسمح await للدوال المتعاونة بتبادل وقت التنفيذ أثناء انتظار مورد، ولذلك يناسب أعمال الشبكة التي تنتظر أكثر مما تحسب.
+تستعلم خدمة واحدة عن حالة طلب من مزوّد بطيء وأحياناً تتوقف بانتظاره. استخدام واجهة async يتيح للحلقة خدمة أعمال جاهزة أثناء الانتظار. لا تحول كلمة async وظيفة blocking مثل time.sleep إلى عملية غير حاجبة بمجرد وجودها داخل async def.
+أنشئ coroutine ثم افحص لم يبدأ التنفيذ بعد. استعمل await لتشغيلها، واستعمل asyncio.run مرة عند مدخل البرنامج المتزامن. لا تستدع asyncio.run من حلقة نشطة؛ الشيفرة داخل إطار async تستعمل await في حلقتها الحالية.
+python3 example.py|started finished ready
+import asyncio
+
+async def read_status(events):
+    events.append("started")
+    await asyncio.sleep(0)
+    events.append("finished")
+    return "ready"
+
+async def main():
+    events = []
+    waiting = read_status(events)
+    assert events == []
+    status = await waiting
+    print(*events, status)
+
+if __name__ == "__main__":
+    asyncio.run(main())
+---
+01|python-bounded-concurrency|Python Engineering|Async Semaphores & Bounded Concurrency|نفّذ عدة قراءات مستقلة مع حد صريح لعدد القراءات النشطة.|https://docs.python.org/3/library/asyncio-sync.html#asyncio.Semaphore
+Semaphore عداد يتحكم في عدد المهام المسموح لها بدخول منطقة عمل متزامنة. يمنح async with تصريحاً عند الدخول ويعيده عند الخروج. يشغّل gather المهام ويجمع قيمها حسب ترتيب إدخالها، ويمكن لنتيجة متأخرة أن تظهر قبل نتيجة وصلت في وقت أبكر إذا كانت الأولى في قائمة الطلبات.
+يستقبل عامل المستندات دفعة من طلبات الحالة. فتح طلب لكل مستند دفعة واحدة يضغط على المخزن أو مزوّد HTTP. ضبط حد التزامن يتيح العمل بالتوازي المنطقي مع إبقاء عدد الاتصالات النشطة محسوباً. بالنسبة لقوائم ضخمة، قلل عدد مهام الانتظار نفسها بمعالجة نوافذ أو طابور أيضاً.
+راقب العداد داخل قسم semaphore وسجل أعلى قيمة وصلت إليها. العينة تسمح بمهمتين من أربع، وتستخدم sleep(0) كي تعطي الحلقة فرصة لتبديل التنفيذ دون انتظار مهلة حقيقية. جرّب الحد واحداً لتتحقق من أن الاختبار يقيس التزامن بالفعل.
+python3 example.py|4 2
+import asyncio
+
+async def main():
+    limiter = asyncio.Semaphore(2)
+    active = peak = 0
+
+    async def lookup(identifier):
+        nonlocal active, peak
+        async with limiter:
+            active += 1
+            peak = max(peak, active)
+            try:
+                await asyncio.sleep(0)
+                return identifier
+            finally:
+                active -= 1
+
+    results = await asyncio.gather(*(lookup(i) for i in range(4)))
+    assert results == [0, 1, 2, 3] and active == 0
+    print(len(results), peak)
+
+if __name__ == "__main__":
+    asyncio.run(main())
+---
+01|python-timeouts-cancellation|Python Engineering|Async Deadlines, Cancellation & Cleanup|أوقف عملية لا تنتهي عند المهلة وتحقق من تنفيذ تحرير المورد.|https://docs.python.org/3/library/asyncio-task.html#asyncio.wait_for
+Timeout يحد انتظار عملية. يستعمل asyncio.wait_for مهمةً يطلب إلغاءها عند انتهاء المهلة. تصل CancelledError إلى المهمة عند نقطة تعليق مناسبة، وتستطيع finally تحرير مورد قبل انتهاء الإلغاء. قد يستغرق زمن الاستدعاء الكلي وقتاً إضافياً لأن wait_for ينتظر اكتمال الإلغاء.
+تنتظر مهمة خلفية إشارة من مزوّد وثائق. إذا لم تصل خلال المهلة يتحول طلب واحد إلى حالة timeout بينما يحرَّر المورد. عندما يُلغى الطلب الرئيسي أثناء الخدمة، يجب أن ينتشر الإلغاء إلى أعماله التابعة بدلاً من تجاهله وتحويله إلى نجاح.
+يعلق المثال باستعمال Event بلا إشارة، ثم يضع wait_for مهلة قصيرة. تتحقق الجملة الأخيرة من تنفيذ finally. تجنّب اعتراض CancelledError والرد بقيمة نجاح؛ إذا كان عليك تسجيل حدث فحرر المورد ودع الإلغاء يصل إلى المستدعي.
+python3 example.py|timeout released
+import asyncio
+
+async def main():
+    released = asyncio.Event()
+    stalled = asyncio.Event()
+
+    async def wait_on_source():
+        try:
+            await stalled.wait()
+        finally:
+            released.set()
+
+    try:
+        await asyncio.wait_for(wait_on_source(), timeout=0.01)
+    except asyncio.TimeoutError:
+        assert released.is_set()
+        print("timeout released")
+    else:
+        raise AssertionError("Expected the stalled task to time out")
+
+if __name__ == "__main__":
+    asyncio.run(main())
+---
+01|python-contextvars|Python Engineering|Context Variables Across Concurrent Tasks|اربط معرّف الطلب بمهمة async واختبر استقلال السياق وإعادته بعد الاستعمال.|https://docs.python.org/3/library/contextvars.html
+تتيح ContextVar قيمة سياقية تتبع سياق تنفيذ المهمة بدلاً من مساحة مشتركة لكل الطلبات. عند set تحصل على token يمكن استعماله في reset لاستعادة القيمة السابقة. عند إنشاء مهمة جديدة تنسخ asyncio السياق الحالي إلى المهمة افتراضياً.
+تسجّل واجهة مستندات معرّف طلب لتشخيص تزامن عدة عمليات. استعمال متغير عام قد يضع معرّف الطلب الثاني في سجلات الأول عندما ينتظر الأول. سياق مستقل يسمح بربط الحدث دون تمرير المعرف يدوياً إلى كل سطر، مع إبقاء التفويض ومدخلات العمل ظاهرة.
+استعمل قيمة افتراضية ثم عيّن معرفاً داخل استدعاء مستقل. ضع reset في finally. اختبر استدعاءين متزامنين وأكّد بقاء القيمة الافتراضية لدى المستدعي بعد انتهائهما. لا تستخدم المعرف في تسمية سلسلة قياس عالية التعدد.
+python3 example.py|R-1 R-2 none
+import asyncio
+from contextvars import ContextVar
+
+request_id = ContextVar("request_id", default="none")
+
+async def handle(identifier: str) -> str:
+    token = request_id.set(identifier)
+    try:
+        await asyncio.sleep(0)
+        return request_id.get()
+    finally:
+        request_id.reset(token)
+
+async def main():
+    results = await asyncio.gather(handle("R-1"), handle("R-2"))
+    assert results == ["R-1", "R-2"]
+    print(*results, request_id.get())
+
+if __name__ == "__main__":
+    asyncio.run(main())
+---
+01|python-blocking-to-thread|Python Engineering|Blocking I/O and asyncio.to_thread|انقل قراءة ملف متزامنة إلى خيط منفصل عن حلقة الأحداث.|https://docs.python.org/3/library/asyncio-task.html#asyncio.to_thread
+قد تُوقف دالة I/O متزامنة حلقة الأحداث حتى تنهي الاتصال أو قراءة الملف. asyncio.to_thread تشغّل دالة متزامنة في تجمع خيوط وتعيد coroutine للانتظار. تفيد عندما تستهلك واجهة async مكتبة blocking ولا يوجد لها بديل غير متزامن مباشر.
+تحتاج خدمة إلى قراءة ملف إعدادات باستخدام واجهة Path المعتادة. عند قراءة ملف كبير أو مخزن شبكة قد تتأخر مهام أخرى على نفس الحلقة. تمرير القراءة إلى تجمع خيوط يحافظ على استجابة الحلقة، مع مراعاة عدد الأعمال المتزامنة. عمل CPU ثقيل في CPython يحتاج غالباً قراراً مختلفاً.
+مرّر الدالة نفسها إلى to_thread، ثم مرّر معاملات القراءة. افحص أن الخيط الذي قرأ الملف يختلف عن خيط الحلقة وأن النص بقي صحيحاً. إلغاء انتظار coroutine لا يفرض موت دالة الخيط الجارية، ولهذا يجب ضبط حدود تشغيل مستقلة للعمل غير القابل للإلغاء.
+python3 example.py|report read in worker
+import asyncio
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import get_ident
+
+def load_report(path: Path):
+    return path.read_text(encoding="utf-8"), get_ident()
+
+async def main():
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "report.txt"
+        path.write_text("report", encoding="utf-8")
+        text, worker = await asyncio.to_thread(load_report, path)
+        assert worker != get_ident()
+        print(text, "read in worker")
+
+if __name__ == "__main__":
+    asyncio.run(main())
+---
 02|http-contract|FastAPI & Backend Engineering|HTTP Response Contracts|صمّم عقداً يميز المستند الموجود عن المعرف المفقود.|https://fastapi.tiangolo.com/tutorial/handling-errors/
 عقد HTTP يحدد أثر الطلب وشكل النتيجة ورمز الحالة. GET عملية قراءة، ويعبّر 404 عن غياب المورد ضمن نطاق الصلاحيات. يستطيع العميل معالجة الحالة قبل محاولة تفسير JSON.
 إذا بحث موظف عن ملف مفقود، يعرض التطبيق رسالة قابلة للفهم. أما أعطال قاعدة البيانات فتحتاج مسار فشل مختلفاً كي يتمكن المشغّل من رؤيتها. إعادة كل الحالات برمز نجاح تجعل المراقبة والعملاء أقل دقة.

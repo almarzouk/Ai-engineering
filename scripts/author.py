@@ -105,6 +105,8 @@ projects[0]['milestones'][1].update({
     'lesson': 'document-http-api',
     'task': 'شغّل واجهة التسجيل والقراءة محلياً. استعمل بصمة CLI لإضافة سجل، وجرّب القراءة بعد إعادة تشغيل التطبيق. تحقّق من الترحيل وتجربة تكرار المعرّف في نطاقين.',
     'files': [
+        {'url': 'projects/document-hub/batch_status.py', 'label': 'قارئ حالات المستندات المتزامن'},
+        {'url': 'projects/document-hub/test_batch_status.py', 'label': 'اختبارات التزامن والإلغاء'},
         {'url': 'projects/document-hub/api.py', 'label': 'تطبيق FastAPI'},
         {'url': 'projects/document-hub/requirements.txt', 'label': 'التبعيات'},
         {'url': 'projects/document-hub/test_api.py', 'label': 'اختبارات التخزين والعزل'},

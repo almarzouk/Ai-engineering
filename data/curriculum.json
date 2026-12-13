@@ -1533,6 +1533,361 @@
       "answer": "توافق شكل الاستدعاء مع التوقيع المعلن، وليس صحة اتصال شبكة أو البيانات."
     },
     {
+      "id": "python-async-await",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-async-await.html",
+      "title": "Coroutines, Await & Event Loop",
+      "objective": "نفّذ عملاً غير متزامن وميّز إنشاء coroutine عن بدء تنفيذها.",
+      "concept": "تعريف async def يجعل ناتج الاستدعاء كائن coroutine. يبدأ تنفيذه حين ينتظره await أو تُجدوله حلقة الأحداث في Task. يسمح await للدوال المتعاونة بتبادل وقت التنفيذ أثناء انتظار مورد، ولذلك يناسب أعمال الشبكة التي تنتظر أكثر مما تحسب.",
+      "use": "تستعلم خدمة واحدة عن حالة طلب من مزوّد بطيء وأحياناً تتوقف بانتظاره. استخدام واجهة async يتيح للحلقة خدمة أعمال جاهزة أثناء الانتظار. لا تحول كلمة async وظيفة blocking مثل time.sleep إلى عملية غير حاجبة بمجرد وجودها داخل async def.",
+      "practice": "أنشئ coroutine ثم افحص لم يبدأ التنفيذ بعد. استعمل await لتشغيلها، واستعمل asyncio.run مرة عند مدخل البرنامج المتزامن. لا تستدع asyncio.run من حلقة نشطة؛ الشيفرة داخل إطار async تستعمل await في حلقتها الحالية.",
+      "reference": "https://docs.python.org/3/library/asyncio-task.html",
+      "command": "python3 example.py",
+      "output": "started finished ready",
+      "code": "import asyncio\n\nasync def read_status(events):\n    events.append(\"started\")\n    await asyncio.sleep(0)\n    events.append(\"finished\")\n    return \"ready\"\n\nasync def main():\n    events = []\n    waiting = read_status(events)\n    assert events == []\n    status = await waiting\n    print(*events, status)\n\nif __name__ == \"__main__\":\n    asyncio.run(main())\n",
+      "example": "examples/python-async-await/example.py",
+      "prerequisites": [
+        "python-test-doubles"
+      ],
+      "exercises": [
+        {
+          "id": "python-async-await-1",
+          "prompt": "أنشئ read_status دون await وافحص سجل الأحداث قبل الانتظار."
+        },
+        {
+          "id": "python-async-await-2",
+          "prompt": "استدع await ثم تحقق من ترتيب started وfinished."
+        },
+        {
+          "id": "python-async-await-3",
+          "prompt": "أضف coroutine ثانية وجرّب انتظار كل واحدة بالترتيب ثم حدّد ما الذي يتغير عند gather."
+        }
+      ],
+      "mistake": "RuntimeWarning أن coroutine was never awaited يعني أن كائن العمل أنشئ بلا انتظار أو جدولة. افحص الاستدعاء عند المدخل ولا تعامل الكائن باعتباره القيمة الناتجة.",
+      "comparison": "استعمال async بلا await لا يبدأ العمل. انتظار coroutine يوضح إدارة دورة التنفيذ. إنشاء Task مناسب حين تحتاج جدولة وقواعد إدارة عمر صريحة.",
+      "solutions": [
+        "استعمل waiting=read_status(events) وتحقق من events==[] قبل await.",
+        "استعمل status=await waiting وتوقع events==[\"started\",\"finished\"] وstatus==\"ready\".",
+        "أضف سجلين منفصلين وانتظر الأول والثاني بالتتابع، ثم جرّب asyncio.gather. راقب ترتيب بدء التنفيذ دون افتراض أي ترتيب عام أثناء انتظار الشبكة."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يعيد read_status(events) قبل await؟",
+          "good": "كائن coroutine",
+          "wrong": [
+            "نص ready فوراً",
+            "خيطاً جديداً"
+          ],
+          "explanation": "استدعاء async def ينشئ coroutine. لا يحسب الناتج فوراً ولا ينشئ خيطاً بحد ذاته."
+        },
+        {
+          "label": "أين تستعمل asyncio.run عادة؟",
+          "good": "عند مدخل برنامج متزامن",
+          "wrong": [
+            "داخل حلقة نشطة عند كل await",
+            "مكان تعريف المتغير فقط"
+          ],
+          "explanation": "يدير تشغيل الحلقة على مستوى المدخل. التطبيقات التي تملك حلقة تستعمل await داخلها."
+        },
+        {
+          "label": "هل يحجب time.sleep الحلقة داخل async def؟",
+          "good": "يبقى استدعاءً حاجباً",
+          "wrong": [
+            "يصبح await ضمنياً",
+            "يبدأ عملية أخرى تلقائياً"
+          ],
+          "explanation": "time.sleep متزامنة؛ async def لا تعيد كتابة الاستدعاءات الحاجبة."
+        }
+      ],
+      "solution": "أغلق أي coroutine تستعملها فقط للتجريب إذا قررت عدم انتظارها.",
+      "question": "هل ينفّذ async def جسم الدالة لحظة الاستدعاء؟",
+      "answer": "ينشئ الاستدعاء coroutine، ويبدأ تنفيذها عند الانتظار أو الجدولة."
+    },
+    {
+      "id": "python-bounded-concurrency",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-bounded-concurrency.html",
+      "title": "Async Semaphores & Bounded Concurrency",
+      "objective": "نفّذ عدة قراءات مستقلة مع حد صريح لعدد القراءات النشطة.",
+      "concept": "Semaphore عداد يتحكم في عدد المهام المسموح لها بدخول منطقة عمل متزامنة. يمنح async with تصريحاً عند الدخول ويعيده عند الخروج. يشغّل gather المهام ويجمع قيمها حسب ترتيب إدخالها، ويمكن لنتيجة متأخرة أن تظهر قبل نتيجة وصلت في وقت أبكر إذا كانت الأولى في قائمة الطلبات.",
+      "use": "يستقبل عامل المستندات دفعة من طلبات الحالة. فتح طلب لكل مستند دفعة واحدة يضغط على المخزن أو مزوّد HTTP. ضبط حد التزامن يتيح العمل بالتوازي المنطقي مع إبقاء عدد الاتصالات النشطة محسوباً. بالنسبة لقوائم ضخمة، قلل عدد مهام الانتظار نفسها بمعالجة نوافذ أو طابور أيضاً.",
+      "practice": "راقب العداد داخل قسم semaphore وسجل أعلى قيمة وصلت إليها. العينة تسمح بمهمتين من أربع، وتستخدم sleep(0) كي تعطي الحلقة فرصة لتبديل التنفيذ دون انتظار مهلة حقيقية. جرّب الحد واحداً لتتحقق من أن الاختبار يقيس التزامن بالفعل.",
+      "reference": "https://docs.python.org/3/library/asyncio-sync.html#asyncio.Semaphore",
+      "command": "python3 example.py",
+      "output": "4 2",
+      "code": "import asyncio\n\nasync def main():\n    limiter = asyncio.Semaphore(2)\n    active = peak = 0\n\n    async def lookup(identifier):\n        nonlocal active, peak\n        async with limiter:\n            active += 1\n            peak = max(peak, active)\n            try:\n                await asyncio.sleep(0)\n                return identifier\n            finally:\n                active -= 1\n\n    results = await asyncio.gather(*(lookup(i) for i in range(4)))\n    assert results == [0, 1, 2, 3] and active == 0\n    print(len(results), peak)\n\nif __name__ == \"__main__\":\n    asyncio.run(main())\n",
+      "example": "examples/python-bounded-concurrency/example.py",
+      "prerequisites": [
+        "python-async-await"
+      ],
+      "exercises": [
+        {
+          "id": "python-bounded-concurrency-1",
+          "prompt": "شغّل أربع مهام بحد 2 وتأكد من peak يساوي 2."
+        },
+        {
+          "id": "python-bounded-concurrency-2",
+          "prompt": "بدّل الحد إلى 1 وافحص نفس النتائج وذروة أقل."
+        },
+        {
+          "id": "python-bounded-concurrency-3",
+          "prompt": "أضف مهمة تفشل داخل semaphore وتحقق من استعادة التصريح وبقاء العداد متوازناً."
+        }
+      ],
+      "mistake": "إذا كانت الذروة أعلى من الحد، افحص موضع طلب المورد. يجب إدخال العملية المراد تقييدها داخل async with، لا إنشاء مورد خارجي ثم انتظار نتيجته داخله فقط.",
+      "comparison": "طلب كل الموارد دون قيد يرفع الحمل. Semaphore يقيّد القسم النشط. إذا كان الإدخال هائلاً فضع أيضاً سقفاً لأعمال الانتظار وفق طابور أو نافذة.",
+      "solutions": [
+        "شغّل العينة كما هي وتوقع 4 2.",
+        "غيّر asyncio.Semaphore(2) إلى Semaphore(1) وتوقع 4 1 مع بقاء ترتيب النتائج.",
+        "أضف استثناء داخل lookup بعد بدء العملية، واستعمل gather مع return_exceptions=True في الاختبار حتى تستطيع التحقق من active==0 بعد اكتمال الجميع."
+      ],
+      "quiz": [
+        {
+          "label": "متى يزداد active في المثال؟",
+          "good": "بعد الحصول على تصريح",
+          "wrong": [
+            "قبل إنشاء coroutine",
+            "بعد عودة النتيجة فقط"
+          ],
+          "explanation": "يزداد داخل المنطقة المحمية. هذا يجعل peak يقيس عدد الحاصلين على التصريح."
+        },
+        {
+          "label": "ما ترتيب قيم gather؟",
+          "good": "ترتيب coroutine أو الأعمال المدخلة",
+          "wrong": [
+            "حسب سرعة الشبكة دائماً",
+            "أبجدياً"
+          ],
+          "explanation": "gather يجمع القيم تبعاً لمواضعها في قائمة الاستدعاء. زمن الاكتمال قد يختلف عن ترتيب القائمة."
+        },
+        {
+          "label": "لماذا يوجد finally؟",
+          "good": "لإنقاص عداد المراقبة حتى عند الفشل",
+          "wrong": [
+            "لإلغاء حد التزامن",
+            "لتغيير نوع جميع القيم"
+          ],
+          "explanation": "العداد التشخيصي يحتاج إعادة التوازن، وasync with تعيد التصريح. النتيجة تظل من مسؤولية الدالة."
+        }
+      ],
+      "solution": "افصل فحص ترتيب النتائج عن ذروة الاتصالات النشطة.",
+      "question": "لماذا لا يكفي semaphore لحماية الذاكرة عند إنشاء ملايين المهام؟",
+      "answer": "يحد عدد الداخلين للعمل، بينما تظل المهام المنشأة بانتظار التصريح تستهلك موارد."
+    },
+    {
+      "id": "python-timeouts-cancellation",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-timeouts-cancellation.html",
+      "title": "Async Deadlines, Cancellation & Cleanup",
+      "objective": "أوقف عملية لا تنتهي عند المهلة وتحقق من تنفيذ تحرير المورد.",
+      "concept": "Timeout يحد انتظار عملية. يستعمل asyncio.wait_for مهمةً يطلب إلغاءها عند انتهاء المهلة. تصل CancelledError إلى المهمة عند نقطة تعليق مناسبة، وتستطيع finally تحرير مورد قبل انتهاء الإلغاء. قد يستغرق زمن الاستدعاء الكلي وقتاً إضافياً لأن wait_for ينتظر اكتمال الإلغاء.",
+      "use": "تنتظر مهمة خلفية إشارة من مزوّد وثائق. إذا لم تصل خلال المهلة يتحول طلب واحد إلى حالة timeout بينما يحرَّر المورد. عندما يُلغى الطلب الرئيسي أثناء الخدمة، يجب أن ينتشر الإلغاء إلى أعماله التابعة بدلاً من تجاهله وتحويله إلى نجاح.",
+      "practice": "يعلق المثال باستعمال Event بلا إشارة، ثم يضع wait_for مهلة قصيرة. تتحقق الجملة الأخيرة من تنفيذ finally. تجنّب اعتراض CancelledError والرد بقيمة نجاح؛ إذا كان عليك تسجيل حدث فحرر المورد ودع الإلغاء يصل إلى المستدعي.",
+      "reference": "https://docs.python.org/3/library/asyncio-task.html#asyncio.wait_for",
+      "command": "python3 example.py",
+      "output": "timeout released",
+      "code": "import asyncio\n\nasync def main():\n    released = asyncio.Event()\n    stalled = asyncio.Event()\n\n    async def wait_on_source():\n        try:\n            await stalled.wait()\n        finally:\n            released.set()\n\n    try:\n        await asyncio.wait_for(wait_on_source(), timeout=0.01)\n    except asyncio.TimeoutError:\n        assert released.is_set()\n        print(\"timeout released\")\n    else:\n        raise AssertionError(\"Expected the stalled task to time out\")\n\nif __name__ == \"__main__\":\n    asyncio.run(main())\n",
+      "example": "examples/python-timeouts-cancellation/example.py",
+      "prerequisites": [
+        "python-bounded-concurrency"
+      ],
+      "exercises": [
+        {
+          "id": "python-timeouts-cancellation-1",
+          "prompt": "شغّل المختبر وتحقق من تنفيذ finally بعد انتهاء المهلة."
+        },
+        {
+          "id": "python-timeouts-cancellation-2",
+          "prompt": "اضبط Event الأولى قبل الانتظار في حالة مستقلة وتأكد من غياب timeout."
+        },
+        {
+          "id": "python-timeouts-cancellation-3",
+          "prompt": "جرّب إلغاء Task صراحة بعد بدء الانتظار، ثم أكد أن CancelledError تظهر للمستدعي وأن released أصبحت مفعلة."
+        }
+      ],
+      "mistake": "إذا بقي المورد معلقاً بعد انقضاء المهلة، افحص هل المهمة تتجاهل CancelledError أو تستخدم I/O حاجباً يمنع استلام الإلغاء. تحقق من طريق التحرير عند الانتهاء.",
+      "comparison": "الانتظار بلا حد يربط الطلب. مهلة تتيح إعلان الفشل، وأضف finally لضمان تحرير المورد. حد زمن خدمة صارم يحتاج أيضاً عقد المورد الذي تنتظره.",
+      "solutions": [
+        "استعمل انتظار العينة وتحقق من assert released.is_set عند asyncio.TimeoutError.",
+        "نفّذ stalled.set() قبل await في تجربة أخرى وتحقق من اكتمال wait_on_source دون خطأ.",
+        "أنشئ Task للمهمة وضع إشارة started قبل انتظار stalled. بعد started ألغها باستعمال cancel وانتظرها داخل اختبار CancelledError ثم افحص released."
+      ],
+      "quiz": [
+        {
+          "label": "كيف يصل الإلغاء للمهمة؟",
+          "good": "يُطلب عند نقطة تعليق مناسبة",
+          "wrong": [
+            "يوقف النظام جميع عملياته فوراً",
+            "يحوّل كل await إلى نتيجة صحيحة"
+          ],
+          "explanation": "تطلب asyncio الإلغاء، فتظهر CancelledError في coroutine عند متابعتها. العملية كلها لا تتوقف تلقائياً."
+        },
+        {
+          "label": "كيف تُظهر العينة تحرير المورد؟",
+          "good": "تضبط released داخل finally",
+          "wrong": [
+            "تطبع timeout فقط",
+            "تغيّر مهلة wait_for"
+          ],
+          "explanation": "الإشارة تتحقق من تنفيذ مسار التحرير، ووقت المهلة لا يثبت ذلك بمفرده."
+        },
+        {
+          "label": "هل يمكن أن يستغرق wait_for أكثر من timeout؟",
+          "good": "نعم إذا استغرق إنهاء الإلغاء وقتاً",
+          "wrong": [
+            "لا دائماً دون استثناء",
+            "نعم فقط عند عدم وجود coroutine"
+          ],
+          "explanation": "تنتظر wait_for انتهاء الإلغاء. قد تحتاج المهمة وقتاً لإغلاق اتصالاتها أو لتنفيذ finally."
+        }
+      ],
+      "solution": "استعمل إشارة بدء لتجنب إلغاء المهمة قبل دخول try.",
+      "question": "هل يمثل timeout توقفاً لحظياً مضموناً؟",
+      "answer": "قد تنتظر wait_for حتى تنتهي المهمة من تحرير الموارد والاستجابة للإلغاء."
+    },
+    {
+      "id": "python-contextvars",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-contextvars.html",
+      "title": "Context Variables Across Concurrent Tasks",
+      "objective": "اربط معرّف الطلب بمهمة async واختبر استقلال السياق وإعادته بعد الاستعمال.",
+      "concept": "تتيح ContextVar قيمة سياقية تتبع سياق تنفيذ المهمة بدلاً من مساحة مشتركة لكل الطلبات. عند set تحصل على token يمكن استعماله في reset لاستعادة القيمة السابقة. عند إنشاء مهمة جديدة تنسخ asyncio السياق الحالي إلى المهمة افتراضياً.",
+      "use": "تسجّل واجهة مستندات معرّف طلب لتشخيص تزامن عدة عمليات. استعمال متغير عام قد يضع معرّف الطلب الثاني في سجلات الأول عندما ينتظر الأول. سياق مستقل يسمح بربط الحدث دون تمرير المعرف يدوياً إلى كل سطر، مع إبقاء التفويض ومدخلات العمل ظاهرة.",
+      "practice": "استعمل قيمة افتراضية ثم عيّن معرفاً داخل استدعاء مستقل. ضع reset في finally. اختبر استدعاءين متزامنين وأكّد بقاء القيمة الافتراضية لدى المستدعي بعد انتهائهما. لا تستخدم المعرف في تسمية سلسلة قياس عالية التعدد.",
+      "reference": "https://docs.python.org/3/library/contextvars.html",
+      "command": "python3 example.py",
+      "output": "R-1 R-2 none",
+      "code": "import asyncio\nfrom contextvars import ContextVar\n\nrequest_id = ContextVar(\"request_id\", default=\"none\")\n\nasync def handle(identifier: str) -> str:\n    token = request_id.set(identifier)\n    try:\n        await asyncio.sleep(0)\n        return request_id.get()\n    finally:\n        request_id.reset(token)\n\nasync def main():\n    results = await asyncio.gather(handle(\"R-1\"), handle(\"R-2\"))\n    assert results == [\"R-1\", \"R-2\"]\n    print(*results, request_id.get())\n\nif __name__ == \"__main__\":\n    asyncio.run(main())\n",
+      "example": "examples/python-contextvars/example.py",
+      "prerequisites": [
+        "python-timeouts-cancellation"
+      ],
+      "exercises": [
+        {
+          "id": "python-contextvars-1",
+          "prompt": "شغّل مهمتين بمعرفين وتحقق من استقلال القراءات."
+        },
+        {
+          "id": "python-contextvars-2",
+          "prompt": "افحص القيمة في المهمة الرئيسية بعد gather وتأكد من none."
+        },
+        {
+          "id": "python-contextvars-3",
+          "prompt": "أضف تعييناً متداخلاً داخل handle، ثم استعد كل قيمة بالـ token المقابل بالترتيب."
+        }
+      ],
+      "mistake": "إذا امتزجت معرّفات الطلبات، ابحث عن متغير عام أو عن reset مفقود في نفس المسار الذي يجري فيه set. أكد الاستقلال مع أكثر من مهمة.",
+      "comparison": "حقل عام قابل للتعديل قد تتشارك المهام قيمته. ContextVar تفصل السياقات. reset في finally يحافظ على القيم السابقة في نفس المهمة عند المسارات المتداخلة.",
+      "solutions": [
+        "استعمل await gather(handle(\"R-1\"),handle(\"R-2\")) وتوقع [\"R-1\",\"R-2\"].",
+        "استعمل request_id.get() بعد gather وتوقع none.",
+        "داخل handle عيّن قيمة أخرى واحفظ token ثانياً. افحص قيمة السياق الجديدة، ثم reset الداخلي لاستعادة المعرف الأول وreset الخارجي لاستعادة القيمة الأصلية."
+      ],
+      "quiz": [
+        {
+          "label": "لماذا نحتفظ بـ token؟",
+          "good": "لإعادة القيمة السابقة بالضبط",
+          "wrong": [
+            "لإنشاء اتصال HTTP",
+            "لتعريف اسم المهمة الجديدة"
+          ],
+          "explanation": "الرمز يمثل عملية set في سياق محدد ويمكن استخدامه للتراجع عنها. لا ينشئ موارد أو مهام."
+        },
+        {
+          "label": "أين تنعكس قيمة R-2 في العينة؟",
+          "good": "داخل مهمة handle الثانية",
+          "wrong": [
+            "داخل كل المهام تلقائياً",
+            "في ملف إعدادات التطبيق"
+          ],
+          "explanation": "السياقات تتبع التنفيذ. set داخل مهمة ثانية لا يغير القيمة في الأولى أو في ملف خارجي."
+        },
+        {
+          "label": "ما قيمة السياق في main بعد اكتمال المهمتين؟",
+          "good": "none",
+          "wrong": [
+            "R-2 دائماً",
+            "R-1 دائماً"
+          ],
+          "explanation": "المهمتان تملكان سياقهما. لم تغير main القيم الافتراضية عند جمع نواتجهما."
+        }
+      ],
+      "solution": "أثبت حالة السياق قبل الدخول وبعد reset في كل مهمة.",
+      "question": "أين يصلح ContextVar؟",
+      "answer": "لقيمة تشغيل سياقية مثل معرّف الطلب تتبع سياق المهمة."
+    },
+    {
+      "id": "python-blocking-to-thread",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-blocking-to-thread.html",
+      "title": "Blocking I/O and asyncio.to_thread",
+      "objective": "انقل قراءة ملف متزامنة إلى خيط منفصل عن حلقة الأحداث.",
+      "concept": "قد تُوقف دالة I/O متزامنة حلقة الأحداث حتى تنهي الاتصال أو قراءة الملف. asyncio.to_thread تشغّل دالة متزامنة في تجمع خيوط وتعيد coroutine للانتظار. تفيد عندما تستهلك واجهة async مكتبة blocking ولا يوجد لها بديل غير متزامن مباشر.",
+      "use": "تحتاج خدمة إلى قراءة ملف إعدادات باستخدام واجهة Path المعتادة. عند قراءة ملف كبير أو مخزن شبكة قد تتأخر مهام أخرى على نفس الحلقة. تمرير القراءة إلى تجمع خيوط يحافظ على استجابة الحلقة، مع مراعاة عدد الأعمال المتزامنة. عمل CPU ثقيل في CPython يحتاج غالباً قراراً مختلفاً.",
+      "practice": "مرّر الدالة نفسها إلى to_thread، ثم مرّر معاملات القراءة. افحص أن الخيط الذي قرأ الملف يختلف عن خيط الحلقة وأن النص بقي صحيحاً. إلغاء انتظار coroutine لا يفرض موت دالة الخيط الجارية، ولهذا يجب ضبط حدود تشغيل مستقلة للعمل غير القابل للإلغاء.",
+      "reference": "https://docs.python.org/3/library/asyncio-task.html#asyncio.to_thread",
+      "command": "python3 example.py",
+      "output": "report read in worker",
+      "code": "import asyncio\nfrom pathlib import Path\nfrom tempfile import TemporaryDirectory\nfrom threading import get_ident\n\ndef load_report(path: Path):\n    return path.read_text(encoding=\"utf-8\"), get_ident()\n\nasync def main():\n    with TemporaryDirectory() as directory:\n        path = Path(directory) / \"report.txt\"\n        path.write_text(\"report\", encoding=\"utf-8\")\n        text, worker = await asyncio.to_thread(load_report, path)\n        assert worker != get_ident()\n        print(text, \"read in worker\")\n\nif __name__ == \"__main__\":\n    asyncio.run(main())\n",
+      "example": "examples/python-blocking-to-thread/example.py",
+      "prerequisites": [
+        "python-contextvars"
+      ],
+      "exercises": [
+        {
+          "id": "python-blocking-to-thread-1",
+          "prompt": "اقرأ الملف باستخدام to_thread وتحقق من النص ومن اختلاف thread id."
+        },
+        {
+          "id": "python-blocking-to-thread-2",
+          "prompt": "شغّل load_report مباشرة من main وقارن رقم الخيط برقم الحلقة."
+        },
+        {
+          "id": "python-blocking-to-thread-3",
+          "prompt": "احذف ملفاً قبل القراءة وتوقع FileNotFoundError من await، ثم راجع كيف تظل إدارة عمر المجلد في المستدعي."
+        }
+      ],
+      "mistake": "إذا زادت مدة طلبات أخرى خلال استدعاء read_text داخل async، تحقق من تشغيل القراءة خارج الحلقة. افحص أيضاً ما إذا ناديت الدالة قبل تمريرها إلى to_thread.",
+      "comparison": "القراءة المباشرة أبسط في برنامج متزامن. داخل async يمكن لأداة نقل العمل أن تحافظ على استجابة الحلقة. ضبط عدد الأعمال وتوثيق سلوك إلغائها ضروريان عند الحمل العالي.",
+      "solutions": [
+        "استعمل await asyncio.to_thread(load_report,path) وتأكد من text==\"report\" وأن worker يختلف عن get_ident().",
+        "استعمل load_report(path) مباشرة داخل main وتأكد من تطابق رقم الخيط، ثم أعد تشغيل تجربة to_thread للمقارنة.",
+        "احذف الملف وأكّد raised FileNotFoundError عند await. اجعل TemporaryDirectory محفوظة حتى خروج العمل من حالة النجاح أو الفشل."
+      ],
+      "quiz": [
+        {
+          "label": "ما الذي يجب تمريره إلى to_thread؟",
+          "good": "الدالة نفسها ثم معاملاتها",
+          "wrong": [
+            "القيمة التي تنتج بعد تنفيذها فوراً",
+            "كائن HTTP فقط"
+          ],
+          "explanation": "تمرير الدالة يسمح بتنفيذها في الخيط. تنفيذها أولاً يحجب الحلقة ولا يحقق الغرض."
+        },
+        {
+          "label": "لماذا تقارن أرقام الخيوط؟",
+          "good": "لإثبات موضع التنفيذ في المختبر",
+          "wrong": [
+            "لحساب عدد حروف report",
+            "لإعطاء تصريح للقراءة"
+          ],
+          "explanation": "رقم الخيط يوضح مكان تنفيذ load_report. النص وعقد الصلاحيات يُختبران عبر وسائل أخرى."
+        },
+        {
+          "label": "ماذا يحدث لخيط يعمل إذا أُلغي انتظار نتيجته؟",
+          "good": "قد يواصل عمله",
+          "wrong": [
+            "يتوقف دائماً فوراً",
+            "تعود كل ملفاته إلى حالتها السابقة"
+          ],
+          "explanation": "إلغاء الانتظار لا يقتل الخيط العادي. يحتاج العمل إلى ضوابط توقف وتعامل مع آثاره الخاصة."
+        }
+      ],
+      "solution": "افصل اختبار صحة القراءة عن اختبار نقلها لخيط آخر.",
+      "question": "لماذا لا يوقف إلغاء الانتظار دالة الخيط بالضرورة؟",
+      "answer": "لا يمكن لــ asyncio إيقاف خيط يعمل في دالة عادية بمجرد إلغاء coroutine التي تنتظره."
+    },
+    {
       "id": "http-contract",
       "stage": "02-http-contract",
       "url": "curriculum/02-http-contract/http-contract.html",
@@ -1547,7 +1902,7 @@
       "code": "DOCUMENTS = {\"D-1\": {\"title\": \"Shipping terms\"}}\n\ndef get_document(document_id: str) -> tuple[int, dict]:\n    document = DOCUMENTS.get(document_id)\n    if document is None:\n        return 404, {\"detail\": \"Document not found\"}\n    return 200, document\n\nassert get_document(\"D-1\")[0] == 200\nprint(get_document(\"D-2\")[0])\n",
       "example": "examples/http-contract/example.py",
       "prerequisites": [
-        "python-test-doubles"
+        "python-blocking-to-thread"
       ],
       "exercises": [
         {
@@ -5427,6 +5782,14 @@
           "lesson": "document-http-api",
           "task": "شغّل واجهة التسجيل والقراءة محلياً. استعمل بصمة CLI لإضافة سجل، وجرّب القراءة بعد إعادة تشغيل التطبيق. تحقّق من الترحيل وتجربة تكرار المعرّف في نطاقين.",
           "files": [
+            {
+              "url": "projects/document-hub/batch_status.py",
+              "label": "قارئ حالات المستندات المتزامن"
+            },
+            {
+              "url": "projects/document-hub/test_batch_status.py",
+              "label": "اختبارات التزامن والإلغاء"
+            },
             {
               "url": "projects/document-hub/api.py",
               "label": "تطبيق FastAPI"

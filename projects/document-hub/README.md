@@ -228,3 +228,14 @@ PY
 ```sh
 .venv/bin/python -m unittest discover -s projects/document-hub -p test_enterprise_api.py
 ```
+
+### قراءة دفعة من حالات المستندات
+
+مع تشغيل واجهة الخطوة الثانية، جرّب:
+
+```sh
+.venv/bin/python projects/document-hub/batch_status.py D-1 missing --concurrency 2 --request-timeout 2 --batch-timeout 10
+.venv/bin/python -m unittest discover -s projects/document-hub -p test_batch_status.py
+```
+
+يشارك القارئ اتصال HTTPX بين القراءات، ويحد العمليات النشطة، ويعيد النتائج بترتيب المعرفات المدخلة. تفيد مهلة العملية في تصنيف طلب منفرد دون تعطيل بقية الدفعة، وتلغي المهلة الكلية الطلبات المتبقية عند انتهائها. تغطي الاختبارات مسارات واجهة المستندات الفعلية عبر ASGI وناقل HTTP اصطناعي لاختبار التأخير والإلغاء.
