@@ -82,6 +82,9 @@ def check():
         example = route(lesson['example'])
         assert example.read_text() == lesson['code']
         ast.parse(lesson['code'], filename=str(example))
+        for file in lesson.get('companion_files', []):
+            path = route(file['path'])
+            ast.parse(path.read_text(), filename=str(path))
         interpreter = sys.executable
         if 'requirements' in lesson:
             route(lesson['requirements'])

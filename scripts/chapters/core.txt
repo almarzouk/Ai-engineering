@@ -39,50 +39,6 @@ def reconcile(rows: list[tuple[str, int]]) -> tuple[dict, list]:
 
 print(reconcile([("A", 100), ("A", 200), ("B", 300)]))
 ---
-01|file-json|Python Engineering|Files & JSON Contracts|اقرأ ملف JSON بترميز معروف وميّز فشل القراءة عن فشل البيانات.|https://docs.python.org/3/tutorial/inputoutput.html
-JSON صيغة لتبادل البيانات بين الأنظمة. تفتح with مورداً ضمن نطاق وتضمن استدعاء آلية إغلاقه عند الخروج. تحدد encoding قاعدة تحويل البايتات إلى نص حتى لا تعتمد على إعدادات النظام المحلي.
-تستورد أداة فواتير إعدادات التصدير من فريق محاسبة. إذا غاب الملف يحتاج المشغّل إلى معالجة مختلفة عن حالة وجود ملف صالح تركيبياً يحمل اسم عملة فارغاً.
-استخدم pathlib لإنشاء المسار وjson.load لتحويل النص إلى قيمة Python. تحقّق من نوع الجذر قبل أخذ المفاتيح. في التطبيق الحقيقي اعرض أسماء الحقول المعيبة عبر رسالة دون طباعة إعدادات قد تتضمن معلومات خاصة.
-python3 example.py|EUR
-import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
-
-def currency_from(path: Path) -> str:
-    with path.open(encoding="utf-8") as source:
-        payload = json.load(source)
-    if not isinstance(payload, dict) or payload.get("currency") not in ("EUR", "USD"):
-        raise ValueError("Unsupported currency")
-    return payload["currency"]
-
-with TemporaryDirectory() as directory:
-    path = Path(directory) / "settings.json"
-    path.write_text('{"currency":"EUR"}', encoding="utf-8")
-    print(currency_from(path))
----
-01|exceptions|Python Engineering|Exceptions & Error Boundaries|حوّل خطأ إدخال متوقعاً إلى رسالة مجال أعمال مفهومة.|https://docs.python.org/3/tutorial/errors.html
-Exception قيمة تشير إلى أن المسار الحالي عجز عن إكمال عقده. تسلسل الاستثناءات يحفظ سبب الفشل منخفض المستوى، بينما يمكن لطبقة الواجهة التعامل مع صنف واحد يمثل خطأ المجال.
-قد يكتب المستخدم حرفاً داخل خانة عدد المستندات. يحتاج تطبيق الفوترة إلى تحديد الحقل قبل بدء العمل، ويسجل سبب فشل داخلي عند التشخيص في بيئة التطوير.
-ضيّق مساحة try حول تحويل القيمة فقط. تعالج طبقة الإدخال ValueError، ثم تتحقق دالة المجال من مجال القيم. تجنّب معالجة كل الاستثناءات في دالة التحويل حتى تبقى أخطاء التنفيذ قابلة للاكتشاف.
-python3 example.py|Document count must be an integer
-class InvalidDocumentCount(ValueError):
-    pass
-
-def parse_count(value: str) -> int:
-    try:
-        count = int(value)
-    except ValueError as error:
-        raise InvalidDocumentCount("Document count must be an integer") from error
-    if count < 0:
-        raise InvalidDocumentCount("Document count cannot be negative")
-    return count
-
-assert parse_count("7") == 7
-try:
-    parse_count("seven")
-except InvalidDocumentCount as error:
-    print(error)
----
 01|functions|Python Engineering|Functions, Parameters & Return Values|استخرج حساب صافي فاتورة إلى دالة يمكن اختبارها مستقلة عن واجهة المستخدم.|https://docs.python.org/3/tutorial/controlflow.html#defining-functions
 يعلن def دالة قابلة للاستدعاء. Parameter اسم تعطيه الدالة لقيمة تدخل إليها، وArgument قيمة فعلية يمررها المستدعي. تنهي return الاستدعاء وتعيد قيمة يمكن تركيبها مع قيم أخرى. عند نهاية الدالة دون return صريحة تعيد Python القيمة None. تختبر الدالة بسهولة عندما يتحدد خرجها بمدخلاتها.
 يحتاج متجر إلى احتساب صافي كل فاتورة بعد خصم ثابت بالسنت، مرة من سطر الأوامر ومرة داخل API. وضع الحساب داخل دالة يتيح مشاركة نفس قاعدة العمل. إذا كانت العملية قصيرة لا يعاد استعمالها ويظل معناها واضحاً في موضعها، قد يكفي إبقاؤها فيه.
@@ -102,6 +58,48 @@ except ValueError:
 else:
     raise AssertionError("Oversized discount accepted")
 print(net_cents(1000, discount=275))
+---
+01|python-modules-packages|Python Engineering|Modules, Packages & Supported Entry Points|قسّم أداة فاتورة إلى حزمة واستورد منطقها دون تشغيل سطر الأوامر.|https://docs.python.org/3/tutorial/modules.html
+Module ملف Python قابل للاستيراد. Package اسم يضم وحدات تُستورد بمسارات مشتركة. في الحزمة المعتادة يعلن __init__.py مدخل الاستيراد، ويشغّل python -m package_name ملف __main__.py. إبقاء منطق العمل في وحدة مستقلة يجعل استدعاءه من CLI أو API ممكناً.
+إذا احتسبت خدمة الفواتير المجموع من ملف CLI، قد تؤدي استيرادات الاختبار إلى قراءة معاملات الطرفية فوراً. فصل دالة الحساب عن نقطة الدخول يحافظ على استيراد قابل للتوقع. يمكن في مشروع يبدأ بملف واحد أن ينقل نقطة الدخول إلى حزمة حين تظهر أكثر من واجهة.
+نزّل ملفات invoice_tools مع example.py أو شغّلها من النسخة المحلية للمستودع. قارن استيراد invoice_tools.totals مع python3 -m invoice_tools 125 375 من مجلد المثال. يستعمل الاختبار sys.executable ليشغّل الحزمة بالمفسر نفسه ثم يقارن الخرج. يعمل هذا المختبر دون تثبيت الحزمة.
+python3 example.py|500
+from pathlib import Path
+import subprocess
+import sys
+
+from invoice_tools.totals import total_cents
+
+if __name__ == "__main__":
+    assert total_cents([50, 20]) == 70
+    output = subprocess.check_output(
+        [sys.executable, "-m", "invoice_tools", "125", "375"],
+        cwd=Path(__file__).parent, text=True,
+    )
+    assert output.strip() == "500"
+    print(output.strip())
+---
+01|python-name-scope|Python Engineering|Name Scope, Closures & Captured Settings|أنشئ دالتين بإعدادين مستقلين دون مشاركة قيمة عامة قابلة للتعديل.|https://docs.python.org/3/tutorial/classes.html#python-scopes-and-namespaces
+Scope يحدد إلى أين يشير الاسم داخل الشيفرة. الاسم المعرف في دالة يظل محلياً عادة، ويمكن لدالة داخلية أن تقرأ اسماً من الدالة الحاضنة. Closure تحتفظ بارتباط الأسماء الخارجية اللازمة لاستدعائها بعد انتهاء الدالة الحاضنة. الارتباط قد يشير إلى كائن قابل للتعديل، فلا تفترض أن الالتقاط ينسخ الحالة.
+يحتاج تطبيق فواتير إلى دالة تسعير للمكتب المحلي وأخرى للطلبات الإقليمية. تخزين السعر في متغير عام يتبدل بين الطلبات يجعل الاختبارات متداخلة. مصنع صغير ينتج دالة مع إعداد ثابت بدلاً من تعديل السياق العام.
+مرّر رسم الخدمة إلى المصنع، ثم أرجع الدالة الداخلية دون استدعائها. استدع الدالتين على المدخل نفسه لتثبت اختلاف الإعداد واحتفاظ كل واحدة بقيمتها. عندما يكبر الإعداد ليضم عمليات كثيرة قد يكون كائن خدمة ذي حالة صريحة أسهل للفحص.
+python3 example.py|1000 1350
+from typing import Callable
+
+def with_shipping(fee_cents: int) -> Callable[[int], int]:
+    if fee_cents < 0:
+        raise ValueError("Negative shipping fee")
+
+    def add_shipping(subtotal_cents: int) -> int:
+        return subtotal_cents + fee_cents
+
+    return add_shipping
+
+if __name__ == "__main__":
+    local = with_shipping(0)
+    regional = with_shipping(350)
+    assert local(0) == 0 and regional(0) == 350
+    print(local(1000), regional(1000))
 ---
 01|function-defaults|Python Engineering|Mutable Defaults & Scope|اختبر استقلال نتائج دالة تضيف سجلاً عند استدعائها أكثر من مرة.|https://docs.python.org/3/tutorial/controlflow.html#default-argument-values
 تُحسب القيم الافتراضية عند تعريف الدالة. إذا كانت القيمة قائمة، تشترك الاستدعاءات التي تحذف الوسيط في نفس الكائن. الاسم المحلي داخل الدالة له نطاق مستقل، لكن الاسم قد يشير إلى كائن مشترك يمكن تعديله. يمكن استخدام None كعلامة على غياب الوسيط.
@@ -142,6 +140,128 @@ fees = {"local": 0, "regional": 350}
 assert delivery_fee("missing", fees) is None
 assert checkout_fee("regional", fees) == 350
 print(checkout_fee("local", fees))
+---
+01|exceptions|Python Engineering|Exceptions & Error Boundaries|حوّل خطأ إدخال متوقعاً إلى رسالة مجال أعمال مفهومة.|https://docs.python.org/3/tutorial/errors.html
+Exception قيمة تشير إلى أن المسار الحالي عجز عن إكمال عقده. تسلسل الاستثناءات يحفظ سبب الفشل منخفض المستوى، بينما يمكن لطبقة الواجهة التعامل مع صنف واحد يمثل خطأ المجال.
+قد يكتب المستخدم حرفاً داخل خانة عدد المستندات. يحتاج تطبيق الفوترة إلى تحديد الحقل قبل بدء العمل، ويسجل سبب فشل داخلي عند التشخيص في بيئة التطوير.
+ضيّق مساحة try حول تحويل القيمة فقط. تعالج طبقة الإدخال ValueError، ثم تتحقق دالة المجال من مجال القيم. تجنّب معالجة كل الاستثناءات في دالة التحويل حتى تبقى أخطاء التنفيذ قابلة للاكتشاف.
+python3 example.py|Document count must be an integer
+class InvalidDocumentCount(ValueError):
+    pass
+
+def parse_count(value: str) -> int:
+    try:
+        count = int(value)
+    except ValueError as error:
+        raise InvalidDocumentCount("Document count must be an integer") from error
+    if count < 0:
+        raise InvalidDocumentCount("Document count cannot be negative")
+    return count
+
+assert parse_count("7") == 7
+try:
+    parse_count("seven")
+except InvalidDocumentCount as error:
+    print(error)
+---
+01|python-context-manager|Python Engineering|Context Managers & Resource Ownership|اختبر إغلاق ملف في مسار النجاح ومسار الاستثناء.|https://docs.python.org/3/library/contextlib.html
+Context Manager ينظّم الدخول إلى حدود استعمال مورد والخروج منها. with ينفذ خطوات الإغلاق حتى عندما يرفع جسم الكتلة استثناء. يحول contextmanager مولداً ذا yield واحد إلى مدير سياق، وتُكتب عملية التحرير في finally عندما تحتاج تحكماً مباشراً.
+يكتب برنامج محاسبة تقريراً إلى ملف ثم يفشل أثناء تنسيق سطر. يظل إغلاق الملف مطلوباً كي لا تبقى واصفه مفتوحاً. الإغلاق وحده لا يجعل كتابة جزئية ذرية، ولهذا يحتاج نشر تقرير كامل إلى نهج مثل الكتابة إلى ملف مؤقت ثم استبداله عند اكتمال المحتوى.
+افتح الملف بترميز معروف وأعد المجرى داخل with. ارفع حالة فشل تجريبية ثم افحص closed بعد الخروج. إذا كنت لا تحتاج سلوكاً خاصاً، فإن with path.open(...) يوفر إدارة المورد مباشرة.
+python3 example.py|closed on success and failure
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+@contextmanager
+def report_writer(path: Path):
+    stream = path.open("w", encoding="utf-8")
+    try:
+        yield stream
+    finally:
+        stream.close()
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "report.txt"
+        with report_writer(path) as output:
+            output.write("Report ready\n")
+        assert output.closed
+        try:
+            with report_writer(path) as interrupted:
+                raise RuntimeError("Simulated formatting error")
+        except RuntimeError:
+            assert interrupted.closed
+        else:
+            raise AssertionError("Unexpected suppression")
+    print("closed on success and failure")
+---
+01|file-json|Python Engineering|Files & JSON Contracts|اقرأ ملف JSON بترميز معروف وميّز فشل القراءة عن فشل البيانات.|https://docs.python.org/3/tutorial/inputoutput.html
+JSON صيغة لتبادل البيانات بين الأنظمة. تفتح with مورداً ضمن نطاق وتضمن استدعاء آلية إغلاقه عند الخروج. تحدد encoding قاعدة تحويل البايتات إلى نص حتى لا تعتمد على إعدادات النظام المحلي.
+تستورد أداة فواتير إعدادات التصدير من فريق محاسبة. إذا غاب الملف يحتاج المشغّل إلى معالجة مختلفة عن حالة وجود ملف صالح تركيبياً يحمل اسم عملة فارغاً.
+استخدم pathlib لإنشاء المسار وjson.load لتحويل النص إلى قيمة Python. تحقّق من نوع الجذر قبل أخذ المفاتيح. في التطبيق الحقيقي اعرض أسماء الحقول المعيبة عبر رسالة دون طباعة إعدادات قد تتضمن معلومات خاصة.
+python3 example.py|EUR
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+def currency_from(path: Path) -> str:
+    with path.open(encoding="utf-8") as source:
+        payload = json.load(source)
+    if not isinstance(payload, dict) or payload.get("currency") not in ("EUR", "USD"):
+        raise ValueError("Unsupported currency")
+    return payload["currency"]
+
+with TemporaryDirectory() as directory:
+    path = Path(directory) / "settings.json"
+    path.write_text('{"currency":"EUR"}', encoding="utf-8")
+    print(currency_from(path))
+---
+01|python-iterator-protocol|Python Engineering|Iterables, Iterators & Exhaustion|ميّز وعاءً قابلاً للتكرار عن مؤشر استُهلك حتى نهايته.|https://docs.python.org/3/tutorial/classes.html#iterators
+Iterable شيء يستطيع توفير Iterator بواسطة iter. يستعمل next المؤشر للحصول على العنصر التالي أو يرفع StopIteration عندما ينتهي. تعالج for هذا التوقف آلياً. بعض الكائنات مثل القائمة تنتج مؤشراً جديداً عند كل iter، بينما يعيد المؤشر نفسه عند iter ولا يبدأ من جديد.
+دالة معالجة فواتير تقرأ السجلات من مجرى. أخذ العنصر الأول للمعاينة يغيّر موضع القراءة. إذا احتاج التطبيق أن يطبع كل السجلات بعد المعاينة، فعليه إعادة أول عنصر للمجرى أو فتح مصدر جديد حسب العقد.
+أنشئ مؤشراً فوق قائمة ثابتة. افصل المعاينة باستخدام next عن بقية العناصر عند المرور مرة أخرى. بعد استنفاد المؤشر استعمل next مع قيمة افتراضية للدلالة على الغياب. اختبر أيضاً مؤشراً جديداً من القائمة لتثبت أن القائمة نفسها لم تتغير.
+python3 example.py|A-1 ['A-2', 'A-3'] exhausted
+if __name__ == "__main__":
+    invoices = ["A-1", "A-2", "A-3"]
+    iterator = iter(invoices)
+    first = next(iterator)
+    remaining = list(iterator)
+    marker = next(iterator, "exhausted")
+    assert iter(iterator) is iterator
+    assert list(iter(invoices)) == invoices
+    print(first, remaining, marker)
+---
+01|python-generator-streams|Python Engineering|Generators & Lazy Record Pipelines|عالِج سجلات على دفعات تطلب فيها الجهة المستهلكة ما تحتاجه فقط.|https://docs.python.org/3/tutorial/classes.html#generators
+Generator ينشأ من دالة تستخدم yield. يستأنف التنفيذ عند كل طلب لقيمة جديدة ويحتفظ بموضعه وقيمه المحلية بين المحاولات. استخدام قائمة مبنية كلها قبل المعالجة يزيد الذاكرة، بينما يمكن للمولد أن يمرر دفعة بعد دفعة. الجهة المستهلكة تحدد متى تحتاج لقيمة أخرى.
+يستورد فريق المحاسبة جهازاً يصدر آلاف أكواد الفواتير. يقسم التطبيق المعرفات إلى دفعات مناسبة لطبقة التخزين. قد يتوقف المستهلك بعد أول دفعة إذا ظهرت مشكلة، لذلك يجب ألا يطلب المولد السجلات الباقية قبل الحاجة لها.
+استعمل islice لاستهلاك عدد معلوم في كل مرة. اختبر دفعة أخيرة أصغر من الحد وقائمة فارغة. إذا امتلك المولد اتصالاً أو ملفاً، يجب أن يحدد العقد من يغلق المورد عند التوقف المبكر. مختبر الدفعات هنا يستقبل iterator جاهزاً ولا يملك المورد.
+python3 example.py|[('A', 'B'), ('C',)]
+from itertools import islice
+from typing import Iterable, Iterator
+
+def batches(rows: Iterable[str], size: int) -> Iterator[tuple[str, ...]]:
+    if size < 1:
+        raise ValueError("Batch size must be positive")
+    source = iter(rows)
+    while True:
+        batch = tuple(islice(source, size))
+        if not batch:
+            return
+        yield batch
+
+if __name__ == "__main__":
+    consumed = []
+    def records():
+        for value in ("A", "B", "C"):
+            consumed.append(value)
+            yield value
+
+    stream = batches(records(), 2)
+    assert consumed == []
+    first = next(stream)
+    assert consumed == ["A", "B"]
+    print([first, *stream])
 ---
 01|dataclasses|Python Engineering|Dataclasses & Domain Invariants|مثّل بند فاتورة ككائن ذي خصائص واضحة وقيد صلاحية مركزي.|https://docs.python.org/3/library/dataclasses.html
 Dataclass فئة تُشتق طرقها المعتادة مثل التهيئة والمقارنة من الحقول المعلنة. يحافظ __post_init__ على قيد المجال بعد تهيئة الحقول. الخيار frozen يمنع إعادة إسناد الحقول بالطريقة المعتادة. الحقول الداخلية القابلة للتعديل تحتاج اختياراً مستقلاً لتمثيلها.

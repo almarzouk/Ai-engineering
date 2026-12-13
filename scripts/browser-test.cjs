@@ -30,9 +30,9 @@ async function test() {
     await page.locator('#save-note').click();
     await page.locator('#confidence').selectOption('2');
     assert.match(await page.locator('#due-date').textContent(), /المراجعة التالية/);
-    await page.locator('[name=q0][value="500"]').check();
-    await page.locator('[name=q1]').first().check();
-    await page.locator('[name=q2]').first().check();
+    for (const [index, question] of data.lessons[0].quiz.entries()) {
+      await page.locator(`[name=q${index}][value="${question.good}"]`).check();
+    }
     await page.getByRole('button', { name: 'احسب النتيجة' }).click();
     assert.match(await page.locator('#score').textContent(), /النتيجة/);
     await page.reload();
@@ -70,6 +70,12 @@ async function test() {
     await page.getByRole('button', { name: 'احسب النتيجة' }).click();
     assert.match(await page.locator('#score').textContent(), /100٪/);
     assert.match(await page.locator('#score').textContent(), /قيمة الاستدعاء الافتراضية/);
+    await page.goto(base + '/curriculum/01-python/python-modules-packages.html');
+    const companion = page.getByRole('link', { name: 'invoice_tools/totals.py' });
+    await companion.waitFor();
+    const response = await page.request.get(new URL(await companion.getAttribute('href'), page.url()).href);
+    assert(response.ok());
+    assert.match(await response.text(), /def total_cents/);
     assert.deepEqual(errors, []);
     console.log(`${routes.length} pages, mobile layout, search, theme, progress, quiz, notes, bookmarks, review scheduling and backup passed`);
   } finally {

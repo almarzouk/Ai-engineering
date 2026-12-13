@@ -127,6 +127,42 @@
           "prompt": "أضف خيار --currency واعرض العملة دون تغيير مجموع السنت."
         }
       ],
+      "mistake": "ظهور خطأ invalid int value عند تمرير abc يعني أن argparse رفض المعامل قبل بلوغ الحساب. استعمل عدداً صحيحاً بالسنت واقرأ حالة خروج العملية عند الاختبار.",
+      "comparison": "تحويل الأرقام مباشرة في خليط من الحساب والطباعة يصعّب التحقق. فصل sum داخل دالة يتيح إعادة الاستعمال. تعريف المدخل في argparse يوثّق نوعه ويعطي إخفاقاً واضحاً قبل الحساب.",
+      "solutions": [
+        "نفّذ python3 example.py 100 -30 وتحقق من 70؛ القيمة السالبة تمثل خصماً في هذا العقد.",
+        "نفّذ python3 example.py abc ثم اطبع $? في الطرفية. يتوقع argparse رمزاً غير صفرياً دون كتابة إجمالي.",
+        "أضف parser.add_argument(\"--currency\", default=\"EUR\") واطبع العملة بجانب إجمالي total_cents. اختبر 125 و375 مع العملة الافتراضية ومع عملة مسماة."
+      ],
+      "quiz": [
+        {
+          "label": "ما الذي تتلقاه الدالة total_cents؟",
+          "good": "قائمة أعداد صحيحة",
+          "wrong": [
+            "قائمة نصوص الطرفية مباشرة",
+            "مسار ملف"
+          ],
+          "explanation": "argparse يحوّل معاملات amounts إلى أعداد، ولا يمرر مساراً أو نصوصاً للحساب."
+        },
+        {
+          "label": "ما نتيجة python3 example.py 125 375؟",
+          "good": "500",
+          "wrong": [
+            "125375",
+            "خطأ تحويل"
+          ],
+          "explanation": "الدالة تجمع 125 و375 حسابياً. دمج النصوص غير حاصل، والمدخلان صالحان للتحويل."
+        },
+        {
+          "label": "ماذا يحدث عند إدخال abc؟",
+          "good": "يرفض argparse المدخل قبل الحساب",
+          "wrong": [
+            "يستعمل القيمة صفر",
+            "يطبع abc بوصفه مبلغاً"
+          ],
+          "explanation": "النوع int معلن في عقد المعامل. قيمة غير صحيحة تفشل ويظهر رمز خروج خاطئ دون استدعاء الحساب."
+        }
+      ],
       "solution": "استخدم total_cents([100, -30])، ومرر abc إلى CLI، ثم أضف parser.add_argument(\"--currency\", default=\"EUR\") واطبع العملة بعد المجموع.",
       "question": "لماذا تحوّل argparse النص قبل استدعاء total_cents؟",
       "answer": "لتجعل عقد الحساب يقبل أرقاماً فقط وتعيد استخدامه داخل الاختبارات."
@@ -160,6 +196,42 @@
         {
           "id": "venv-3",
           "prompt": "أنشئ بيئة جديدة في مجلد مؤقت ثم أعد تشغيل العينة من مفسرها مباشرة."
+        }
+      ],
+      "mistake": "إذا ظهرت ModuleNotFoundError بعد تثبيت حزمة، افحص sys.executable ثم نفّذ python -m pip --version من المفسر الذي يشغّل المثال. من الشائع أن يتبع pip واجهة مفسر آخر.",
+      "comparison": "تثبيت الحزم في مفسر النظام يجعل نتيجة التثبيت مشتركة بين المشاريع. venv تعزل المفسر ومسار الحزم. وثّق تبعياتك لإعادة إنشاء البيئة خارج جهازك.",
+      "solutions": [
+        "شغّل المثال بالمفسر العادي ثم استعمل .venv/bin/python example.py. عند مفسر نظام عادي النتيجة False ثم True داخل venv.",
+        "أضف print(sys.executable) مؤقتاً وحدد الفرق بين المسارين. اعرف المفسر الذي تُحل منه modules عند كل تشغيل.",
+        "أنشئ venv جديدة داخل مجلد مؤقت واستعمل مسارها الصريح لتشغيل example.py. تحقق من True دون تفعيل shell."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا تعني مقارنة sys.prefix مع sys.base_prefix؟",
+          "good": "تكشف اختلاف بادئة البيئة عن تثبيت الأساس",
+          "wrong": [
+            "تعرض إصدار حزمة argparse",
+            "تقيس عدد الحزم المثبتة"
+          ],
+          "explanation": "داخل venv تختلف البادئة عن التثبيت الأصلي. المقارنة لا تختبر الحزم أو إصداراتها."
+        },
+        {
+          "label": "ما فائدة python -m pip؟",
+          "good": "تشغيل pip بمفسر Python الذي استدعيتَه",
+          "wrong": [
+            "تثبيت الحزمة عبر الإنترنت دائماً",
+            "تغيير نسخة Python للنظام"
+          ],
+          "explanation": "تحديد المفسر يجعل اتجاه تثبيت الحزمة واضحاً. لا يغير تثبيت Python ولا يفرض مصدر الشبكة."
+        },
+        {
+          "label": "هل يجب تفعيل البيئة لتشغيل مفسرها؟",
+          "good": "يمكن استخدام مساره مباشرة",
+          "wrong": [
+            "التفعيل إلزامي دائماً",
+            "يجب تبديل اسم المجلد"
+          ],
+          "explanation": "التفعيل يعدل PATH للطرفية. المسار الصريح يوصل إلى المفسر نفسه دون تعديلها."
         }
       ],
       "solution": "اطبع sys.executable، ثم شغّل .venv/bin/python example.py. عند استعمال مفسر نظام عادي يظهر False، وداخل venv يظهر True.",
@@ -197,79 +269,45 @@
           "prompt": "أضف معرفاً يحوي مسافات خارجية واختبر أثر تطبيعه قبل التحقق من التكرار."
         }
       ],
+      "mistake": "إذا بقي آخر سجل بدلاً من الأول، افحص هل تسند accepted[identifier] قبل فحص العضوية. القاعدة المعلنة في المثال تعتمد حفظ أول سجل.",
+      "comparison": "المرور على كل الصفوف السابقة لكل عنصر يزيد تكلفة الفحص. استعمل قاموساً يربط المعرف بالقيمة، وحافظ على ترتيب الرفض في قائمة منفصلة يسهل عرضها.",
+      "solutions": [
+        "استعمل assert reconcile([]) == ({}, []).",
+        "أضف (\"A\",400) بعد (\"B\",300) في المثال وافحص قائمة التكرار [2,4] مع بقاء القيمة الأولى.",
+        "أضف identifier = identifier.strip() قبل اختبار العضوية. استعمل سجلين بمعرّفي \"A\" و\" A \" وأكّد بقاء الأول ورفض الثاني."
+      ],
+      "quiz": [
+        {
+          "label": "أي بنية تربط المعرف بمبلغ؟",
+          "good": "dict",
+          "wrong": [
+            "list من أرقام السطور",
+            "set من قيم المبالغ"
+          ],
+          "explanation": "القاموس يحفظ أزواج مفتاح وقيمة. القائمة مفيدة لترتيب الرفض، والمجموعة لا تربط كل مبلغ بمعرف."
+        },
+        {
+          "label": "لماذا تستعمل enumerate مع start=1؟",
+          "good": "لحساب موضع السجل بطريقة مناسبة للعرض",
+          "wrong": [
+            "لتبدأ القاموس من الصفر",
+            "لرفض الصف الأول"
+          ],
+          "explanation": "الرقم في المثال سطر منطقي للعرض، ولا يغيّر بيانات الصف أو قاعدة قبول الأول."
+        },
+        {
+          "label": "كيف تُطبّق قاعدة الاحتفاظ بالأول؟",
+          "good": "افحص العضوية قبل كتابة المفتاح",
+          "wrong": [
+            "اكتب المفتاح في كل مرة",
+            "احذف كل سجل يحمل المعرف"
+          ],
+          "explanation": "الفحص يمنع استبدال القيمة السابقة. الكتابة كل مرة تبقي آخر سجل، والحذف يلغي المرجع."
+        }
+      ],
       "solution": "أضف identifier = identifier.strip() داخل الحلقة، واستخدم assert على عناصر accepted وقائمة duplicates.",
       "question": "لماذا تستعمل اختبار العضوية في القاموس بدل البحث المتكرر في قائمة معرفات؟",
       "answer": "المفتاح يعبّر عن خانة الهوية مباشرة ويدعم اختبار العضوية دون مسح جميع الصفوف عادةً."
-    },
-    {
-      "id": "file-json",
-      "stage": "01-python",
-      "url": "curriculum/01-python/file-json.html",
-      "title": "Files & JSON Contracts",
-      "objective": "اقرأ ملف JSON بترميز معروف وميّز فشل القراءة عن فشل البيانات.",
-      "concept": "JSON صيغة لتبادل البيانات بين الأنظمة. تفتح with مورداً ضمن نطاق وتضمن استدعاء آلية إغلاقه عند الخروج. تحدد encoding قاعدة تحويل البايتات إلى نص حتى لا تعتمد على إعدادات النظام المحلي.",
-      "use": "تستورد أداة فواتير إعدادات التصدير من فريق محاسبة. إذا غاب الملف يحتاج المشغّل إلى معالجة مختلفة عن حالة وجود ملف صالح تركيبياً يحمل اسم عملة فارغاً.",
-      "practice": "استخدم pathlib لإنشاء المسار وjson.load لتحويل النص إلى قيمة Python. تحقّق من نوع الجذر قبل أخذ المفاتيح. في التطبيق الحقيقي اعرض أسماء الحقول المعيبة عبر رسالة دون طباعة إعدادات قد تتضمن معلومات خاصة.",
-      "reference": "https://docs.python.org/3/tutorial/inputoutput.html",
-      "command": "python3 example.py",
-      "output": "EUR",
-      "code": "import json\nfrom pathlib import Path\nfrom tempfile import TemporaryDirectory\n\ndef currency_from(path: Path) -> str:\n    with path.open(encoding=\"utf-8\") as source:\n        payload = json.load(source)\n    if not isinstance(payload, dict) or payload.get(\"currency\") not in (\"EUR\", \"USD\"):\n        raise ValueError(\"Unsupported currency\")\n    return payload[\"currency\"]\n\nwith TemporaryDirectory() as directory:\n    path = Path(directory) / \"settings.json\"\n    path.write_text('{\"currency\":\"EUR\"}', encoding=\"utf-8\")\n    print(currency_from(path))\n",
-      "example": "examples/file-json/example.py",
-      "prerequisites": [
-        "collections"
-      ],
-      "exercises": [
-        {
-          "id": "file-json-1",
-          "prompt": "استبدل قيمة العملة بـ USD وتوقع USD."
-        },
-        {
-          "id": "file-json-2",
-          "prompt": "اكتب JSON بجذر قائمة وتوقع ValueError."
-        },
-        {
-          "id": "file-json-3",
-          "prompt": "اختبر ملفاً غائباً وJSON غير مكتمل وعملة غير مدعومة كل حالة على حدة."
-        }
-      ],
-      "solution": "استعمل FileNotFoundError للغياب وjson.JSONDecodeError للنص المعطوب وValueError عند مخالفة عقد العملة.",
-      "question": "لماذا يحدد البرنامج encoding عند قراءة ملف إعدادات؟",
-      "answer": "حتى تتوافق عملية فك ترميز الملف بين الأنظمة المختلفة."
-    },
-    {
-      "id": "exceptions",
-      "stage": "01-python",
-      "url": "curriculum/01-python/exceptions.html",
-      "title": "Exceptions & Error Boundaries",
-      "objective": "حوّل خطأ إدخال متوقعاً إلى رسالة مجال أعمال مفهومة.",
-      "concept": "Exception قيمة تشير إلى أن المسار الحالي عجز عن إكمال عقده. تسلسل الاستثناءات يحفظ سبب الفشل منخفض المستوى، بينما يمكن لطبقة الواجهة التعامل مع صنف واحد يمثل خطأ المجال.",
-      "use": "قد يكتب المستخدم حرفاً داخل خانة عدد المستندات. يحتاج تطبيق الفوترة إلى تحديد الحقل قبل بدء العمل، ويسجل سبب فشل داخلي عند التشخيص في بيئة التطوير.",
-      "practice": "ضيّق مساحة try حول تحويل القيمة فقط. تعالج طبقة الإدخال ValueError، ثم تتحقق دالة المجال من مجال القيم. تجنّب معالجة كل الاستثناءات في دالة التحويل حتى تبقى أخطاء التنفيذ قابلة للاكتشاف.",
-      "reference": "https://docs.python.org/3/tutorial/errors.html",
-      "command": "python3 example.py",
-      "output": "Document count must be an integer",
-      "code": "class InvalidDocumentCount(ValueError):\n    pass\n\ndef parse_count(value: str) -> int:\n    try:\n        count = int(value)\n    except ValueError as error:\n        raise InvalidDocumentCount(\"Document count must be an integer\") from error\n    if count < 0:\n        raise InvalidDocumentCount(\"Document count cannot be negative\")\n    return count\n\nassert parse_count(\"7\") == 7\ntry:\n    parse_count(\"seven\")\nexcept InvalidDocumentCount as error:\n    print(error)\n",
-      "example": "examples/exceptions/example.py",
-      "prerequisites": [
-        "file-json"
-      ],
-      "exercises": [
-        {
-          "id": "exceptions-1",
-          "prompt": "مرّر 0 وتحقق من قبوله."
-        },
-        {
-          "id": "exceptions-2",
-          "prompt": "مرّر -8 وتحقق من رسالة رفض المجال."
-        },
-        {
-          "id": "exceptions-3",
-          "prompt": "اختبر وجود السبب الأصلي عند seven وغيابه عند -8."
-        }
-      ],
-      "solution": "افحص error.__cause__ بعد اعتراض InvalidDocumentCount. عند seven يحمل كائن ValueError، وعند -8 تبقى القيمة None.",
-      "question": "متى تُبقي سبب الاستثناء الأصلي؟",
-      "answer": "عند تحويل عطل منخفض المستوى إلى استثناء مجال كي يستطيع التشخيص تحديد سبب البداية."
     },
     {
       "id": "functions",
@@ -286,7 +324,7 @@
       "code": "def net_cents(subtotal: int, *, discount: int = 0) -> int:\n    if subtotal < 0 or not 0 <= discount <= subtotal:\n        raise ValueError(\"Invalid invoice amounts\")\n    return subtotal - discount\n\nassert net_cents(1000) == 1000\nassert net_cents(1000, discount=1000) == 0\ntry:\n    net_cents(100, discount=101)\nexcept ValueError:\n    pass\nelse:\n    raise AssertionError(\"Oversized discount accepted\")\nprint(net_cents(1000, discount=275))\n",
       "example": "examples/functions/example.py",
       "prerequisites": [
-        "exceptions"
+        "collections"
       ],
       "exercises": [
         {
@@ -343,6 +381,162 @@
       "answer": "حتى يستطيع المستدعي الاحتفاظ بالقيمة أو استخدامها في دالة أخرى أو فحصها في اختبار."
     },
     {
+      "id": "python-modules-packages",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-modules-packages.html",
+      "title": "Modules, Packages & Supported Entry Points",
+      "objective": "قسّم أداة فاتورة إلى حزمة واستورد منطقها دون تشغيل سطر الأوامر.",
+      "concept": "Module ملف Python قابل للاستيراد. Package اسم يضم وحدات تُستورد بمسارات مشتركة. في الحزمة المعتادة يعلن __init__.py مدخل الاستيراد، ويشغّل python -m package_name ملف __main__.py. إبقاء منطق العمل في وحدة مستقلة يجعل استدعاءه من CLI أو API ممكناً.",
+      "use": "إذا احتسبت خدمة الفواتير المجموع من ملف CLI، قد تؤدي استيرادات الاختبار إلى قراءة معاملات الطرفية فوراً. فصل دالة الحساب عن نقطة الدخول يحافظ على استيراد قابل للتوقع. يمكن في مشروع يبدأ بملف واحد أن ينقل نقطة الدخول إلى حزمة حين تظهر أكثر من واجهة.",
+      "practice": "نزّل ملفات invoice_tools مع example.py أو شغّلها من النسخة المحلية للمستودع. قارن استيراد invoice_tools.totals مع python3 -m invoice_tools 125 375 من مجلد المثال. يستعمل الاختبار sys.executable ليشغّل الحزمة بالمفسر نفسه ثم يقارن الخرج. يعمل هذا المختبر دون تثبيت الحزمة.",
+      "reference": "https://docs.python.org/3/tutorial/modules.html",
+      "command": "python3 example.py",
+      "output": "500",
+      "code": "from pathlib import Path\nimport subprocess\nimport sys\n\nfrom invoice_tools.totals import total_cents\n\nif __name__ == \"__main__\":\n    assert total_cents([50, 20]) == 70\n    output = subprocess.check_output(\n        [sys.executable, \"-m\", \"invoice_tools\", \"125\", \"375\"],\n        cwd=Path(__file__).parent, text=True,\n    )\n    assert output.strip() == \"500\"\n    print(output.strip())\n",
+      "example": "examples/python-modules-packages/example.py",
+      "companion_files": [
+        {
+          "path": "examples/python-modules-packages/invoice_tools/__init__.py",
+          "label": "invoice_tools/__init__.py"
+        },
+        {
+          "path": "examples/python-modules-packages/invoice_tools/__main__.py",
+          "label": "invoice_tools/__main__.py"
+        },
+        {
+          "path": "examples/python-modules-packages/invoice_tools/totals.py",
+          "label": "invoice_tools/totals.py"
+        }
+      ],
+      "prerequisites": [
+        "functions"
+      ],
+      "exercises": [
+        {
+          "id": "python-modules-packages-1",
+          "prompt": "استورد total_cents من Python تفاعلياً وتأكد من عدم تشغيل CLI."
+        },
+        {
+          "id": "python-modules-packages-2",
+          "prompt": "شغّل python3 -m invoice_tools 50 20 وقارن النتيجة باستدعاء الدالة."
+        },
+        {
+          "id": "python-modules-packages-3",
+          "prompt": "جرّب معامل x من CLI وتحقق من رمز خروج غير صفري، ثم أثبت أن الاستيراد نفسه لا يتأثر بمعاملات الطرفية."
+        }
+      ],
+      "mistake": "ModuleNotFoundError عند تشغيل الحزمة قد يشير إلى اختيار مجلد عمل فوق الحزمة بمستوى خاطئ. شغّل python -m invoice_tools من المجلد الذي يحتوي invoice_tools.",
+      "comparison": "تشغيل المنطق عند الاستيراد يربط الاختبار بالطرفية. فصل وحدة الحساب ونقطة الدخول يوضح حدود الاستخدام، وفحص الأمر من Python نفسها يختبر توزيع الملفات.",
+      "solutions": [
+        "نفّذ from invoice_tools.totals import total_cents وافحص غياب أي إخراج قبل استدعاء الدالة.",
+        "شغّل python3 -m invoice_tools 50 20 وتوقع 70، ثم تحقق من total_cents([50,20]) == 70.",
+        "استدع subprocess.run للأمر مع x وافحص returncode. ارجع إلى تشغيل استيراد الوحدة وحدها وتأكد من نجاحه."
+      ],
+      "quiz": [
+        {
+          "label": "ما الملف الذي ينفّذ عند python -m invoice_tools؟",
+          "good": "__main__.py",
+          "wrong": [
+            "totals.py فقط",
+            "كل ملفات المجلد تلقائياً"
+          ],
+          "explanation": "نقطة دخول الحزمة هي __main__.py. تستورد نقطة الدخول الوحدات التي تحتاجها وفق التصريح."
+        },
+        {
+          "label": "ما فائدة وضع الحساب في totals.py؟",
+          "good": "استعماله من CLI واختبار مستقل",
+          "wrong": [
+            "فرض قراءة argparse عند كل import",
+            "منع الاستيراد من حزمة أخرى"
+          ],
+          "explanation": "الوحدة تحمل حساباً قابلاً للاستدعاء ولا تستدعي argparse. فصلها يجعلها متاحة لواجهات متعددة."
+        },
+        {
+          "label": "من أين يشغّل الطالب أمر الحزمة؟",
+          "good": "من المجلد الذي يحتوي invoice_tools في هذا المثال",
+          "wrong": [
+            "من داخل invoice_tools فقط",
+            "من مجلد عشوائي دون تثبيت"
+          ],
+          "explanation": "المجلد المحتوي للحزمة يدخل مسار البحث. بنية الملفات في المثال محلية ولا تُثبَّت على النظام."
+        }
+      ],
+      "solution": "اختبر الدالة دون subprocess ثم افحص مدخل المستخدم عبر subprocess منفصل.",
+      "question": "لماذا تستعمل الاستيراد النسبي من totals داخل __main__.py؟",
+      "answer": "لأنه يصرّح بأن الدالة جزء من الحزمة نفسها ويعمل عند تشغيل الحزمة كوحدة."
+    },
+    {
+      "id": "python-name-scope",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-name-scope.html",
+      "title": "Name Scope, Closures & Captured Settings",
+      "objective": "أنشئ دالتين بإعدادين مستقلين دون مشاركة قيمة عامة قابلة للتعديل.",
+      "concept": "Scope يحدد إلى أين يشير الاسم داخل الشيفرة. الاسم المعرف في دالة يظل محلياً عادة، ويمكن لدالة داخلية أن تقرأ اسماً من الدالة الحاضنة. Closure تحتفظ بارتباط الأسماء الخارجية اللازمة لاستدعائها بعد انتهاء الدالة الحاضنة. الارتباط قد يشير إلى كائن قابل للتعديل، فلا تفترض أن الالتقاط ينسخ الحالة.",
+      "use": "يحتاج تطبيق فواتير إلى دالة تسعير للمكتب المحلي وأخرى للطلبات الإقليمية. تخزين السعر في متغير عام يتبدل بين الطلبات يجعل الاختبارات متداخلة. مصنع صغير ينتج دالة مع إعداد ثابت بدلاً من تعديل السياق العام.",
+      "practice": "مرّر رسم الخدمة إلى المصنع، ثم أرجع الدالة الداخلية دون استدعائها. استدع الدالتين على المدخل نفسه لتثبت اختلاف الإعداد واحتفاظ كل واحدة بقيمتها. عندما يكبر الإعداد ليضم عمليات كثيرة قد يكون كائن خدمة ذي حالة صريحة أسهل للفحص.",
+      "reference": "https://docs.python.org/3/tutorial/classes.html#python-scopes-and-namespaces",
+      "command": "python3 example.py",
+      "output": "1000 1350",
+      "code": "from typing import Callable\n\ndef with_shipping(fee_cents: int) -> Callable[[int], int]:\n    if fee_cents < 0:\n        raise ValueError(\"Negative shipping fee\")\n\n    def add_shipping(subtotal_cents: int) -> int:\n        return subtotal_cents + fee_cents\n\n    return add_shipping\n\nif __name__ == \"__main__\":\n    local = with_shipping(0)\n    regional = with_shipping(350)\n    assert local(0) == 0 and regional(0) == 350\n    print(local(1000), regional(1000))\n",
+      "example": "examples/python-name-scope/example.py",
+      "prerequisites": [
+        "python-modules-packages"
+      ],
+      "exercises": [
+        {
+          "id": "python-name-scope-1",
+          "prompt": "أنشئ دالة برسم 100 واستعملها لحساب الإجمالي على 900."
+        },
+        {
+          "id": "python-name-scope-2",
+          "prompt": "أنشئ دالتين برسوم مختلفة وشغّلهما بالتناوب للتحقق من استقلال الإعدادين."
+        },
+        {
+          "id": "python-name-scope-3",
+          "prompt": "أضف تحققاً من المبلغ السالب داخل الدالة الداخلية واختبر الرفض بعد إنشاء الإعداد."
+        }
+      ],
+      "mistake": "إذا عدّلت قيمة الرسوم بعد إنشاء الدالة فتحقق من كونها اسماً ملتقطاً أو إشارة إلى كائن قابل للتعديل. إمرار قيمة صحيحة ثابتة في المصنع يجعل المثال واضحاً.",
+      "comparison": "التعديل على global يربط الطلبات ببعضها. closure يحتفظ بإعداد خاص لكل دالة. عند الحاجة إلى أكثر من عملية على الإعداد يمكن لكائن خدمة أن يعلن هذا السياق.",
+      "solutions": [
+        "احفظ add = with_shipping(100) وافحص add(900)==1000.",
+        "استعمل local وregional من العينة بالتناوب وتحقق من 1000 و1350 ثم 1000 مرة أخرى.",
+        "أضف if subtotal_cents < 0: raise ValueError داخل add_shipping. اختبر المصنع مع 0 ثم استدع الدالة بـ -1 وتوقع رفضاً."
+      ],
+      "quiz": [
+        {
+          "label": "ما الذي تعيده with_shipping؟",
+          "good": "دالة قابلة للاستدعاء",
+          "wrong": [
+            "المبلغ النهائي فوراً",
+            "معامل ثابت لجميع الاستدعاءات"
+          ],
+          "explanation": "المصنع يعيد add_shipping. المبلغ النهائي يحتاج حساباً لاحقاً بتمرير subtotal واستخدام الإعداد الخاص."
+        },
+        {
+          "label": "أي اسم من الدالة الحاضنة تستخدمه add_shipping؟",
+          "good": "fee_cents",
+          "wrong": [
+            "subtotal_cents",
+            "Callable"
+          ],
+          "explanation": "fee_cents مُعرّف في with_shipping. subtotal_cents محلي للدالة الداخلية، وCallable توصيف مستورد للنوع."
+        },
+        {
+          "label": "ما فائدة الابتعاد عن إعداد عام متغير؟",
+          "good": "استقلال سلوك دوال الطلبات",
+          "wrong": [
+            "منع ظهور مخرجات",
+            "تسريع المفسر دائماً"
+          ],
+          "explanation": "كل مصنع يثبّت قيمة مستقلة يمكن اختبارها. المخرجات تبقى متاحة، والأداء ليس ضماناً مبنياً على هذا الاختيار."
+        }
+      ],
+      "solution": "اختبر المصنع والدالة المعادة بمقادير حدية منفصلة.",
+      "question": "أين يبحث المفسر عن fee_cents في المثال؟",
+      "answer": "في نطاق الدالة الحاضنة الموجودة عند إنشاء add_shipping."
+    },
+    {
       "id": "function-defaults",
       "stage": "01-python",
       "url": "curriculum/01-python/function-defaults.html",
@@ -357,7 +551,7 @@
       "code": "from typing import Optional\n\ndef add_rejection(message: str, previous: Optional[list[str]] = None) -> list[str]:\n    result = [] if previous is None else list(previous)\n    result.append(message)\n    return result\n\nassert add_rejection(\"line 2\") == [\"line 2\"]\nassert add_rejection(\"line 3\") == [\"line 3\"]\ninitial = [\"line 1\"]\nassert add_rejection(\"line 4\", initial) == [\"line 1\", \"line 4\"]\nassert initial == [\"line 1\"]\nprint(add_rejection(\"line 4\"))\n",
       "example": "examples/function-defaults/example.py",
       "prerequisites": [
-        "functions"
+        "python-name-scope"
       ],
       "exercises": [
         {
@@ -485,6 +679,361 @@
       "answer": "التوصيف يعلن العقد للقرّاء والأدوات الساكنة، والتحقق يختبر قيمة فعلية عند دخولها التطبيق."
     },
     {
+      "id": "exceptions",
+      "stage": "01-python",
+      "url": "curriculum/01-python/exceptions.html",
+      "title": "Exceptions & Error Boundaries",
+      "objective": "حوّل خطأ إدخال متوقعاً إلى رسالة مجال أعمال مفهومة.",
+      "concept": "Exception قيمة تشير إلى أن المسار الحالي عجز عن إكمال عقده. تسلسل الاستثناءات يحفظ سبب الفشل منخفض المستوى، بينما يمكن لطبقة الواجهة التعامل مع صنف واحد يمثل خطأ المجال.",
+      "use": "قد يكتب المستخدم حرفاً داخل خانة عدد المستندات. يحتاج تطبيق الفوترة إلى تحديد الحقل قبل بدء العمل، ويسجل سبب فشل داخلي عند التشخيص في بيئة التطوير.",
+      "practice": "ضيّق مساحة try حول تحويل القيمة فقط. تعالج طبقة الإدخال ValueError، ثم تتحقق دالة المجال من مجال القيم. تجنّب معالجة كل الاستثناءات في دالة التحويل حتى تبقى أخطاء التنفيذ قابلة للاكتشاف.",
+      "reference": "https://docs.python.org/3/tutorial/errors.html",
+      "command": "python3 example.py",
+      "output": "Document count must be an integer",
+      "code": "class InvalidDocumentCount(ValueError):\n    pass\n\ndef parse_count(value: str) -> int:\n    try:\n        count = int(value)\n    except ValueError as error:\n        raise InvalidDocumentCount(\"Document count must be an integer\") from error\n    if count < 0:\n        raise InvalidDocumentCount(\"Document count cannot be negative\")\n    return count\n\nassert parse_count(\"7\") == 7\ntry:\n    parse_count(\"seven\")\nexcept InvalidDocumentCount as error:\n    print(error)\n",
+      "example": "examples/exceptions/example.py",
+      "prerequisites": [
+        "type-contracts"
+      ],
+      "exercises": [
+        {
+          "id": "exceptions-1",
+          "prompt": "مرّر 0 وتحقق من قبوله."
+        },
+        {
+          "id": "exceptions-2",
+          "prompt": "مرّر -8 وتحقق من رسالة رفض المجال."
+        },
+        {
+          "id": "exceptions-3",
+          "prompt": "اختبر وجود السبب الأصلي عند seven وغيابه عند -8."
+        }
+      ],
+      "mistake": "إذا أعاد التطبيق خطأ داخلياً واسعاً عند seven، ابحث عن الاستثناء الخارج من int. حوّل خطأ المدخل المتوقع إلى صنف مجال مع الحفاظ على السبب، وقلّل نطاق try.",
+      "comparison": "ترك ValueError العامة يربك طبقة الإدخال. استثناء مجال ذو رسالة محددة يشرح القاعدة. ربط السبب عبر from ييسر التشخيص بينما يستمر العقد الخارجي في الظهور بصنف واحد.",
+      "solutions": [
+        "استعمل assert parse_count(\"0\") == 0 وتحقق من السماح بالصفر.",
+        "مرّر \"-8\" وتوقع InvalidDocumentCount بالنص Document count cannot be negative.",
+        "اعترض InvalidDocumentCount لكل من seven و-8. في الحالة الأولى تحقق من isinstance(error.__cause__,ValueError)، وفي الثانية تحقق من error.__cause__ is None."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يحصل عندما يعجز int عن تحويل seven؟",
+          "good": "يحوّل المثال إخفاق التحويل إلى InvalidDocumentCount",
+          "wrong": [
+            "يعود الصفر افتراضياً",
+            "تظهر رسالة الكمية السالبة"
+          ],
+          "explanation": "المعامل ليس عدداً أصلاً، لذلك ينشأ الخطأ من التحويل، وقيد السالب يفحص بعد التحويل."
+        },
+        {
+          "label": "ما فائدة حصر try حول int؟",
+          "good": "التقاط خطأ التحويل المقصود فقط",
+          "wrong": [
+            "منع كل الاستثناءات الممكنة",
+            "جعل الأعداد السالبة صحيحة"
+          ],
+          "explanation": "النطاق الضيق يربط except بمصدر معلوم. باقي قواعد العمل تعمل باستقلال."
+        },
+        {
+          "label": "كيف يحافظ المثال على الاستثناء الأصلي؟",
+          "good": "raise ... from error",
+          "wrong": [
+            "print(error) ثم المتابعة",
+            "تحويل النص إلى bool"
+          ],
+          "explanation": "ربط السبب ينتج سلسلة استثناءات قابلة للفحص. الطباعة والتحويل لا يحفظان السبب ضمن الخطأ الجديد."
+        }
+      ],
+      "solution": "افحص error.__cause__ بعد اعتراض InvalidDocumentCount. عند seven يحمل كائن ValueError، وعند -8 تبقى القيمة None.",
+      "question": "متى تُبقي سبب الاستثناء الأصلي؟",
+      "answer": "عند تحويل عطل منخفض المستوى إلى استثناء مجال كي يستطيع التشخيص تحديد سبب البداية."
+    },
+    {
+      "id": "python-context-manager",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-context-manager.html",
+      "title": "Context Managers & Resource Ownership",
+      "objective": "اختبر إغلاق ملف في مسار النجاح ومسار الاستثناء.",
+      "concept": "Context Manager ينظّم الدخول إلى حدود استعمال مورد والخروج منها. with ينفذ خطوات الإغلاق حتى عندما يرفع جسم الكتلة استثناء. يحول contextmanager مولداً ذا yield واحد إلى مدير سياق، وتُكتب عملية التحرير في finally عندما تحتاج تحكماً مباشراً.",
+      "use": "يكتب برنامج محاسبة تقريراً إلى ملف ثم يفشل أثناء تنسيق سطر. يظل إغلاق الملف مطلوباً كي لا تبقى واصفه مفتوحاً. الإغلاق وحده لا يجعل كتابة جزئية ذرية، ولهذا يحتاج نشر تقرير كامل إلى نهج مثل الكتابة إلى ملف مؤقت ثم استبداله عند اكتمال المحتوى.",
+      "practice": "افتح الملف بترميز معروف وأعد المجرى داخل with. ارفع حالة فشل تجريبية ثم افحص closed بعد الخروج. إذا كنت لا تحتاج سلوكاً خاصاً، فإن with path.open(...) يوفر إدارة المورد مباشرة.",
+      "reference": "https://docs.python.org/3/library/contextlib.html",
+      "command": "python3 example.py",
+      "output": "closed on success and failure",
+      "code": "from contextlib import contextmanager\nfrom pathlib import Path\nfrom tempfile import TemporaryDirectory\n\n@contextmanager\ndef report_writer(path: Path):\n    stream = path.open(\"w\", encoding=\"utf-8\")\n    try:\n        yield stream\n    finally:\n        stream.close()\n\nif __name__ == \"__main__\":\n    with TemporaryDirectory() as directory:\n        path = Path(directory) / \"report.txt\"\n        with report_writer(path) as output:\n            output.write(\"Report ready\\n\")\n        assert output.closed\n        try:\n            with report_writer(path) as interrupted:\n                raise RuntimeError(\"Simulated formatting error\")\n        except RuntimeError:\n            assert interrupted.closed\n        else:\n            raise AssertionError(\"Unexpected suppression\")\n    print(\"closed on success and failure\")\n",
+      "example": "examples/python-context-manager/example.py",
+      "prerequisites": [
+        "exceptions"
+      ],
+      "exercises": [
+        {
+          "id": "python-context-manager-1",
+          "prompt": "اكتب تقريراً واختبر أن output.closed تصبح True خارج with."
+        },
+        {
+          "id": "python-context-manager-2",
+          "prompt": "ارفع RuntimeError أثناء الاستعمال وتأكد من إغلاق المقبض ومن عدم كتم الاستثناء."
+        },
+        {
+          "id": "python-context-manager-3",
+          "prompt": "استبدل wrapper باستعمال with path.open مباشرة واختبر السلوكين، ثم بيّن بالنتيجة لماذا الإغلاق لا يضمن حفظ الملف السابق."
+        }
+      ],
+      "mistake": "إذا بقي ملف مفتوحاً عند الاستثناء فافحص هل يقع close داخل مسار النجاح فقط. ضع التحرير في finally أو استخدم with المفتوحة مباشرة.",
+      "comparison": "فتح مورد وإغلاقه يدوياً بعد الكتابة معرضان لتسرب الواصف عند الفشل. مدير السياق يحدد العمر بوضوح. كتابة تقرير ذرية تحتاج سياسة حفظ منفصلة.",
+      "solutions": [
+        "استعمل report_writer مع ملف مؤقت واكتب جملة، ثم افحص output.closed بعد انتهاء الكتلة.",
+        "ارفع RuntimeError في with وافحص interrupted.closed في except وأكد أن الاستثناء لم يُكتم.",
+        "استعمل with path.open(\"w\",encoding=\"utf-8\") نفسه. بعد رفع الخطأ اقرأ الملف لتلاحظ أن الفتح للكتابة قد يترك ملفاً جزئياً أو فارغاً رغم الإغلاق."
+      ],
+      "quiz": [
+        {
+          "label": "أي كتلة تغلق المورد في هذا المختبر؟",
+          "good": "finally",
+          "wrong": [
+            "else داخل اختبار النجاح فقط",
+            "الاستيراد من contextlib"
+          ],
+          "explanation": "finally تنفذ بعد الخروج العادي أو الاستثناء. الاستيراد يوفّر أداة بناء ولا يغلق المورد وحده."
+        },
+        {
+          "label": "هل يضمن close استعادة النسخة القديمة للملف؟",
+          "good": "لا بد من آلية كتابة ذرية منفصلة",
+          "wrong": [
+            "يستعيدها دائماً",
+            "يحوّل الملف إلى نسخة احتياطية تلقائياً"
+          ],
+          "explanation": "المقبض يُغلق لكن الكتابة السابقة قد تظل. نشر نسخة مكتملة يحتاج عقداً منفصلاً مثل استبدال ملف مؤقت."
+        },
+        {
+          "label": "هل يجب صنع wrapper لكل استدعاء open؟",
+          "good": "يمكن استخدام with path.open مباشرة",
+          "wrong": [
+            "نعم دائماً",
+            "يجب ترك المورد مفتوحاً في الأداة"
+          ],
+          "explanation": "Python توفر إدارة سياق للملف. يضيف wrapper قيمة عندما يجمع تحرير موارد أو سلوكاً متكرراً."
+        }
+      ],
+      "solution": "اجمع اختبار حالة الإغلاق مع اختبار محتوى التقرير في حالات النجاح والفشل.",
+      "question": "متى يصبح wrapper لمدير السياق مناسباً؟",
+      "answer": "عند وجود إعداد أو تحرير مورد خاص تتكرر حاجته عبر عدة مواقع."
+    },
+    {
+      "id": "file-json",
+      "stage": "01-python",
+      "url": "curriculum/01-python/file-json.html",
+      "title": "Files & JSON Contracts",
+      "objective": "اقرأ ملف JSON بترميز معروف وميّز فشل القراءة عن فشل البيانات.",
+      "concept": "JSON صيغة لتبادل البيانات بين الأنظمة. تفتح with مورداً ضمن نطاق وتضمن استدعاء آلية إغلاقه عند الخروج. تحدد encoding قاعدة تحويل البايتات إلى نص حتى لا تعتمد على إعدادات النظام المحلي.",
+      "use": "تستورد أداة فواتير إعدادات التصدير من فريق محاسبة. إذا غاب الملف يحتاج المشغّل إلى معالجة مختلفة عن حالة وجود ملف صالح تركيبياً يحمل اسم عملة فارغاً.",
+      "practice": "استخدم pathlib لإنشاء المسار وjson.load لتحويل النص إلى قيمة Python. تحقّق من نوع الجذر قبل أخذ المفاتيح. في التطبيق الحقيقي اعرض أسماء الحقول المعيبة عبر رسالة دون طباعة إعدادات قد تتضمن معلومات خاصة.",
+      "reference": "https://docs.python.org/3/tutorial/inputoutput.html",
+      "command": "python3 example.py",
+      "output": "EUR",
+      "code": "import json\nfrom pathlib import Path\nfrom tempfile import TemporaryDirectory\n\ndef currency_from(path: Path) -> str:\n    with path.open(encoding=\"utf-8\") as source:\n        payload = json.load(source)\n    if not isinstance(payload, dict) or payload.get(\"currency\") not in (\"EUR\", \"USD\"):\n        raise ValueError(\"Unsupported currency\")\n    return payload[\"currency\"]\n\nwith TemporaryDirectory() as directory:\n    path = Path(directory) / \"settings.json\"\n    path.write_text('{\"currency\":\"EUR\"}', encoding=\"utf-8\")\n    print(currency_from(path))\n",
+      "example": "examples/file-json/example.py",
+      "prerequisites": [
+        "python-context-manager"
+      ],
+      "exercises": [
+        {
+          "id": "file-json-1",
+          "prompt": "استبدل قيمة العملة بـ USD وتوقع USD."
+        },
+        {
+          "id": "file-json-2",
+          "prompt": "اكتب JSON بجذر قائمة وتوقع ValueError."
+        },
+        {
+          "id": "file-json-3",
+          "prompt": "اختبر ملفاً غائباً وJSON غير مكتمل وعملة غير مدعومة كل حالة على حدة."
+        }
+      ],
+      "mistake": "JSONDecodeError يعني أن المفسّر قرأ الملف لكن تركيب JSON غير صالح. افحص سطر الخطأ ورقمه ثم أصلح الملف. إذا انتقلت إلى ValueError من القيد فقد نجح التحليل وظل عقد المحتوى غير صحيح.",
+      "comparison": "قراءة النص ثم استعمال الحقول بلا تحقق قد تؤدي إلى KeyError أو قيم غير صالحة. with يحمي عمر الملف، وضبط الترميز والجذر والقيم يجعل عقد الإعدادات قابلاً للتشخيص.",
+      "solutions": [
+        "استبدل قيمة العملة بـ USD مع الحفاظ على الجذر كقاموس. تحقق من currency_from(path) == \"USD\".",
+        "اكتب [\"EUR\"] ملفاً ثم توقع ValueError برسالة Unsupported currency لأن الجذر ليس قاموساً.",
+        "اختبر مساراً غير موجود لالتقاط FileNotFoundError، ونصاً بعلامة إغلاق غائبة لـ JSONDecodeError، وكائناً فيه GBP لـ ValueError."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يحدد encoding=\"utf-8\"؟",
+          "good": "كيفية تحويل بايتات الملف إلى نص",
+          "wrong": [
+            "العملة المسموحة",
+            "اسم الملف"
+          ],
+          "explanation": "الترميز يحدد قراءة النص، وتتحقق الدالة بعد ذلك من currency. Path يحدد مسار الملف."
+        },
+        {
+          "label": "ما المتوقع عند غياب ملف الإعدادات؟",
+          "good": "FileNotFoundError",
+          "wrong": [
+            "JSONDecodeError دائماً",
+            "اختيار EUR تلقائياً"
+          ],
+          "explanation": "تفشل مرحلة الفتح قبل التحليل. لا يوجد fallback للعملة في هذا العقد."
+        },
+        {
+          "label": "لماذا تفحص نوع الجذر؟",
+          "good": "JSON يدعم قيماً غير القواميس",
+          "wrong": [
+            "لأن كل JSON سلسلة فارغة",
+            "كي تختار encoding بعد القراءة"
+          ],
+          "explanation": "الكائنات والقوائم وغيرها صالحة تركيبياً. المثال يحتاج قاموساً يملك مفتاح currency."
+        }
+      ],
+      "solution": "استعمل FileNotFoundError للغياب وjson.JSONDecodeError للنص المعطوب وValueError عند مخالفة عقد العملة.",
+      "question": "لماذا يحدد البرنامج encoding عند قراءة ملف إعدادات؟",
+      "answer": "حتى تتوافق عملية فك ترميز الملف بين الأنظمة المختلفة."
+    },
+    {
+      "id": "python-iterator-protocol",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-iterator-protocol.html",
+      "title": "Iterables, Iterators & Exhaustion",
+      "objective": "ميّز وعاءً قابلاً للتكرار عن مؤشر استُهلك حتى نهايته.",
+      "concept": "Iterable شيء يستطيع توفير Iterator بواسطة iter. يستعمل next المؤشر للحصول على العنصر التالي أو يرفع StopIteration عندما ينتهي. تعالج for هذا التوقف آلياً. بعض الكائنات مثل القائمة تنتج مؤشراً جديداً عند كل iter، بينما يعيد المؤشر نفسه عند iter ولا يبدأ من جديد.",
+      "use": "دالة معالجة فواتير تقرأ السجلات من مجرى. أخذ العنصر الأول للمعاينة يغيّر موضع القراءة. إذا احتاج التطبيق أن يطبع كل السجلات بعد المعاينة، فعليه إعادة أول عنصر للمجرى أو فتح مصدر جديد حسب العقد.",
+      "practice": "أنشئ مؤشراً فوق قائمة ثابتة. افصل المعاينة باستخدام next عن بقية العناصر عند المرور مرة أخرى. بعد استنفاد المؤشر استعمل next مع قيمة افتراضية للدلالة على الغياب. اختبر أيضاً مؤشراً جديداً من القائمة لتثبت أن القائمة نفسها لم تتغير.",
+      "reference": "https://docs.python.org/3/tutorial/classes.html#iterators",
+      "command": "python3 example.py",
+      "output": "A-1 ['A-2', 'A-3'] exhausted",
+      "code": "if __name__ == \"__main__\":\n    invoices = [\"A-1\", \"A-2\", \"A-3\"]\n    iterator = iter(invoices)\n    first = next(iterator)\n    remaining = list(iterator)\n    marker = next(iterator, \"exhausted\")\n    assert iter(iterator) is iterator\n    assert list(iter(invoices)) == invoices\n    print(first, remaining, marker)\n",
+      "example": "examples/python-iterator-protocol/example.py",
+      "prerequisites": [
+        "file-json"
+      ],
+      "exercises": [
+        {
+          "id": "python-iterator-protocol-1",
+          "prompt": "أنشئ مؤشراً فوق عنصر واحد وافحص end عند محاولة القراءة الثانية."
+        },
+        {
+          "id": "python-iterator-protocol-2",
+          "prompt": "اقرأ أول سجل باستخدام next ثم تحقق من أن list من المؤشر تبدأ بالثاني."
+        },
+        {
+          "id": "python-iterator-protocol-3",
+          "prompt": "اشرح بالاختبار كيف تستطيع إعادة المرور باستخدام iter على القائمة بينما لا تستطيع باستعمال المؤشر المستنفد."
+        }
+      ],
+      "mistake": "إذا ظهرت قائمة فارغة عند القراءة الثانية، افحص ما إذا قمت مسبقاً بـ list على المؤشر أو استهلكته في for. أنشئ مؤشراً جديداً من المصدر القابل للإعادة إن كان ذلك جزءاً من العقد.",
+      "comparison": "نسخ كل البيانات إلى قائمة يبسّط إعادة القراءة لكنه يزيد الذاكرة. المجرى يتيح استهلاكاً واحداً. وثّق لمن تعطي ملكية المؤشر أو افتح المصدر مرة أخرى حين يفيد.",
+      "solutions": [
+        "استعمل rows=iter([\"A-1\"]) وتحقق من next(rows) ثم next(rows,\"end\") يساوي end.",
+        "طبّق next قبل list، وافحص أن أول عنصر في list أصبح A-2 وأن A-1 بقي في invoices.",
+        "أنشئ list(iterator) مرتين وقارن الثانية بقائمة فارغة. أنشئ list(iter(invoices)) وتحقق من رجوع السجلات كلها."
+      ],
+      "quiz": [
+        {
+          "label": "متى يرفع next الاستثناء StopIteration؟",
+          "good": "عند استنفاد المؤشر دون قيمة افتراضية",
+          "wrong": [
+            "عند أول سجل صحيح",
+            "عند وجود def في البرنامج"
+          ],
+          "explanation": "الاستثناء إشارة انتهاء. إذا أعطيت next قيمة افتراضية يعيدها عند الانتهاء بدلاً من رفعه."
+        },
+        {
+          "label": "هل iter(iterator) يعيد المؤشر إلى البداية؟",
+          "good": "يبقى نفس المؤشر في المثال",
+          "wrong": [
+            "نعم دائماً",
+            "يحذف العنصر الحالي من القائمة الأصلية"
+          ],
+          "explanation": "Iterator يعيد نفسه. الاستهلاك يغيّر موضعه ولا يمحو عنصر المصدر."
+        },
+        {
+          "label": "ما مصدر المؤشر الجديد في المختبر؟",
+          "good": "القائمة invoices",
+          "wrong": [
+            "نتيجة exhausted",
+            "رمز الاستثناء"
+          ],
+          "explanation": "القائمة كائن iterable يستطيع إنشاء مؤشر جديد. علامة الانتهاء والاستثناء لا يحملان السجلات."
+        }
+      ],
+      "solution": "افحص المؤشر ومصدره كلّاً على حدة دون تعديل القائمة.",
+      "question": "لماذا تختفي القيمة المعروضة بالمعاينة من بقية المجرى؟",
+      "answer": "استدعاء next يحرّك المؤشر إلى الموضع التالي بعد تسليم العنصر الحالي."
+    },
+    {
+      "id": "python-generator-streams",
+      "stage": "01-python",
+      "url": "curriculum/01-python/python-generator-streams.html",
+      "title": "Generators & Lazy Record Pipelines",
+      "objective": "عالِج سجلات على دفعات تطلب فيها الجهة المستهلكة ما تحتاجه فقط.",
+      "concept": "Generator ينشأ من دالة تستخدم yield. يستأنف التنفيذ عند كل طلب لقيمة جديدة ويحتفظ بموضعه وقيمه المحلية بين المحاولات. استخدام قائمة مبنية كلها قبل المعالجة يزيد الذاكرة، بينما يمكن للمولد أن يمرر دفعة بعد دفعة. الجهة المستهلكة تحدد متى تحتاج لقيمة أخرى.",
+      "use": "يستورد فريق المحاسبة جهازاً يصدر آلاف أكواد الفواتير. يقسم التطبيق المعرفات إلى دفعات مناسبة لطبقة التخزين. قد يتوقف المستهلك بعد أول دفعة إذا ظهرت مشكلة، لذلك يجب ألا يطلب المولد السجلات الباقية قبل الحاجة لها.",
+      "practice": "استعمل islice لاستهلاك عدد معلوم في كل مرة. اختبر دفعة أخيرة أصغر من الحد وقائمة فارغة. إذا امتلك المولد اتصالاً أو ملفاً، يجب أن يحدد العقد من يغلق المورد عند التوقف المبكر. مختبر الدفعات هنا يستقبل iterator جاهزاً ولا يملك المورد.",
+      "reference": "https://docs.python.org/3/tutorial/classes.html#generators",
+      "command": "python3 example.py",
+      "output": "[('A', 'B'), ('C',)]",
+      "code": "from itertools import islice\nfrom typing import Iterable, Iterator\n\ndef batches(rows: Iterable[str], size: int) -> Iterator[tuple[str, ...]]:\n    if size < 1:\n        raise ValueError(\"Batch size must be positive\")\n    source = iter(rows)\n    while True:\n        batch = tuple(islice(source, size))\n        if not batch:\n            return\n        yield batch\n\nif __name__ == \"__main__\":\n    consumed = []\n    def records():\n        for value in (\"A\", \"B\", \"C\"):\n            consumed.append(value)\n            yield value\n\n    stream = batches(records(), 2)\n    assert consumed == []\n    first = next(stream)\n    assert consumed == [\"A\", \"B\"]\n    print([first, *stream])\n",
+      "example": "examples/python-generator-streams/example.py",
+      "prerequisites": [
+        "python-iterator-protocol"
+      ],
+      "exercises": [
+        {
+          "id": "python-generator-streams-1",
+          "prompt": "قسّم ثلاثة معرفات بحجم 2 وتأكد من دفعة طولها 2 ودفعة طولها 1."
+        },
+        {
+          "id": "python-generator-streams-2",
+          "prompt": "مرّر مصدراً فارغاً وتحقق من غياب الدفعات."
+        },
+        {
+          "id": "python-generator-streams-3",
+          "prompt": "افحص عداد المستهلك قبل next وبعدها مع حجم 1. اختبر ValueError عند استهلاك مولد بحجم صفر."
+        }
+      ],
+      "mistake": "قد يمر اختبـار إنشاء المولد بحجم غير صالح بسبب التنفيذ الكسول. استهلك المولد باستخدام next أو list لكي يعمل التحقق فعلاً.",
+      "comparison": "تقسيم قائمة مكتملة يتطلب تحميل جميع السجلات. أخذ دفعة من iterator يمكّن إجراءاً كسولاً. على المستهلك تنسيق الإغلاق إذا كان المصدر مورداً مستمراً.",
+      "solutions": [
+        "استعمل list(batches([\"A\",\"B\",\"C\"],2)) وتوقع [(\"A\",\"B\"),(\"C\",)].",
+        "استعمل list(batches([],2)) وتوقع [] دون دفعة فارغة.",
+        "استعمل مصدر يسجل النداءات وحجم 1. افحص العداد قبل next وبعد أول دفعة، واستعمل list(batches([\"A\"],0)) داخل اختبار ValueError."
+      ],
+      "quiz": [
+        {
+          "label": "متى يستهلك المختبر أول سجل؟",
+          "good": "عند طلب أول دفعة",
+          "wrong": [
+            "عند مجرد تعريف batches",
+            "عند استدعاء iter على القائمة دائماً"
+          ],
+          "explanation": "دالة المولد تبدأ عملها عند الاستهلاك. إنشاء المؤشر من القائمة لا يقرأ كل عناصرها."
+        },
+        {
+          "label": "ما نتيجة مصدر من ثلاثة عناصر بحجم دفعة 2؟",
+          "good": "دفعتان بطول 2 و1",
+          "wrong": [
+            "دفعتان بطول 2 و2",
+            "دفعة فارغة فقط"
+          ],
+          "explanation": "islice يستهلك حتى حد الدفعة ثم يعيد الباقي الأصغر. الدفعة الفارغة تُنهي الحلقة."
+        },
+        {
+          "label": "هل يرفع استدعاء batches([],0) الخطأ فوراً؟",
+          "good": "يُنفذ التحقق عند استهلاك المولد",
+          "wrong": [
+            "يرفعه قبل إنشاء أي مولد",
+            "يطبّع صفر إلى واحد تلقائياً"
+          ],
+          "explanation": "جسم دالة المولد مؤجل حتى next، والتحقق يرفض صفر عند بدء التنفيذ."
+        }
+      ],
+      "solution": "اعزل الاختبارات التي تتحقق من القيم عن تلك التي تراقب متى جرى الاستهلاك.",
+      "question": "لماذا يصلح yield للدفعات الكبيرة؟",
+      "answer": "يتيح تمرير الدفعة الحالية دون نسخ كل السجلات إلى الذاكرة أولاً."
+    },
+    {
       "id": "dataclasses",
       "stage": "01-python",
       "url": "curriculum/01-python/dataclasses.html",
@@ -499,7 +1048,7 @@
       "code": "from dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass InvoiceItem:\n    quantity: int\n    unit_cents: int\n\n    def __post_init__(self) -> None:\n        if self.quantity < 1 or self.unit_cents < 0:\n            raise ValueError(\"Invalid invoice item\")\n\n    @property\n    def total_cents(self) -> int:\n        return self.quantity * self.unit_cents\n\nif __name__ == \"__main__\":\n    assert InvoiceItem(1, 0).total_cents == 0\n    try:\n        InvoiceItem(0, 100)\n    except ValueError:\n        pass\n    else:\n        raise AssertionError(\"Zero quantity accepted\")\n    print(InvoiceItem(3, 250).total_cents)\n",
       "example": "examples/dataclasses/example.py",
       "prerequisites": [
-        "type-contracts"
+        "python-generator-streams"
       ],
       "exercises": [
         {

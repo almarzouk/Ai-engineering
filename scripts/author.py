@@ -63,11 +63,18 @@ for block in (chapters / 'core.txt').read_text().strip().split('\n---\n'):
     (ROOT / example).parent.mkdir(parents=True, exist_ok=True)
     (ROOT / example).write_text(code, encoding='utf-8')
     requirements = f'examples/{slug}/requirements.txt'
+    companion_files = sorted(
+        path.relative_to(ROOT / 'examples' / slug).as_posix()
+        for path in (ROOT / 'examples' / slug).glob('*/*.py')
+    )
     lessons.append({
         'id': slug, 'stage': stage_id, 'url': url, 'title': title,
         'objective': objective, 'concept': concept, 'use': use, 'practice': practice,
         'reference': reference, 'command': command, 'output': output, 'code': code,
         'example': example,
+        **({'companion_files': [
+            {'path': f'examples/{slug}/{file}', 'label': file} for file in companion_files
+        ]} if companion_files else {}),
         **({'required_env': 'ACADEMY_PGVECTOR_DSN'} if slug == 'pgvector-scoped-search' else {}),
         **({'requirements': requirements} if (ROOT / requirements).is_file() else {}),
         'prerequisites': [earlier] if earlier else [],
