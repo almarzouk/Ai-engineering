@@ -1450,6 +1450,76 @@ if __name__ == "__main__":
     ]}
     print(parse_result(raw)["category"])
 ---
+03|llm-function-call-protocol|LLM Engineering|Responses Function Calls & Call ID Correlation|أعد نتيجة الأداة بمعرف الاستدعاء الذي أنشأه النموذج، مع الحفاظ على ترتيب المحادثة.|https://developers.openai.com/api/docs/guides/function-calling
+تعرض Responses API اقتراح الأداة ضمن عنصر function_call يحمل الاسم وarguments ومعرف call_id. تنفذ طبقة التطبيق الأداة بعد فحصها، ثم تضيف function_call_output للمعرف نفسه. يربط المعرف النتيجة باقتراحها حتى عندما تتشابه أسماء الأدوات أو تأتي أكثر من نتيجة في نفس الجولة.
+يسأل موظف الدعم عن حالتي طلبين. قد يقترح النموذج الوظيفة نفسها مرتين بمعاملين مختلفين. إذا جمعت التطبيق النتائج حسب اسم الأداة سيكتب الرد الثاني فوق الأول. يساعد call_id على الاحتفاظ بنتيجة مستقلة لكل اقتراح معروف.
+استعمل عنصري رد اصطناعيين. احتفظ بعناصر الاستجابة، ثم أضف نتيجة الأداة باستخدام call_id من كل عنصر. العقد القصير يقبل أداة قراءة معلنة فقط ومنفذاً محلياً، وتحتاج خدمة كاملة إلى تحقق مخطط المعاملات والصلاحيات قبل الإرسال للخدمة الخلفية.
+python3 example.py|call_1 ready call_2 pending
+import json
+
+def continue_input(prior, output, statuses):
+    calls = [item for item in output if item["type"] == "function_call"]
+    identifiers = [item["call_id"] for item in calls]
+    if len(set(identifiers)) != len(identifiers):
+        raise ValueError("Duplicate call_id")
+    results = []
+    for item in calls:
+        if item["name"] != "order_status":
+            raise ValueError("Unsupported tool")
+        order = json.loads(item["arguments"])["order_id"]
+        results.append({
+            "type": "function_call_output", "call_id": item["call_id"],
+            "output": statuses.get(order, "unavailable"),
+        })
+    return [*prior, *output, *results]
+
+if __name__ == "__main__":
+    calls = [
+        {"type": "function_call", "name": "order_status", "call_id": "call_1", "arguments": '{"order_id":"A"}'},
+        {"type": "function_call", "name": "order_status", "call_id": "call_2", "arguments": '{"order_id":"B"}'},
+    ]
+    *_, first, second = continue_input([], calls, {"A": "ready", "B": "pending"})
+    try:
+        continue_input([], [calls[0], calls[0]], {})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Duplicate call accepted")
+    print(first["call_id"], first["output"], second["call_id"], second["output"])
+---
+03|llm-tool-result-contract|LLM Engineering|Validate Tool Results Before Model Continuation|افحص ناتج خدمة الأداة واستبعد الحقول الداخلية قبل إعادته إلى النموذج.|https://docs.pydantic.dev/latest/concepts/strict_mode/
+تأتي نتيجة الأداة من مصدر تطبيق أو API، وقد تتغير بنيتها مع إصدار الخدمة أو خطأ جزئي. Validate Tool Results يعني التحقق من القيم وإعادة تشكيلها وفق الحد الأدنى المطلوب للمحادثة. لا يكفي أن يكون السجل قابلاً للتحويل إلى JSON إذا احتوى خصائص تشغيل لا يحتاجها النموذج.
+تجلب أداة الدعم حالة شحنة من مخزن داخلي. يتضمن الصف تفاصيل الفحص ومعرّف المشغل، لكن المساعد يحتاج رقماً للحالة فقط. يتحقق التطبيق من أن الرقم يطابق الطلب وأن الحالة ضمن القيم المعتمدة قبل كتابة النتيجة.
+عرّف عقد إخراج Pydantic صارماً لحقلي order_id وstatus. خذ الحقلين صراحة من الناتج الخام، وفشل إذا خالف المعرف أو النوع. اختبر وجود بيانات تشغيل إضافية وتأكد من عدم عبورها إلى JSON النهائي.
+python3 example.py|{"order_id":"A","status":"ready"}
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+class ToolResult(BaseModel):
+    model_config = ConfigDict(strict=True)
+    order_id: str
+    status: Literal["ready", "pending", "unavailable"]
+
+def public_result(order_id: str, raw: dict) -> str:
+    result = ToolResult.model_validate({
+        "order_id": raw.get("order_id"), "status": raw.get("status"),
+    })
+    if result.order_id != order_id:
+        raise ValueError("Unexpected order identifier")
+    return result.model_dump_json()
+
+if __name__ == "__main__":
+    value = public_result("A", {"order_id": "A", "status": "ready", "internal_notes": "private"})
+    assert "private" not in value
+    try:
+        public_result("A", {"order_id": "B", "status": "ready"})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Unexpected order accepted")
+    print(value)
+---
 04|invoice-csv|Document Processing|Invoice CSV Normalization|حوّل صفوف الفواتير إلى مخطط داخلي مع وحدة صريحة للمبلغ.|https://docs.python.org/3/library/csv.html
 Normalization توحيد شكل البيانات كي تتوقع الخطوات اللاحقة أسماء الحقول ووحداتها. قيمة 12,50 في ملف ألماني تحتوي فاصلة عشرية، بينما الفاصلة في بعض الملفات فاصل للحقول.
 في المحاسبة يجب أن يؤدي إدخال صف معيب إلى مراجعة واضحة مع رقم الصف. سجّل اسم المصدر مع النتيجة في تشغيل متعدد الملفات كي تتمكن من الرجوع إلى الأصل دون تخمين.

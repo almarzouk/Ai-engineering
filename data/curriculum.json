@@ -3822,6 +3822,149 @@
       "answer": "لأن الرد قد يبدأ بعنصر آخر، واستخراج نتيجة النص يعتمد على نوع العنصر والجزء."
     },
     {
+      "id": "llm-function-call-protocol",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/llm-function-call-protocol.html",
+      "title": "Responses Function Calls & Call ID Correlation",
+      "objective": "أعد نتيجة الأداة بمعرف الاستدعاء الذي أنشأه النموذج، مع الحفاظ على ترتيب المحادثة.",
+      "concept": "تعرض Responses API اقتراح الأداة ضمن عنصر function_call يحمل الاسم وarguments ومعرف call_id. تنفذ طبقة التطبيق الأداة بعد فحصها، ثم تضيف function_call_output للمعرف نفسه. يربط المعرف النتيجة باقتراحها حتى عندما تتشابه أسماء الأدوات أو تأتي أكثر من نتيجة في نفس الجولة.",
+      "use": "يسأل موظف الدعم عن حالتي طلبين. قد يقترح النموذج الوظيفة نفسها مرتين بمعاملين مختلفين. إذا جمعت التطبيق النتائج حسب اسم الأداة سيكتب الرد الثاني فوق الأول. يساعد call_id على الاحتفاظ بنتيجة مستقلة لكل اقتراح معروف.",
+      "practice": "استعمل عنصري رد اصطناعيين. احتفظ بعناصر الاستجابة، ثم أضف نتيجة الأداة باستخدام call_id من كل عنصر. العقد القصير يقبل أداة قراءة معلنة فقط ومنفذاً محلياً، وتحتاج خدمة كاملة إلى تحقق مخطط المعاملات والصلاحيات قبل الإرسال للخدمة الخلفية.",
+      "reference": "https://developers.openai.com/api/docs/guides/function-calling",
+      "command": "python3 example.py",
+      "output": "call_1 ready call_2 pending",
+      "code": "import json\n\ndef continue_input(prior, output, statuses):\n    calls = [item for item in output if item[\"type\"] == \"function_call\"]\n    identifiers = [item[\"call_id\"] for item in calls]\n    if len(set(identifiers)) != len(identifiers):\n        raise ValueError(\"Duplicate call_id\")\n    results = []\n    for item in calls:\n        if item[\"name\"] != \"order_status\":\n            raise ValueError(\"Unsupported tool\")\n        order = json.loads(item[\"arguments\"])[\"order_id\"]\n        results.append({\n            \"type\": \"function_call_output\", \"call_id\": item[\"call_id\"],\n            \"output\": statuses.get(order, \"unavailable\"),\n        })\n    return [*prior, *output, *results]\n\nif __name__ == \"__main__\":\n    calls = [\n        {\"type\": \"function_call\", \"name\": \"order_status\", \"call_id\": \"call_1\", \"arguments\": '{\"order_id\":\"A\"}'},\n        {\"type\": \"function_call\", \"name\": \"order_status\", \"call_id\": \"call_2\", \"arguments\": '{\"order_id\":\"B\"}'},\n    ]\n    *_, first, second = continue_input([], calls, {\"A\": \"ready\", \"B\": \"pending\"})\n    try:\n        continue_input([], [calls[0], calls[0]], {})\n    except ValueError:\n        pass\n    else:\n        raise AssertionError(\"Duplicate call accepted\")\n    print(first[\"call_id\"], first[\"output\"], second[\"call_id\"], second[\"output\"])\n",
+      "example": "examples/llm-function-call-protocol/example.py",
+      "prerequisites": [
+        "llm-responses-contract"
+      ],
+      "exercises": [
+        {
+          "id": "llm-function-call-protocol-1",
+          "prompt": "شغّل استدعاءين من نفس الأداة وتحقق من معرفين ونتيجتين."
+        },
+        {
+          "id": "llm-function-call-protocol-2",
+          "prompt": "بدّل معامل B إلى قيمة لا يعرفها المخزن وتوقع unavailable لمعرف call_2."
+        },
+        {
+          "id": "llm-function-call-protocol-3",
+          "prompt": "كرّر call_id الأول في العنصر الثاني وتأكد من الرفض، ثم أضف اسماً غير مسموح للأداة واختبره."
+        }
+      ],
+      "mistake": "عند رفض طلب المتابعة بسبب معرّف نتيجة، قارن call_id المرسل بمعرف العنصر الأصلي. لا تحسبه من اسم الأداة ولا تستبدله بمعرف السجل.",
+      "comparison": "نتيجة واحدة تحت اسم الوظيفة تفقد النتائج المتكررة. إرفاق كل نتيجة بمعرف استدعائها يربط الرد الصحيح. اختبار التصادم يمنع قبول جولة غامضة.",
+      "solutions": [
+        "شغّل المثال وتحقق من call_1 ready ثم call_2 pending.",
+        "بدّل arguments الثاني إلى '{\"order_id\":\"Z\"}' وتوقع call_2 unavailable دون تغيير نتيجة الأول.",
+        "استعمل call_id=\"call_1\" في العنصر الثاني وتوقع ValueError. بعد إعادة المعرف الصحيح بدّل name إلى اسم خارج القائمة وتوقع خطأ الأداة غير المدعومة."
+      ],
+      "quiz": [
+        {
+          "label": "أي عنصر يربط ناتج الأداة باقتراحها؟",
+          "good": "call_id",
+          "wrong": [
+            "اسم الطلب التجاري",
+            "طول قائمة النتائج"
+          ],
+          "explanation": "المعرّف يأتي من الاقتراح نفسه ويُحفظ في الاستجابة. الاسم قد يتكرر والطول لا يحدد الانتماء."
+        },
+        {
+          "label": "ما الذي يجب الاحتفاظ به عند إرسال المتابعة في هذا المثال؟",
+          "good": "إدخال المحادثة السابق وعناصر الاقتراح والنتائج",
+          "wrong": [
+            "نص النتيجة وحده",
+            "آخر اسم أداة فقط"
+          ],
+          "explanation": "المثال يضم السياق السابق والاقتراحات ثم الردود كي تتمكن الواجهة من الربط."
+        },
+        {
+          "label": "هل يضمن وجود call_id صالح أن الوسائط موثوقة؟",
+          "good": "تحتاج الوسائط والصلاحيات فحصاً مستقلاً",
+          "wrong": [
+            "نعم دائماً",
+            "يعني أن الأداة نفذت مرة في القاعدة"
+          ],
+          "explanation": "المعرف للتتبع. صلاحية الوسائط وكفاءة التنفيذ والتفويض عقود أخرى."
+        }
+      ],
+      "solution": "تأكد من بقاء عناصر الاقتراح الأصلية وإرفاق نتائجها بمعرفاتها.",
+      "question": "لماذا تستعمل call_id بدلاً من اسم الوظيفة؟",
+      "answer": "قد يظهر اسم الوظيفة مرات متعددة، بينما يحدد call_id اقتراحاً واحداً في الجولة."
+    },
+    {
+      "id": "llm-tool-result-contract",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/llm-tool-result-contract.html",
+      "title": "Validate Tool Results Before Model Continuation",
+      "objective": "افحص ناتج خدمة الأداة واستبعد الحقول الداخلية قبل إعادته إلى النموذج.",
+      "concept": "تأتي نتيجة الأداة من مصدر تطبيق أو API، وقد تتغير بنيتها مع إصدار الخدمة أو خطأ جزئي. Validate Tool Results يعني التحقق من القيم وإعادة تشكيلها وفق الحد الأدنى المطلوب للمحادثة. لا يكفي أن يكون السجل قابلاً للتحويل إلى JSON إذا احتوى خصائص تشغيل لا يحتاجها النموذج.",
+      "use": "تجلب أداة الدعم حالة شحنة من مخزن داخلي. يتضمن الصف تفاصيل الفحص ومعرّف المشغل، لكن المساعد يحتاج رقماً للحالة فقط. يتحقق التطبيق من أن الرقم يطابق الطلب وأن الحالة ضمن القيم المعتمدة قبل كتابة النتيجة.",
+      "practice": "عرّف عقد إخراج Pydantic صارماً لحقلي order_id وstatus. خذ الحقلين صراحة من الناتج الخام، وفشل إذا خالف المعرف أو النوع. اختبر وجود بيانات تشغيل إضافية وتأكد من عدم عبورها إلى JSON النهائي.",
+      "reference": "https://docs.pydantic.dev/latest/concepts/strict_mode/",
+      "command": "python3 example.py",
+      "output": "{\"order_id\":\"A\",\"status\":\"ready\"}",
+      "code": "from typing import Literal\n\nfrom pydantic import BaseModel, ConfigDict\n\nclass ToolResult(BaseModel):\n    model_config = ConfigDict(strict=True)\n    order_id: str\n    status: Literal[\"ready\", \"pending\", \"unavailable\"]\n\ndef public_result(order_id: str, raw: dict) -> str:\n    result = ToolResult.model_validate({\n        \"order_id\": raw.get(\"order_id\"), \"status\": raw.get(\"status\"),\n    })\n    if result.order_id != order_id:\n        raise ValueError(\"Unexpected order identifier\")\n    return result.model_dump_json()\n\nif __name__ == \"__main__\":\n    value = public_result(\"A\", {\"order_id\": \"A\", \"status\": \"ready\", \"internal_notes\": \"private\"})\n    assert \"private\" not in value\n    try:\n        public_result(\"A\", {\"order_id\": \"B\", \"status\": \"ready\"})\n    except ValueError:\n        pass\n    else:\n        raise AssertionError(\"Unexpected order accepted\")\n    print(value)\n",
+      "example": "examples/llm-tool-result-contract/example.py",
+      "requirements": "examples/llm-tool-result-contract/requirements.txt",
+      "prerequisites": [
+        "llm-function-call-protocol"
+      ],
+      "exercises": [
+        {
+          "id": "llm-tool-result-contract-1",
+          "prompt": "تحقق من وجود order_id وstatus فقط في JSON الناتج."
+        },
+        {
+          "id": "llm-tool-result-contract-2",
+          "prompt": "استعمل status مجهولة وتوقع خطأ من التحقق الصارم."
+        },
+        {
+          "id": "llm-tool-result-contract-3",
+          "prompt": "أرسل معرفاً مختلفاً مع حالة صحيحة وأثبت رفضه قبل إرجاع أي JSON للمحادثة."
+        }
+      ],
+      "mistake": "إذا عاد معرف لا يطابق الطلب، افحص مخزن الأداة أو موضع اختيار الصف. قبول أول سجل سليم النوع قد يسرّب حالة مورد آخر.",
+      "comparison": "تحويل قاموس كامل إلى JSON يوسّع ما يرى النموذج. اختيار الحقول المعلنة ثم فحصها يثبت عقد الرد. مطابقة المعرف تقيّد القيمة بالمورد المطلوب.",
+      "solutions": [
+        "نفّذ public_result(\"A\", {\"order_id\":\"A\",\"status\":\"ready\",\"raw\":\"private\"}) وحلل الناتج. أكّد أن مفاتيحه هي order_id وstatus.",
+        "مرّر status=\"unknown\" وتوقع ValidationError قبل كتابة نتيجة.",
+        "استعمل order_id=\"B\" في المصدر مع طلب \"A\" وحالة \"ready\" وتوقع ValueError برسالة Unexpected order identifier."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يخرج من حقل internal_notes؟",
+          "good": "لا يُضم إلى نتيجة الأداة",
+          "wrong": [
+            "يخرج تحت اسم status",
+            "يُطبع في JSON دائماً"
+          ],
+          "explanation": "الدالة تختار حقلين قبل التحويل، لذلك لا يقرأ العقد المعلومة الداخلية."
+        },
+        {
+          "label": "هل يكفي نوع order_id=str لإثبات تطابقه؟",
+          "good": "يلزم فحص قيمته مقابل الطلب",
+          "wrong": [
+            "نعم",
+            "يعني أن كل الطلبات لها المعرف نفسه"
+          ],
+          "explanation": "نوع الحقل لا يحدد قيمته. المقارنة تتحقق من أنه دليل للمورد الذي طلبه المستدعي."
+        },
+        {
+          "label": "كيف يتعامل العقد مع status غير معلومة؟",
+          "good": "يرفضها عند التحقق",
+          "wrong": [
+            "يحوّلها إلى ready",
+            "يرسل النص الخام"
+          ],
+          "explanation": "Literal يحصر الحالة بالقيم المعلنة قبل التسلسل. تمرير حالة إضافية يحتاج تغيير عقد مدروس."
+        }
+      ],
+      "solution": "قارن مجموعة المفاتيح وحالات الرفض وعدم مرور البيانات الداخلية.",
+      "question": "لماذا تختار حقولاً صراحة ولا ترسل قاموس المصدر كله؟",
+      "answer": "لضمان أن حمولة الأداة تخدم طلب المستخدم دون كشف حقول تشغيل زائدة."
+    },
+    {
       "id": "invoice-csv",
       "stage": "04-invoice-csv",
       "url": "curriculum/04-invoice-csv/invoice-csv.html",
@@ -3836,7 +3979,7 @@
       "code": "import csv\nfrom decimal import Decimal\nfrom io import StringIO\n\nsource = StringIO(\"invoice;amount\\nA-7;12,50\\n\")\nrow = next(csv.DictReader(source, delimiter=\";\"))\namount = Decimal(row[\"amount\"].replace(\",\", \".\"))\ncents = amount * 100\nif not cents.is_finite() or cents != cents.to_integral_value():\n    raise ValueError(\"Expected whole cents\")\nprint(int(cents))\n",
       "example": "examples/invoice-csv/example.py",
       "prerequisites": [
-        "llm-responses-contract"
+        "llm-tool-result-contract"
       ],
       "exercises": [
         {
