@@ -3965,6 +3965,219 @@
       "answer": "لضمان أن حمولة الأداة تخدم طلب المستخدم دون كشف حقول تشغيل زائدة."
     },
     {
+      "id": "llm-stream-events",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/llm-stream-events.html",
+      "title": "SSE Framing & Incremental JSON Events",
+      "objective": "أعد تجميع أسطر data لكل حدث قبل محاولة تحليل JSON.",
+      "concept": "يرسل Server-Sent Events تدفقاً نصياً يتألف من رسائل تفصل بينها أسطر فارغة. قد يحتوي الحدث الواحد على أكثر من سطر data، وتجمع قيم الأسطر بفاصل سطر قبل التسليم. حدود دفعة الشبكة قد تقع في منتصف محرف أو سطر، لذلك يمرّر قارئ HTTP أسطراً كاملة إلى محلل الحدث في هذا المختبر.",
+      "use": "تعرض واجهة الدعم نصاً تدريجياً. حين يصل حدث عبر عدة أسطر، يفشل تحليل JSON إذا عالج التطبيق كل سطر منفرداً. تتجاهل العينة التعليقات وتحفظ الجزء الجاري حتى حد الرسالة، وتحتاج الخدمة الفعلية إلى حد لحجم الرسالة.",
+      "practice": "مرّر أسطر UTF-8 بعد فك الترميز، وأكّد أن الحدث لا يُسلّم عند نهاية تدفق بلا فاصل فارغ. تختص هذه العينة بأحداث JSON وحقول data؛ حالة إعادة الاتصال وevent ID تتطلب عقداً إضافياً.",
+      "reference": "https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream",
+      "command": "python3 example.py",
+      "output": "response.output_text.delta Hi",
+      "code": "import json\n\ndef json_events(lines):\n    data = []\n    for line in lines:\n        if not line:\n            if data:\n                yield json.loads(\"\\n\".join(data))\n                data.clear()\n            continue\n        field, _, value = line.partition(\":\")\n        if field == \"data\":\n            data.append(value[1:] if value.startswith(\" \") else value)\n\nif __name__ == \"__main__\":\n    lines = [\": keepalive\", 'data: {\"type\":\"response.output_text.delta\",',\n             'data: \"delta\":\"Hi\"}', \"\", 'data: {\"unfinished\":true}']\n    event, = json_events(lines)\n    print(event[\"type\"], event[\"delta\"])\n",
+      "example": "examples/llm-stream-events/example.py",
+      "prerequisites": [
+        "llm-tool-result-contract"
+      ],
+      "exercises": [
+        {
+          "id": "llm-stream-events-1",
+          "prompt": "شغّل المثال وتحقق من دمج أسطر data."
+        },
+        {
+          "id": "llm-stream-events-2",
+          "prompt": "أضف تعليقاً بين سطري data وتحقق من بقاء JSON صالحاً."
+        },
+        {
+          "id": "llm-stream-events-3",
+          "prompt": "أضف حدثاً كاملاً ثانياً ثم احذف فاصله الأخير. اختبر الفرق في عدد الأحداث المسلّمة."
+        }
+      ],
+      "mistake": "إذا ظهر JSONDecodeError عند وصول أول data فافحص هل الحدث يمتد على أسطر. انتظر فاصلاً فارغاً قبل التحليل.",
+      "comparison": "تحليل كل دفعة شبكة يخلط بين النقل والعقد. قارئ الأسطر يحل حدود الترميز، ومجمع الرسائل يحل حدود SSE. اضبط حجم الرسالة في الخدمة.",
+      "solutions": [
+        "استعمل lines كما هي وتوقع حدثاً واحداً بنوع delta.",
+        "أدرج \": comment\" بين سطري data وأكّد أن الحقل delta يبقى Hi.",
+        "أضف data ثانية وبعدها \"\" لتسلّم حدثاً آخر؛ احذف السطر الفارغ وافحص بقاء الأول وحده."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يفصل حدثين؟",
+          "good": "سطر فارغ",
+          "wrong": [
+            "كل دفعة TCP",
+            "فاصلة داخل JSON"
+          ],
+          "explanation": "حد الحدث جزء من صيغة SSE. دفعة النقل وفواصل JSON غير مرتبطة بهذا الحد."
+        },
+        {
+          "label": "كيف تجمع data المتعددة؟",
+          "good": "بفاصل سطر",
+          "wrong": [
+            "بحذف كل المسافات",
+            "بأخذ أول سطر فقط"
+          ],
+          "explanation": "يتضمن عقد SSE فاصل سطر بين قيم data. حذف البقية يكسر الرسائل الممتدة."
+        },
+        {
+          "label": "ماذا يفعل المحلل بالتعليق؟",
+          "good": "يتخطاه",
+          "wrong": [
+            "يحسبه كجزء من JSON",
+            "يقرؤه بوصفه منعاً للاتصال"
+          ],
+          "explanation": "التعليق لا يحمل data ويُتجاهل ضمن مختبر الحقول النصية."
+        }
+      ],
+      "solution": "قسّم الأسطر على حدود الحدث وأكّد أن EOF وحده لا يسلّم الحدث المبتور.",
+      "question": "لماذا تستعمل قارئ أسطر بدلاً من تحليل دفعات الشبكة؟",
+      "answer": "حدود دفعات النقل لا تطابق بالضرورة حدود الأسطر أو الرسائل."
+    },
+    {
+      "id": "llm-stream-completion",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/llm-stream-completion.html",
+      "title": "Streaming Terminal Events & Partial Output",
+      "objective": "ميّز النص المعروض مؤقتاً عن جواب مكتمل يصلح للحفظ.",
+      "concept": "ترسل Responses API أجزاء نص في أحداث output_text.delta. الوصول إلى نهاية الاتصال لا يثبت نجاح التوليد. يحتاج التطبيق إلى حدث اكتمال مثل response.completed، وعليه التعامل مع الإخفاق وعدم الاكتمال والانقطاع قبل النظر إلى الناتج كمكتمل.",
+      "use": "قد يرى مستخدم الدعم جزءاً من جواب عن الإرجاع قبل انقطاع الاتصال. يمكن عرض الجزء مع إشارة أنه غير مكتمل، بينما تسجل قاعدة المعرفة الإجابة عند نجاح التوليد فقط. بذلك لا تتحول جملة مبتورة إلى جواب معتمد في محادثة جديدة.",
+      "practice": "تجمع العينة الأجزاء وتعيد حالة المقطع عند الاكتمال أو الانقطاع. تعامل مع response.failed وresponse.incomplete بوصفهما نتيجتين غير مكتملتين. اختبر تدفقاً ينتهي بلا حدث نهائي قبل توصيل واجهة العرض.",
+      "reference": "https://developers.openai.com/api/docs/guides/streaming-responses",
+      "command": "python3 example.py",
+      "output": "completed incomplete",
+      "code": "def collect(events):\n    pieces = []\n    for event in events:\n        kind = event[\"type\"]\n        if kind == \"response.output_text.delta\":\n            pieces.append(event[\"delta\"])\n        elif kind == \"response.completed\":\n            return \"completed\", \"\".join(pieces)\n        elif kind in {\"response.failed\", \"response.incomplete\", \"error\"}:\n            break\n    return \"incomplete\", \"\".join(pieces)\n\nif __name__ == \"__main__\":\n    delta = {\"type\": \"response.output_text.delta\", \"delta\": \"Keep the receipt\"}\n    full = collect([delta, {\"type\": \"response.completed\"}])\n    partial = collect([delta])\n    assert full[1] == partial[1] and full[0] != partial[0]\n    print(full[0], partial[0])\n",
+      "example": "examples/llm-stream-completion/example.py",
+      "prerequisites": [
+        "llm-stream-events"
+      ],
+      "exercises": [
+        {
+          "id": "llm-stream-completion-1",
+          "prompt": "أرسل حدثي delta ثم completed وتحقق من النص المجمّع."
+        },
+        {
+          "id": "llm-stream-completion-2",
+          "prompt": "احذف completed وراقب تغير الحالة وبقاء الجزء المعروض."
+        },
+        {
+          "id": "llm-stream-completion-3",
+          "prompt": "استعمل response.failed بعد أول جزء وتحقق من رفض حفظه جواباً مكتملاً."
+        }
+      ],
+      "mistake": "إذا حُفظ رد مبتور بعد EOF فافحص هل عامل التطبيق نهاية الشبكة بوصفها نجاحاً. راقب الحدث النهائي بشكل صريح.",
+      "comparison": "عرض الأجزاء يسرّع التفاعل. تثبيت الرد المكتمل يحتاج حدث نهاية صالحاً، ويمكن حفظ حالة منفصلة للجزء المؤقت لغرض التشخيص.",
+      "solutions": [
+        "أرسل delta مرتين بنصين متجاورين ثم completed وتحقق من جمعهما بترتيبهما.",
+        "احذف completed وتوقع incomplete حتى مع وجود نص قابل للعرض.",
+        "ضع response.failed بعد delta وتوقع incomplete مع بقاء المقطع مؤقتاً، واختبر أن طبقة الحفظ لا تعتمد هذه الحالة."
+      ],
+      "quiz": [
+        {
+          "label": "هل EOF يثبت اكتمال النموذج؟",
+          "good": "لا بد من حدث اكتمال صالح",
+          "wrong": [
+            "نعم دائماً",
+            "نعم عند وجود أي حرف"
+          ],
+          "explanation": "قد ينقطع الاتصال بعد جزء من الرد. وجود النص لا يعلن اكتمال التوليد."
+        },
+        {
+          "label": "ماذا يحصل إذا استُقبل response.failed؟",
+          "good": "يبقى الناتج غير مكتمل",
+          "wrong": [
+            "يُعامل كنجاح",
+            "تحذف كل المحادثة تلقائياً"
+          ],
+          "explanation": "الفشل يوقف التعامل مع الرد كجواب معتمد. لا تحتاج الواجهة إلى حذف المحادثة."
+        },
+        {
+          "label": "لماذا تفصل النص عن الحالة؟",
+          "good": "قد يتطابق النص الظاهر في نتيجتين مختلفتي المصير",
+          "wrong": [
+            "لتغيير ترميز SSE",
+            "لزيادة حجم النافذة"
+          ],
+          "explanation": "يمكن أن يصل نفس الجزء قبل نجاح أو انقطاع. الحالة تحمي الحفظ والعرض."
+        }
+      ],
+      "solution": "افحص حالة النهاية بجانب النص في كل اختبار.",
+      "question": "متى يصبح المقطع قابلاً للحفظ كجواب مكتمل؟",
+      "answer": "عند استلام حدث الاكتمال وفحص شروط قبول التطبيق."
+    },
+    {
+      "id": "llm-paired-variant-evaluation",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/llm-paired-variant-evaluation.html",
+      "title": "Paired Model Variant Comparisons",
+      "objective": "قارن نسختين على نفس طلبات التقييم وحدد الحالات التي تحسنت أو تراجعت.",
+      "concept": "المقارنة المزدوجة Paired Comparison تثبت مجموعة الأسئلة وتقارن نتيجتي النسختين لكل معرف. حساب التحسن والتراجع على نحو منفصل يكشف اختلافات تخفيها الدقة الكلية، ويتيح الرجوع إلى الحالات التي تغير قرارها.",
+      "use": "قد يرفع قالب جديد جودة الرد على طلب إرجاع لكنه يخفض جودة الامتناع عن ادعاء غير موثق. إذا تحسنت حالة واحدة وتراجعت أخرى فقد يبقى المتوسط ثابتاً، وتظل حالات التراجع مهمة عند مراجعة تغيير نموذج.",
+      "practice": "تأكد من تطابق معرفات العينات قبل المقارنة. صنف الحالات إلى تحسن وتراجع أو بقاء. استخدم نفس الحكم المرجعي لكل نسخة، واعزل زمن الاستجابة عن معيار صحة المحتوى حتى يظهر أثر كل قرار.",
+      "reference": "https://developers.openai.com/api/docs/guides/evaluation-best-practices",
+      "command": "python3 example.py",
+      "output": "improved Q-1 regressed Q-2",
+      "code": "def changes(baseline, candidate):\n    if not baseline or baseline.keys() != candidate.keys():\n        raise ValueError(\"Both runs need the same nonempty case set\")\n    return {\n        \"improved\": sorted(key for key in baseline if not baseline[key] and candidate[key]),\n        \"regressed\": sorted(key for key in baseline if baseline[key] and not candidate[key]),\n    }\n\nif __name__ == \"__main__\":\n    old = {\"Q-1\": False, \"Q-2\": True, \"Q-3\": True}\n    new = {\"Q-1\": True, \"Q-2\": False, \"Q-3\": True}\n    result = changes(old, new)\n    assert sum(old.values()) == sum(new.values())\n    print(\"improved\", *result[\"improved\"], \"regressed\", *result[\"regressed\"])\n",
+      "example": "examples/llm-paired-variant-evaluation/example.py",
+      "prerequisites": [
+        "llm-stream-completion"
+      ],
+      "exercises": [
+        {
+          "id": "llm-paired-variant-evaluation-1",
+          "prompt": "شغّل المثال وتحقق من معرف تحسن وآخر تراجع."
+        },
+        {
+          "id": "llm-paired-variant-evaluation-2",
+          "prompt": "أضف حالة ثابتة وتحقق من غيابها في قائمتي التغيير."
+        },
+        {
+          "id": "llm-paired-variant-evaluation-3",
+          "prompt": "احذف سؤالاً من نسخة المرشح واختبر رفض المقارنة. أعده وجرّب نتيجة تراجع صريحة."
+        }
+      ],
+      "mistake": "إذا ظهرت مقارنة رغم اختلاف معرفات الحالات بين النسختين، افحص المدخل قبل جمع الدرجات. تقاطع المعرفات وحده قد يحذف إخفاقاً دون قصد.",
+      "comparison": "المجموع الكلي قد يخفي تبدل النتائج. قوائم التحسن والتراجع تحفظ الشواهد. تقييم الفئات المهمة يوضح إن كان التراجع مانع قبول.",
+      "solutions": [
+        "شغّل changes على معطيات العينة وتوقع Q-1 في improved وQ-2 في regressed.",
+        "أضف Q-4 بنتيجة True في النسختين وتحقق من غيابه في قائمتي الفرق.",
+        "احذف Q-3 من new وتوقع ValueError، ثم أعده بـ False وافحص ظهوره أيضاً في regressed."
+      ],
+      "quiz": [
+        {
+          "label": "ما شرط المقارنة؟",
+          "good": "نفس مجموعة المعرفات غير الفارغة",
+          "wrong": [
+            "نفس طول النصوص",
+            "نفس ترتيب المفاتيح فقط"
+          ],
+          "explanation": "الربط بالحالة يتطلب مجموعة متطابقة. طول النص والترتيب العرضي لا يكفيان."
+        },
+        {
+          "label": "هل يمكن أن يتغير جواب نسخة دون تغير متوسطها؟",
+          "good": "نعم عندما يعوض تحسن تراجعاً",
+          "wrong": [
+            "لا أبداً",
+            "فقط دون بيانات مرجعية"
+          ],
+          "explanation": "الحالات الفردية قد تتغير بطرق تتعادل في العدد الكلي."
+        },
+        {
+          "label": "ما استعمال قائمة regressed؟",
+          "good": "مراجعة الحالات التي كانت ناجحة ثم فشلت",
+          "wrong": [
+            "إخفاء الفروق عن المشغّل",
+            "حذف الأسئلة من التقييم"
+          ],
+          "explanation": "القائمة تساعد في فحص أثر التغيير على طلبات معروفة ودراسة صلاحية القبول."
+        }
+      ],
+      "solution": "ثبّت معرفات الحالات قبل حساب الفرق.",
+      "question": "لماذا تقارن الحالات فردياً مع بقاء نفس المتوسط؟",
+      "answer": "قد يخفي المتوسط الثابت تحسناً في نوع من الطلبات وتراجعاً في نوع آخر."
+    },
+    {
       "id": "invoice-csv",
       "stage": "04-invoice-csv",
       "url": "curriculum/04-invoice-csv/invoice-csv.html",
@@ -3979,7 +4192,7 @@
       "code": "import csv\nfrom decimal import Decimal\nfrom io import StringIO\n\nsource = StringIO(\"invoice;amount\\nA-7;12,50\\n\")\nrow = next(csv.DictReader(source, delimiter=\";\"))\namount = Decimal(row[\"amount\"].replace(\",\", \".\"))\ncents = amount * 100\nif not cents.is_finite() or cents != cents.to_integral_value():\n    raise ValueError(\"Expected whole cents\")\nprint(int(cents))\n",
       "example": "examples/invoice-csv/example.py",
       "prerequisites": [
-        "llm-tool-result-contract"
+        "llm-paired-variant-evaluation"
       ],
       "exercises": [
         {
@@ -7014,6 +7227,38 @@
       "sample": "datasets/document-management/fixtures.json",
       "command": "python3 -m uvicorn app:create_app --factory --app-dir projects/document-management-api --no-access-log",
       "test_command": "python3 -m unittest discover -s projects/document-management-api -v"
+    },
+    {
+      "id": "customer-support-assistant",
+      "title": "AI Customer Support Assistant",
+      "url": "projects/customer-support-assistant.html",
+      "description": "مختبر FastAPI لدعم العملاء يقرأ حالة طلب اصطناعي بأداة مقيّدة، ويمتنع عند غياب الدليل. يستعمل مخططاً محلياً للمرحلة الأولى.",
+      "milestones": [
+        {
+          "lesson": "llm-tool-result-contract",
+          "task": "تحقق من مدخل أداة قراءة حالة الطلب. جرّب معرفاً صالحاً ضمن حساب المختبر ثم معرفاً خارج النطاق.",
+          "files": [
+            {
+              "url": "projects/customer-support-assistant/README.md",
+              "label": "خطوات تشغيل المختبر"
+            },
+            {
+              "url": "projects/customer-support-assistant/requirements.txt",
+              "label": "تبعيات المشروع"
+            }
+          ],
+          "command": "python3 -m pip install -r projects/customer-support-assistant/requirements.txt"
+        },
+        {
+          "lesson": "llm-paired-variant-evaluation",
+          "task": "حقن مخططاً يقترح أداة غير مسموحة وتأكد من الامتناع. قارن حالة نجاح الطلب بالحالة التي يتغير فيها نطاق الحساب."
+        }
+      ],
+      "implementation": "projects/customer-support-assistant/app.py",
+      "tests": "projects/customer-support-assistant/test_app.py",
+      "sample": "datasets/customer-support/fixtures.json",
+      "command": "python3 -m uvicorn app:create_app --factory --app-dir projects/customer-support-assistant",
+      "test_command": "python3 -m unittest discover -s projects/customer-support-assistant"
     }
   ]
 }

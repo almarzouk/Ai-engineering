@@ -281,6 +281,25 @@ projects.append({
     'command': 'python3 -m uvicorn app:create_app --factory --app-dir projects/document-management-api --no-access-log',
     'test_command': 'python3 -m unittest discover -s projects/document-management-api -v',
 })
+projects.append({
+    'id': 'customer-support-assistant', 'title': 'AI Customer Support Assistant',
+    'url': 'projects/customer-support-assistant.html',
+    'description': 'مختبر FastAPI لدعم العملاء يقرأ حالة طلب اصطناعي بأداة مقيّدة، ويمتنع عند غياب الدليل. يستعمل مخططاً محلياً للمرحلة الأولى.',
+    'milestones': [
+        {'lesson': 'llm-tool-result-contract', 'task': 'تحقق من مدخل أداة قراءة حالة الطلب. جرّب معرفاً صالحاً ضمن حساب المختبر ثم معرفاً خارج النطاق.',
+         'files': [
+             {'url': 'projects/customer-support-assistant/README.md', 'label': 'خطوات تشغيل المختبر'},
+             {'url': 'projects/customer-support-assistant/requirements.txt', 'label': 'تبعيات المشروع'},
+         ],
+         'command': 'python3 -m pip install -r projects/customer-support-assistant/requirements.txt'},
+        {'lesson': 'llm-paired-variant-evaluation', 'task': 'حقن مخططاً يقترح أداة غير مسموحة وتأكد من الامتناع. قارن حالة نجاح الطلب بالحالة التي يتغير فيها نطاق الحساب.'},
+    ],
+    'implementation': 'projects/customer-support-assistant/app.py',
+    'tests': 'projects/customer-support-assistant/test_app.py',
+    'sample': 'datasets/customer-support/fixtures.json',
+    'command': 'python3 -m uvicorn app:create_app --factory --app-dir projects/customer-support-assistant',
+    'test_command': 'python3 -m unittest discover -s projects/customer-support-assistant',
+})
 (ROOT / 'data/curriculum.json').write_text(json.dumps({
     'stages': list(stages.values()), 'lessons': lessons, 'projects': projects,
 }, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')

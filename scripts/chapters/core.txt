@@ -1520,6 +1520,75 @@ if __name__ == "__main__":
         raise AssertionError("Unexpected order accepted")
     print(value)
 ---
+03|llm-stream-events|LLM Engineering|SSE Framing & Incremental JSON Events|أعد تجميع أسطر data لكل حدث قبل محاولة تحليل JSON.|https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream
+يرسل Server-Sent Events تدفقاً نصياً يتألف من رسائل تفصل بينها أسطر فارغة. قد يحتوي الحدث الواحد على أكثر من سطر data، وتجمع قيم الأسطر بفاصل سطر قبل التسليم. حدود دفعة الشبكة قد تقع في منتصف محرف أو سطر، لذلك يمرّر قارئ HTTP أسطراً كاملة إلى محلل الحدث في هذا المختبر.
+تعرض واجهة الدعم نصاً تدريجياً. حين يصل حدث عبر عدة أسطر، يفشل تحليل JSON إذا عالج التطبيق كل سطر منفرداً. تتجاهل العينة التعليقات وتحفظ الجزء الجاري حتى حد الرسالة، وتحتاج الخدمة الفعلية إلى حد لحجم الرسالة.
+مرّر أسطر UTF-8 بعد فك الترميز، وأكّد أن الحدث لا يُسلّم عند نهاية تدفق بلا فاصل فارغ. تختص هذه العينة بأحداث JSON وحقول data؛ حالة إعادة الاتصال وevent ID تتطلب عقداً إضافياً.
+python3 example.py|response.output_text.delta Hi
+import json
+
+def json_events(lines):
+    data = []
+    for line in lines:
+        if not line:
+            if data:
+                yield json.loads("\n".join(data))
+                data.clear()
+            continue
+        field, _, value = line.partition(":")
+        if field == "data":
+            data.append(value[1:] if value.startswith(" ") else value)
+
+if __name__ == "__main__":
+    lines = [": keepalive", 'data: {"type":"response.output_text.delta",',
+             'data: "delta":"Hi"}', "", 'data: {"unfinished":true}']
+    event, = json_events(lines)
+    print(event["type"], event["delta"])
+---
+03|llm-stream-completion|LLM Engineering|Streaming Terminal Events & Partial Output|ميّز النص المعروض مؤقتاً عن جواب مكتمل يصلح للحفظ.|https://developers.openai.com/api/docs/guides/streaming-responses
+ترسل Responses API أجزاء نص في أحداث output_text.delta. الوصول إلى نهاية الاتصال لا يثبت نجاح التوليد. يحتاج التطبيق إلى حدث اكتمال مثل response.completed، وعليه التعامل مع الإخفاق وعدم الاكتمال والانقطاع قبل النظر إلى الناتج كمكتمل.
+قد يرى مستخدم الدعم جزءاً من جواب عن الإرجاع قبل انقطاع الاتصال. يمكن عرض الجزء مع إشارة أنه غير مكتمل، بينما تسجل قاعدة المعرفة الإجابة عند نجاح التوليد فقط. بذلك لا تتحول جملة مبتورة إلى جواب معتمد في محادثة جديدة.
+تجمع العينة الأجزاء وتعيد حالة المقطع عند الاكتمال أو الانقطاع. تعامل مع response.failed وresponse.incomplete بوصفهما نتيجتين غير مكتملتين. اختبر تدفقاً ينتهي بلا حدث نهائي قبل توصيل واجهة العرض.
+python3 example.py|completed incomplete
+def collect(events):
+    pieces = []
+    for event in events:
+        kind = event["type"]
+        if kind == "response.output_text.delta":
+            pieces.append(event["delta"])
+        elif kind == "response.completed":
+            return "completed", "".join(pieces)
+        elif kind in {"response.failed", "response.incomplete", "error"}:
+            break
+    return "incomplete", "".join(pieces)
+
+if __name__ == "__main__":
+    delta = {"type": "response.output_text.delta", "delta": "Keep the receipt"}
+    full = collect([delta, {"type": "response.completed"}])
+    partial = collect([delta])
+    assert full[1] == partial[1] and full[0] != partial[0]
+    print(full[0], partial[0])
+---
+03|llm-paired-variant-evaluation|LLM Engineering|Paired Model Variant Comparisons|قارن نسختين على نفس طلبات التقييم وحدد الحالات التي تحسنت أو تراجعت.|https://developers.openai.com/api/docs/guides/evaluation-best-practices
+المقارنة المزدوجة Paired Comparison تثبت مجموعة الأسئلة وتقارن نتيجتي النسختين لكل معرف. حساب التحسن والتراجع على نحو منفصل يكشف اختلافات تخفيها الدقة الكلية، ويتيح الرجوع إلى الحالات التي تغير قرارها.
+قد يرفع قالب جديد جودة الرد على طلب إرجاع لكنه يخفض جودة الامتناع عن ادعاء غير موثق. إذا تحسنت حالة واحدة وتراجعت أخرى فقد يبقى المتوسط ثابتاً، وتظل حالات التراجع مهمة عند مراجعة تغيير نموذج.
+تأكد من تطابق معرفات العينات قبل المقارنة. صنف الحالات إلى تحسن وتراجع أو بقاء. استخدم نفس الحكم المرجعي لكل نسخة، واعزل زمن الاستجابة عن معيار صحة المحتوى حتى يظهر أثر كل قرار.
+python3 example.py|improved Q-1 regressed Q-2
+def changes(baseline, candidate):
+    if not baseline or baseline.keys() != candidate.keys():
+        raise ValueError("Both runs need the same nonempty case set")
+    return {
+        "improved": sorted(key for key in baseline if not baseline[key] and candidate[key]),
+        "regressed": sorted(key for key in baseline if baseline[key] and not candidate[key]),
+    }
+
+if __name__ == "__main__":
+    old = {"Q-1": False, "Q-2": True, "Q-3": True}
+    new = {"Q-1": True, "Q-2": False, "Q-3": True}
+    result = changes(old, new)
+    assert sum(old.values()) == sum(new.values())
+    print("improved", *result["improved"], "regressed", *result["regressed"])
+---
 04|invoice-csv|Document Processing|Invoice CSV Normalization|حوّل صفوف الفواتير إلى مخطط داخلي مع وحدة صريحة للمبلغ.|https://docs.python.org/3/library/csv.html
 Normalization توحيد شكل البيانات كي تتوقع الخطوات اللاحقة أسماء الحقول ووحداتها. قيمة 12,50 في ملف ألماني تحتوي فاصلة عشرية، بينما الفاصلة في بعض الملفات فاصل للحقول.
 في المحاسبة يجب أن يؤدي إدخال صف معيب إلى مراجعة واضحة مع رقم الصف. سجّل اسم المصدر مع النتيجة في تشغيل متعدد الملفات كي تتمكن من الرجوع إلى الأصل دون تخمين.

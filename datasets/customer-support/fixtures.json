@@ -1,0 +1,7 @@
+{
+  "orders": [
+    {"account": "demo-office", "id": "A-1", "status": "ready"},
+    {"account": "demo-warehouse", "id": "A-1", "status": "pending"},
+    {"account": "demo-warehouse", "id": "B-2", "status": "ready"}
+  ]
+}
