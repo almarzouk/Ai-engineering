@@ -1552,6 +1552,74 @@ def recall_at_k(ranked: list[str], relevant: set[str], k: int) -> float:
 
 print(recall_at_k(["P-1", "P-7", "P-5"], {"P-1", "P-5"}, 2))
 ---
+10|eval-dataset-design|AI Evaluation & Testing|Reference Fixtures, Slices & Data Leakage|افصل بيانات ضبط العتبة عن التقييم النهائي، واختبر غياب تداخل المستندات بين المجموعتين.|https://developers.openai.com/api/docs/guides/evaluation-best-practices
+مجموعة تقييم مرجعية تربط كل سؤال بقرار متوقع ودليل قابل للمراجعة. Slice مجموعة فرعية مثل الأسئلة العربية أو الأسئلة بلا دليل. Data Leakage يحدث حين تؤثر عينات التقييم النهائي على اختيار إعدادات النظام قبل قياسها. فصل المجموعات حسب عائلة المستند يحمي من تسرب أسئلة مختلفة تدور حول نفس الصفحة.
+يعتمد فريق الدعم مجموعة تطوير لاختيار حد الامتناع، ومجموعة تحقق بها سياسات مختلفة وأسئلة بلا مراجع. عند تحديث النموذج يعيد تشغيل مجموعة التحقق دون تعديل الحد وفق نتائجها. إذا استعملها لتصحيح الحد يجب إعداد مجموعة تحقق جديدة.
+ثبت معرفاً للسؤال ولعائلة المصدر. افحص أن عائلات المستندات لا تظهر في المجموعتين. في الواقع قد تتطلب النسخ المعاد نشرها أو المحتويات شبه المتطابقة تحققاً إضافياً يتجاوز المعرفات. احتفظ بفئات توضح أين تتغير الجودة.
+python3 example.py|disjoint
+def verify_split(development: list[dict], holdout: list[dict]) -> None:
+    if not development or not holdout:
+        raise ValueError("Both splits need examples")
+    dev_sources = {item["source_group"] for item in development}
+    held_sources = {item["source_group"] for item in holdout}
+    if dev_sources & held_sources:
+        raise ValueError("A source group appears in both splits")
+
+if __name__ == "__main__":
+    development = [{"id": "Q-1", "source_group": "returns-v1"}]
+    verify_split(development, [{"id": "Q-2", "source_group": "billing"}])
+    try:
+        verify_split(development, [{"id": "Q-3", "source_group": "returns-v1"}])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Source leakage accepted")
+    print("disjoint")
+---
+10|eval-grounded-and-abstention|AI Evaluation & Testing|Separate Grounded Answers from Abstention Quality|قيّم إجابةً تستشهد بالمرجع الصحيح وقراراً بالامتناع باستخدام حكمين مستقلين.|https://developers.openai.com/api/docs/guides/graders
+لا يقيس مقياس الاسترجاع وحده جودة الناتج. عندما توجد إجابة، تختبر الصحة المرجعية مصدر الاقتباس ومضمونه. عندما يغيب الدليل، يقيس اختبار الامتناع قدرة الواجهة على رفض الإجابة. جمع كل شيء في رقم واحد قد يخفي سلوكاً مثل الامتناع عن كل الطلبات.
+يرغب الفريق في رفع الحذر للأسئلة القانونية دون أن يختفي جواب السؤال الواضح عن موعد استلام طلب. يقارن حكم السؤال المدعوم مع حكم السؤال الذي لا يملك دليلاً ضمن نفس النطاق. المثال يتعامل مع جواب اقتباسي ويمكن فحصه بدقة أكبر من جواب حر.
+استعمل بنية مرجع بلا معرف لمجموعة الامتناع ومعرفاً معروفاً ومقطعاً مطلوباً للمجموعة المدعومة. ارفض الإسناد لمصدر مختلف أو اقتباساً لا يحتوي العبارة المطلوبة، حتى لو ذكرت الاستجابة answered. اعرض أعداد النجاح لكل فئة قبل حساب النسب.
+python3 example.py|True True False
+def passes(expected: dict, response: dict) -> bool:
+    if expected["chunk_id"] is None:
+        return response == {"status": "insufficient_evidence"}
+    citation = response.get("citation", {})
+    quote = response.get("quote", "")
+    return (
+        response.get("status") == "answered"
+        and citation.get("chunk_id") == expected["chunk_id"]
+        and expected["required_fragment"] in quote
+    )
+
+if __name__ == "__main__":
+    grounded = {"chunk_id": "P-1", "required_fragment": "receipt"}
+    quote = {"status": "answered", "quote": "Keep the receipt.", "citation": {"chunk_id": "P-1"}}
+    no_evidence = {"chunk_id": None}
+    missing = {"status": "insufficient_evidence"}
+    print(passes(grounded, quote), passes(no_evidence, missing), passes(grounded, missing))
+---
+10|eval-release-gates|AI Evaluation & Testing|Metrics, Per-Slice Gates & Regressions|حوّل نتائج التقييم إلى قرار قبول قابل للاختبار عبر حدود منفصلة لكل فئة.|https://developers.openai.com/api/docs/guides/evaluation-best-practices
+Release Gate قاعدة تمنع قبول تغيير إذا انخفضت جودة مقياس عن حد معلن. يساعد فصل المقاييس حسب الفئة في كشف التحسّن الذي يأتي على حساب سلوك آخر. يُراجع الحد مع حجم مجموعة الاختبار وحساسية الأخطاء؛ العينة الصغيرة مفيدة للانحدارات المعروفة ولا تمثل ضماناً عاماً.
+قد يحافظ الإصدار الجديد على جودة الاسترجاع فيما يبدأ بالإجابة على أسئلة غير مدعومة. إن كان متوسط المقاييس وحده معيار القبول، قد تخفي زيادة الجواب المدعوم ارتفاع الأجوبة غير الموثقة. ضَع حداً لكل فئة وعالج غياب عينتها بوصفه فجوة تقييم.
+يمرر المثال أعداد نجاح وحالات لكل فئة ويختبرها مقابل حدود معلنة. ارفض التقسيم على صفر وفشل العتبة. في أداة سطر أوامر استخدم رمز خروج غير صفري عند رفض الإصدار، واعرض الفئات المتأثرة في تقرير JSON يمكن إعادة تشغيله.
+python3 example.py|abstention
+def gate(counts: dict, minimums: dict) -> list[str]:
+    rejected = []
+    for name, threshold in minimums.items():
+        passed, total = counts.get(name, (0, 0))
+        if not 0 <= threshold <= 1 or not 0 <= passed <= total:
+            raise ValueError("Invalid metric contract")
+        if total == 0 or passed / total < threshold:
+            rejected.append(name)
+    return rejected
+
+if __name__ == "__main__":
+    counts = {"grounded": (9, 10), "abstention": (2, 4)}
+    assert gate({}, {"grounded": 0.9}) == ["grounded"]
+    assert not gate({"grounded": (9, 10)}, {"grounded": 0.9})
+    print(" ".join(gate(counts, {"grounded": 0.9, "abstention": 0.75})))
+---
 11|telemetry|Production AI, LLMOps & Security|Privacy-Aware Telemetry|سجّل زمن الخدمة وحالتها بقائمة حقول تشغيل صريحة.|https://docs.python.org/3/library/time.html#time.perf_counter
 Telemetry بيانات تشغيلية تُستخدم لفهم أداء خدمة ومكان العطل. يكفي أحياناً تسجيل زمن الخطوة ورمز النتيجة ومعرف الطلب للتشخيص، مع استبعاد نص المستخدم والمخرجات من الحدث.
 في خدمة بحث داخلية، سجّل قياس زمن الاسترجاع كي تميز بطء المحرك عن بطء التوليد. قد تحتوي الاستعلامات على أرقام عقود أو أسماء، لذلك يفيد تصميم مخطط الحدث على أساس الحقول المسموحة.

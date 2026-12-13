@@ -3690,6 +3690,219 @@
       "answer": "لتنسب فرق المقاييس إلى تغيير النظام تحت نفس الأسئلة والأدلة المرجعية."
     },
     {
+      "id": "eval-dataset-design",
+      "stage": "10-recall",
+      "url": "curriculum/10-recall/eval-dataset-design.html",
+      "title": "Reference Fixtures, Slices & Data Leakage",
+      "objective": "افصل بيانات ضبط العتبة عن التقييم النهائي، واختبر غياب تداخل المستندات بين المجموعتين.",
+      "concept": "مجموعة تقييم مرجعية تربط كل سؤال بقرار متوقع ودليل قابل للمراجعة. Slice مجموعة فرعية مثل الأسئلة العربية أو الأسئلة بلا دليل. Data Leakage يحدث حين تؤثر عينات التقييم النهائي على اختيار إعدادات النظام قبل قياسها. فصل المجموعات حسب عائلة المستند يحمي من تسرب أسئلة مختلفة تدور حول نفس الصفحة.",
+      "use": "يعتمد فريق الدعم مجموعة تطوير لاختيار حد الامتناع، ومجموعة تحقق بها سياسات مختلفة وأسئلة بلا مراجع. عند تحديث النموذج يعيد تشغيل مجموعة التحقق دون تعديل الحد وفق نتائجها. إذا استعملها لتصحيح الحد يجب إعداد مجموعة تحقق جديدة.",
+      "practice": "ثبت معرفاً للسؤال ولعائلة المصدر. افحص أن عائلات المستندات لا تظهر في المجموعتين. في الواقع قد تتطلب النسخ المعاد نشرها أو المحتويات شبه المتطابقة تحققاً إضافياً يتجاوز المعرفات. احتفظ بفئات توضح أين تتغير الجودة.",
+      "reference": "https://developers.openai.com/api/docs/guides/evaluation-best-practices",
+      "command": "python3 example.py",
+      "output": "disjoint",
+      "code": "def verify_split(development: list[dict], holdout: list[dict]) -> None:\n    if not development or not holdout:\n        raise ValueError(\"Both splits need examples\")\n    dev_sources = {item[\"source_group\"] for item in development}\n    held_sources = {item[\"source_group\"] for item in holdout}\n    if dev_sources & held_sources:\n        raise ValueError(\"A source group appears in both splits\")\n\nif __name__ == \"__main__\":\n    development = [{\"id\": \"Q-1\", \"source_group\": \"returns-v1\"}]\n    verify_split(development, [{\"id\": \"Q-2\", \"source_group\": \"billing\"}])\n    try:\n        verify_split(development, [{\"id\": \"Q-3\", \"source_group\": \"returns-v1\"}])\n    except ValueError:\n        pass\n    else:\n        raise AssertionError(\"Source leakage accepted\")\n    print(\"disjoint\")\n",
+      "example": "examples/eval-dataset-design/example.py",
+      "prerequisites": [
+        "recall"
+      ],
+      "exercises": [
+        {
+          "id": "eval-dataset-design-1",
+          "prompt": "افحص مجموعتين من عائلتين مختلفتين وتوقع النجاح."
+        },
+        {
+          "id": "eval-dataset-design-2",
+          "prompt": "بدّل عائلة إحدى عينات holdout إلى عائلة مشتركة وتحقق من الرفض."
+        },
+        {
+          "id": "eval-dataset-design-3",
+          "prompt": "أضف معياراً لفئة اللغة وتحقق من تمثيلها في كل مجموعة دون تغيير عقد العائلات."
+        }
+      ],
+      "mistake": "إذا بدا التقييم النهائي عالياً بصورة مفاجئة فافحص هل استُخدمت نسخ من نفس المستندات أثناء ضبط الإعدادات. قارن عائلة المصدر والبصمات.",
+      "comparison": "التقسيم العشوائي للأسئلة سهل لكنه قد يخلط سياقاً متطابقاً عبر المجموعتين. الفصل بالعائلة يقلل التسرب، وتدقيق النسخ المتقاربة يوسّع الحماية.",
+      "solutions": [
+        "استعمل development من returns-v1 وholdout من billing وتوقع عدم رفع خطأ.",
+        "استعمل مصدر returns-v1 في holdout رغم معرف سؤال جديد واعترض ValueError.",
+        "أضف حقلاً مثل language إلى كل مثال ثم أنشئ اختباراً لوجود اللغات المطلوبة في المجموعتين. أبقِ اختبار فصل العائلة كما هو."
+      ],
+      "quiz": [
+        {
+          "label": "أين يُضبط حد الامتناع؟",
+          "good": "في مجموعة التطوير",
+          "wrong": [
+            "في المجموعة النهائية ثم تُقدّم نتائجها مستقلة",
+            "في معرف السؤال"
+          ],
+          "explanation": "تطوير الإعداد جزء من التطوير. استخدام النتائج النهائية لضبطه يغيّر وظيفة تلك البيانات، ومعرّف السؤال لا يحدد جودة الحد."
+        },
+        {
+          "label": "ما الذي يكشفه تقاطع source_group؟",
+          "good": "وجود عائلة مستند مشتركة",
+          "wrong": [
+            "وجود نفس رمز الخروج",
+            "وجود درسين من نفس المرحلة"
+          ],
+          "explanation": "المجموعة تتكون من معرفات عائلات المصدر، وليس رموز خروج أو عناوين مراحل."
+        },
+        {
+          "label": "هل يمنع هذا الفحص كل صور التسرب؟",
+          "good": "يفحص العائلات المعلنة فقط",
+          "wrong": [
+            "يمنع كل تشابه في النص تلقائياً",
+            "لا يقارن أي معرفات"
+          ],
+          "explanation": "تحتاج النسخ التي سُجلت بمعرفات غير مترابطة إلى مقارنة إضافية. القاعدة مفيدة ضمن عقد العائلة الذي أُعلن."
+        }
+      ],
+      "solution": "اختبر المجموعات الفارغة والعائلة المشتركة والعينة المتمايزة.",
+      "question": "لماذا لا تفصل عينات التقييم على معرف السؤال فقط؟",
+      "answer": "قد تختلف صياغات الأسئلة مع اعتمادها على المستند نفسه، فينتقل أثر الضبط إلى العينة النهائية."
+    },
+    {
+      "id": "eval-grounded-and-abstention",
+      "stage": "10-recall",
+      "url": "curriculum/10-recall/eval-grounded-and-abstention.html",
+      "title": "Separate Grounded Answers from Abstention Quality",
+      "objective": "قيّم إجابةً تستشهد بالمرجع الصحيح وقراراً بالامتناع باستخدام حكمين مستقلين.",
+      "concept": "لا يقيس مقياس الاسترجاع وحده جودة الناتج. عندما توجد إجابة، تختبر الصحة المرجعية مصدر الاقتباس ومضمونه. عندما يغيب الدليل، يقيس اختبار الامتناع قدرة الواجهة على رفض الإجابة. جمع كل شيء في رقم واحد قد يخفي سلوكاً مثل الامتناع عن كل الطلبات.",
+      "use": "يرغب الفريق في رفع الحذر للأسئلة القانونية دون أن يختفي جواب السؤال الواضح عن موعد استلام طلب. يقارن حكم السؤال المدعوم مع حكم السؤال الذي لا يملك دليلاً ضمن نفس النطاق. المثال يتعامل مع جواب اقتباسي ويمكن فحصه بدقة أكبر من جواب حر.",
+      "practice": "استعمل بنية مرجع بلا معرف لمجموعة الامتناع ومعرفاً معروفاً ومقطعاً مطلوباً للمجموعة المدعومة. ارفض الإسناد لمصدر مختلف أو اقتباساً لا يحتوي العبارة المطلوبة، حتى لو ذكرت الاستجابة answered. اعرض أعداد النجاح لكل فئة قبل حساب النسب.",
+      "reference": "https://developers.openai.com/api/docs/guides/graders",
+      "command": "python3 example.py",
+      "output": "True True False",
+      "code": "def passes(expected: dict, response: dict) -> bool:\n    if expected[\"chunk_id\"] is None:\n        return response == {\"status\": \"insufficient_evidence\"}\n    citation = response.get(\"citation\", {})\n    quote = response.get(\"quote\", \"\")\n    return (\n        response.get(\"status\") == \"answered\"\n        and citation.get(\"chunk_id\") == expected[\"chunk_id\"]\n        and expected[\"required_fragment\"] in quote\n    )\n\nif __name__ == \"__main__\":\n    grounded = {\"chunk_id\": \"P-1\", \"required_fragment\": \"receipt\"}\n    quote = {\"status\": \"answered\", \"quote\": \"Keep the receipt.\", \"citation\": {\"chunk_id\": \"P-1\"}}\n    no_evidence = {\"chunk_id\": None}\n    missing = {\"status\": \"insufficient_evidence\"}\n    print(passes(grounded, quote), passes(no_evidence, missing), passes(grounded, missing))\n",
+      "example": "examples/eval-grounded-and-abstention/example.py",
+      "prerequisites": [
+        "eval-dataset-design"
+      ],
+      "exercises": [
+        {
+          "id": "eval-grounded-and-abstention-1",
+          "prompt": "اختبر استجابة صحيحة مع الاقتباس والمرجع المتوقعين."
+        },
+        {
+          "id": "eval-grounded-and-abstention-2",
+          "prompt": "بدّل المرجع إلى P-2 رغم صحة نص الاقتباس وتوقع False."
+        },
+        {
+          "id": "eval-grounded-and-abstention-3",
+          "prompt": "أنشئ حالة بلا دليل واستجابة answered تحتوي اقتباساً صحيح الوجود من مستند غير ملائم. تحقق من الفشل."
+        }
+      ],
+      "mistake": "إذا ارتفع النجاح الكلي بعد تغيير الخط، تحقق من عدد الأمثلة في كل فئة. كثرة العينات غير المدعومة قد تخفي فشل النظام في الإجابة.",
+      "comparison": "دقة واحدة تجمع حالات مختلفة تصعّب التشخيص. حكم مرجعي للجواب وحكم للامتناع يكشفان الغياب والخطأ. في إجابات حرة قد تحتاج أيضاً مراجعة دلالية.",
+      "solutions": [
+        "استعمل quote وgrounded من المثال وتوقع True.",
+        "بدّل quote[\"citation\"][\"chunk_id\"] إلى P-2 وتوقع False رغم بقاء النص.",
+        "مرّر no_evidence مع الاستجابة quote وتوقع False، ثم مِرّر missing وتوقع True."
+      ],
+      "quiz": [
+        {
+          "label": "ما الذي يجب أن يتحقق عندما يوجد دليل؟",
+          "good": "الإجابة تستوفي شرط الاقتباس والمصدر",
+          "wrong": [
+            "الامتناع دائماً",
+            "وقوع الاقتباس في أي مستند"
+          ],
+          "explanation": "المثال يختبر المصدر المطلوب والعبارة المطلوبة وحالة answered، لا مجرد وجود نص في مكان آخر."
+        },
+        {
+          "label": "ماذا يُتوقع عند غياب الأدلة؟",
+          "good": "حالة insufficient_evidence",
+          "wrong": [
+            "أقرب اقتباس بصرف النظر عن الصلة",
+            "رمز مصدر اختياري مضاف لأي جواب"
+          ],
+          "explanation": "تختبر المجموعة غياب أساس للإجابة. أقرب نص قد يكون غير ذي صلة، والمرجع المخمّن لا يقدم دليلاً."
+        },
+        {
+          "label": "هل يفحص المثال دلالة إعادة الصياغة؟",
+          "good": "يفحص اقتباساً مرجعياً بنيوياً",
+          "wrong": [
+            "يفهم كل مرادف ممكن",
+            "يستخدم حكماً بشرياً داخل الدالة"
+          ],
+          "explanation": "الشرط نصي ومرتبط بمعرف. يحتاج الادعاء الدلالي أو إعادة الصياغة معياراً إضافياً."
+        }
+      ],
+      "solution": "افصل الفئات في تقريرك وقارن جواباً صحيحاً وامتناعاً صحيحاً كل على حدة.",
+      "question": "كيف يفشل نموذج يمتنع دائماً؟",
+      "answer": "قد ينجح في اختبار الامتناع لكنه يفشل في الفئة التي تتطلب جواباً مسنداً."
+    },
+    {
+      "id": "eval-release-gates",
+      "stage": "10-recall",
+      "url": "curriculum/10-recall/eval-release-gates.html",
+      "title": "Metrics, Per-Slice Gates & Regressions",
+      "objective": "حوّل نتائج التقييم إلى قرار قبول قابل للاختبار عبر حدود منفصلة لكل فئة.",
+      "concept": "Release Gate قاعدة تمنع قبول تغيير إذا انخفضت جودة مقياس عن حد معلن. يساعد فصل المقاييس حسب الفئة في كشف التحسّن الذي يأتي على حساب سلوك آخر. يُراجع الحد مع حجم مجموعة الاختبار وحساسية الأخطاء؛ العينة الصغيرة مفيدة للانحدارات المعروفة ولا تمثل ضماناً عاماً.",
+      "use": "قد يحافظ الإصدار الجديد على جودة الاسترجاع فيما يبدأ بالإجابة على أسئلة غير مدعومة. إن كان متوسط المقاييس وحده معيار القبول، قد تخفي زيادة الجواب المدعوم ارتفاع الأجوبة غير الموثقة. ضَع حداً لكل فئة وعالج غياب عينتها بوصفه فجوة تقييم.",
+      "practice": "يمرر المثال أعداد نجاح وحالات لكل فئة ويختبرها مقابل حدود معلنة. ارفض التقسيم على صفر وفشل العتبة. في أداة سطر أوامر استخدم رمز خروج غير صفري عند رفض الإصدار، واعرض الفئات المتأثرة في تقرير JSON يمكن إعادة تشغيله.",
+      "reference": "https://developers.openai.com/api/docs/guides/evaluation-best-practices",
+      "command": "python3 example.py",
+      "output": "abstention",
+      "code": "def gate(counts: dict, minimums: dict) -> list[str]:\n    rejected = []\n    for name, threshold in minimums.items():\n        passed, total = counts.get(name, (0, 0))\n        if not 0 <= threshold <= 1 or not 0 <= passed <= total:\n            raise ValueError(\"Invalid metric contract\")\n        if total == 0 or passed / total < threshold:\n            rejected.append(name)\n    return rejected\n\nif __name__ == \"__main__\":\n    counts = {\"grounded\": (9, 10), \"abstention\": (2, 4)}\n    assert gate({}, {\"grounded\": 0.9}) == [\"grounded\"]\n    assert not gate({\"grounded\": (9, 10)}, {\"grounded\": 0.9})\n    print(\" \".join(gate(counts, {\"grounded\": 0.9, \"abstention\": 0.75})))\n",
+      "example": "examples/eval-release-gates/example.py",
+      "prerequisites": [
+        "eval-grounded-and-abstention"
+      ],
+      "exercises": [
+        {
+          "id": "eval-release-gates-1",
+          "prompt": "مرّر تسع نجاحات من عشر مع حد 0.9 وتوقع القبول."
+        },
+        {
+          "id": "eval-release-gates-2",
+          "prompt": "خفض النجاح إلى ثمانية وتحقق من رصد الفئة المتأثرة."
+        },
+        {
+          "id": "eval-release-gates-3",
+          "prompt": "احذف فئة abstention من العينة وتوقع فشل البوابة حتى مع نجاح كل الفئات الأخرى."
+        }
+      ],
+      "mistake": "إذا ظهرت درجة ناجحة رغم غياب فئة فالخلل في التحقق من المقام. افحص العدد الإجمالي إلى جانب النسبة.",
+      "comparison": "مقارنة المتوسط فقط قد تخفي تراجعاً في فئة حساسة. حد لكل فئة يكشفه، ورفض غياب عيناتها يمنع مرور تغييرات بلا دليل.",
+      "solutions": [
+        "استعمل gate({\"grounded\": (9,10)},{\"grounded\":0.9}) وتوقع [].",
+        "استبدل البسط 9 بالعدد 8 وتوقع [\"grounded\"].",
+        "حدد minimums لفئتين وأرسل counts لفئة grounded فقط. تحقق من احتواء النتيجة على abstention."
+      ],
+      "quiz": [
+        {
+          "label": "ما نتيجة درجة 0.75 عند حد 0.75؟",
+          "good": "قبول الفئة",
+          "wrong": [
+            "رفضها دائماً",
+            "تتحدد حسب اسم الفئة"
+          ],
+          "explanation": "المثال يقبل المساواة لأن الفشل لدرجة أقل من الحد. الاسم لا يغيّر قاعدة المقارنة."
+        },
+        {
+          "label": "ما أثر استبعاد فئة مطلوبة من الحساب؟",
+          "good": "ترفض البوابة الفئة الغائبة",
+          "wrong": [
+            "تفترض أن الفئة نجحت",
+            "تستعمل متوسط فئة عشوائية"
+          ],
+          "explanation": "العينة الفارغة لا تعطي دليلاً على اجتياز الحد. تحمي البوابة المعيار بدلاً من اختلاق نجاح."
+        },
+        {
+          "label": "ماذا ينبغي أن يعرض التقرير عند رفض التغيير؟",
+          "good": "الفئات التي لم تحقق الحد",
+          "wrong": [
+            "نجاح عام فقط",
+            "حذف المقاييس"
+          ],
+          "explanation": "الإخفاق المفصل يساعد على تشخيص السلوك وإعادة الاختبار. غياب الأرقام يعيق معرفة سبب الرفض."
+        }
+      ],
+      "solution": "اختبر الحدود الشاملة والغياب ومدخلات أكبر من العدد الإجمالي.",
+      "question": "لماذا يُرفض غياب فئة مطلوبة حتى مع جودة بقية الفئات؟",
+      "answer": "لأنه لا توجد بيانات لإثبات أن الإصدار يحقق حد هذه الفئة."
+    },
+    {
       "id": "telemetry",
       "stage": "11-telemetry",
       "url": "curriculum/11-telemetry/telemetry.html",
@@ -3704,7 +3917,7 @@
       "code": "from time import perf_counter\n\ndef observation(start: float, success: bool) -> dict:\n    return {\n        \"operation\": \"retrieval\",\n        \"duration_ms\": round((perf_counter() - start) * 1000),\n        \"status\": \"ok\" if success else \"failed\",\n    }\n\nevent = observation(perf_counter(), True)\nassert event[\"duration_ms\"] >= 0\nprint(event[\"operation\"])\n",
       "example": "examples/telemetry/example.py",
       "prerequisites": [
-        "recall"
+        "eval-release-gates"
       ],
       "exercises": [
         {
@@ -3984,8 +4197,27 @@
           "command": "python3 projects/document-hub/mcp_client.py workflow.db office E-1"
         },
         {
-          "lesson": "recall",
-          "task": "أضف أسئلة بمراجع صحيحة واحسب Recall@K. قارن النتيجة بعد تغيير طريقة التقطيع."
+          "lesson": "eval-release-gates",
+          "task": "شغّل تقييم الإجابة على مجموعة التطوير ثم مجموعة التحقق. افحص الإسناد والامتناع كلّاً على حدة، ثم اخفض حد المسافة وتحقق من رفض الانحدار.",
+          "files": [
+            {
+              "url": "datasets/evaluation/grounded-answers.json",
+              "label": "مجموعة التقييم المرجعية"
+            },
+            {
+              "url": "projects/document-hub/evaluate_answers.py",
+              "label": "تقرير الإجابات وبوابة الإصدار"
+            },
+            {
+              "url": "projects/document-hub/test_answer_evaluation.py",
+              "label": "اختبارات مجموعة التقييم"
+            },
+            {
+              "url": "projects/document-hub/README.md",
+              "label": "خطوات التشغيل"
+            }
+          ],
+          "command": "python3 projects/document-hub/evaluate_answers.py --split holdout"
         },
         {
           "lesson": "telemetry",

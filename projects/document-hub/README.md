@@ -171,3 +171,17 @@ python3 -m unittest discover -s projects/document-hub -p test_workflow.py
 ```
 
 ينشئ العميل عملية الخادم ويهيئ جلسة stdio قبل اكتشاف الأداة. يعرض الخادم `invoice_status` ومورد `invoice://events/{event_id}` ويقرأ ملف SQLite بوضع القراءة فقط. يتحكم المشغّل في نطاق العملية عند بدء التشغيل. يستطيع العميل إرسال معرف الحدث داخل طلب الأداة، وتبقى صلاحية اختيار نطاق التشغيل لدى مشغّل بيئة المختبر.
+
+## 10. مجموعة مرجعية وبوابة تقييم للإجابة
+
+استعمل قاعدة pgvector الخاصة بالمختبر:
+
+```sh
+.venv/bin/python projects/document-hub/evaluate_answers.py --split development
+.venv/bin/python projects/document-hub/evaluate_answers.py --split holdout
+.venv/bin/python -m unittest discover -s projects/document-hub -p test_answer_evaluation.py
+```
+
+يُشغّل التقرير مسار الإجابة الاستخراجي الفعلي. مجموعة التطوير ومجموعة التحقق تحتويان على ملفات مختلفة. تختبر البوابة الاقتباس ومعرفه وصفحته للأسئلة المدعومة، والامتناع للأسئلة بلا دليل، وتعرض العدد والنجاح لكل فئة. تُحمّل عينات القياس في جدول جلسة مؤقت، ولا تختلط مع فهرس المشروع الدائم.
+
+لتجربة تراجع مقصود، شغّل التقرير مع `--split holdout --maximum-distance 0.01`. يجب أن يطبع JSON يظهر رفض فئة الإجابات المسندة ويخرج برمز 1. هذه المجموعة الاصطناعية الصغيرة تكشف الانحدارات المحددة؛ تُضاف عينات واقعية ومراجعة بشرية قبل اعتماد بوابة إنتاج.

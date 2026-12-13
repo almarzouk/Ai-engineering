@@ -14,19 +14,20 @@ from vector_store import BASELINE_VERSION, nearest, vector_parameter
 DATA = Path(__file__).resolve().parents[2] / "datasets" / "retrieval" / "office.json"
 
 
-def prepare(connection, passages: list[dict]) -> None:
+def prepare(connection, passages: list[dict], *, tenant: str = "evaluation") -> None:
     connection.execute("""
-        CREATE TEMP TABLE hub_vectors (
+        CREATE TEMP TABLE IF NOT EXISTS hub_vectors (
             tenant text, model_version text, chunk_id text, source_file text,
             page integer, passage text, embedding vector(512)
         )
     """)
+    connection.execute("DELETE FROM pg_temp.hub_vectors WHERE tenant = %s", (tenant,))
     vectors = HashEncoder().encode([item["text"] for item in passages])
     with connection.cursor() as cursor:
         cursor.executemany(
             "INSERT INTO hub_vectors VALUES (%s, %s, %s, %s, %s, %s, %s::vector)",
             [
-                ("evaluation", BASELINE_VERSION, item["id"], "synthetic.txt", item["page"],
+                (tenant, BASELINE_VERSION, item["id"], item.get("file", "synthetic.txt"), item["page"],
                  item["text"], vector_parameter(vector))
                 for item, vector in zip(passages, vectors)
             ],

@@ -195,6 +195,17 @@ projects[0]['milestones'][8].update({
     ],
     'command': 'python3 projects/document-hub/mcp_client.py workflow.db office E-1',
 })
+projects[0]['milestones'][9].update({
+    'lesson': 'eval-release-gates',
+    'task': 'شغّل تقييم الإجابة على مجموعة التطوير ثم مجموعة التحقق. افحص الإسناد والامتناع كلّاً على حدة، ثم اخفض حد المسافة وتحقق من رفض الانحدار.',
+    'files': [
+        {'url': 'datasets/evaluation/grounded-answers.json', 'label': 'مجموعة التقييم المرجعية'},
+        {'url': 'projects/document-hub/evaluate_answers.py', 'label': 'تقرير الإجابات وبوابة الإصدار'},
+        {'url': 'projects/document-hub/test_answer_evaluation.py', 'label': 'اختبارات مجموعة التقييم'},
+        {'url': 'projects/document-hub/README.md', 'label': 'خطوات التشغيل'},
+    ],
+    'command': 'python3 projects/document-hub/evaluate_answers.py --split holdout',
+})
 projects.append({
     'id': 'business-data-processor', 'title': 'Business Data Processor',
     'url': 'projects/business-data-processor.html',
