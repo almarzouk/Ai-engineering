@@ -907,6 +907,79 @@ if __name__ == "__main__":
     assert read_gross("BRUTTOBETRAG: 119,00")["normalized"] == "119,00"
     print(result["normalized"])
 ---
+04|pdf-page-text|Document Processing|PDF Text Extraction by Page|استخرج النص المضمّن في PDF واربط كل نتيجة برقم صفحتها.|https://pypdf.readthedocs.io/en/stable/user/extract-text.html
+PDF يصف عرض الصفحة، وقد يحمل حروفاً قابلة للاستخراج أو صورة لصفحة ممسوحة أو الاثنين معاً. استخراج النص من طبقة الحروف يعيد محتوى هذه الطبقة وترتيبه التقريبي. وجود طبقة نص لا يضمن أن ترتيب الأعمدة أو صفوف الجدول يطابق ما يراه القارئ.
+عند فهرسة دليل من صفحتين، يمكن ربط كل نص برقم الصفحة في الملف كي يعود القارئ إلى الدليل. في نموذج مختلط قد تظهر صفحة بصورة خام فقط، ويجب تسجيل موضعها حتى لو لم ينتج استخراج النص عنها شيئاً.
+ثبّت pypdf وشغّل المثال ضمن شجرة المستودع. يقرأ ملف العينة الواقع في datasets/pdf. استخدم صفحات مرقمة من 1 لنتائج العرض. افحص وجود العبارة في الصفحة الأولى واحتفاظ البيانات بالصفحة الثانية فارغة حتى تتخذ مرحلة المسار قرار التعامل معها.
+python3 example.py|1 text, 2 empty
+from pathlib import Path
+
+from pypdf import PdfReader
+
+def extract_pages(path: Path) -> list[tuple[int, str]]:
+    reader = PdfReader(path)
+    return [
+        (number, (page.extract_text() or "").strip())
+        for number, page in enumerate(reader.pages, start=1)
+    ]
+
+if __name__ == "__main__":
+    sample = Path(__file__).resolve().parents[2] / "datasets" / "pdf" / "mixed-pages.pdf"
+    pages = extract_pages(sample)
+    assert len(pages) == 2 and "Returns" in pages[0][1]
+    assert pages[1] == (2, "")
+    print(", ".join(f"{number} {'text' if text else 'empty'}" for number, text in pages))
+---
+04|ocr-page-routing|Document Processing|OCR Triage & Page Quality Signals|صنّف الصفحة وفق وجود الحروف والصور، وافصل الحاجة المحتملة إلى OCR عن الصفحة الفارغة.|https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html
+Optical Character Recognition يحوّل أنماط الحروف في صورة إلى نص. لا تكفي محاولة استخراج طبقة PDF النصية لتشخيص الصفحة؛ الغياب قد يعني مسحاً ضوئياً أو صفحة بيضاء. وجود صورة مع نص معدوم أو قصير يعطي إشارة لتجربة OCR، وقد تكون الصورة مجرد شعار، لذا فهي إشارة عمل قابلة للمراجعة.
+يستقبل مركز دعم مستنداً فيه صفحة شروط رقمية وصفحة توقيع ممسوحة. يمرر نص الشروط مباشرة إلى محرك البحث، ويرسل الصفحة المحتملة للمسح إلى طابور OCR. يحفظ مصدر النص لكل صفحة كي يراجع المستخدم النص المستخرج بصرياً إذا كان مشوّهاً.
+تأخذ العينة عدد الحروف الأبجدية والرقمية وإشارة وجود صورة. جرّب صفحة ذات نص طويل وصورة، وصفحة بصورة بلا نص، وصفحة بلا صورة أو نص. عند تفعيل OCR الفعلي ارسم صفحة مناسبة إلى صورة وحدد حزم اللغة ثم افحص الأرقام والحقول المهمة بعد التحويل.
+python3 example.py|native ocr_candidate review
+def route_page(text: str, *, has_images: bool, minimum: int = 12) -> str:
+    if minimum < 1:
+        raise ValueError("Text threshold must be positive")
+    characters = sum(char.isalnum() for char in text)
+    if characters >= minimum:
+        return "native"
+    if has_images:
+        return "ocr_candidate"
+    return "review"
+
+if __name__ == "__main__":
+    assert route_page("  \n", has_images=False) == "review"
+    assert route_page("A", has_images=True) == "ocr_candidate"
+    assert route_page("Invoice 123456789", has_images=True) == "native"
+    print(
+        route_page("Full return policy", has_images=False),
+        route_page("", has_images=True),
+        route_page("", has_images=False),
+    )
+---
+04|page-chunking|Document Processing|Page-Aware Chunks & Overlap|قطّع النص إلى نوافذ متداخلة مع مرجع صفحة وموضع لكل مقتطف.|https://docs.python.org/3/library/stdtypes.html#str.split
+Chunk وحدة نص يستهلكها الفهرس أو المسترجع. قد ينشأ المقتطف من نافذة كلمات داخل صفحة، ويسمح التداخل ببقاء العبارة ذات الصلة إذا وقعت قرب حد النافذة. يحتاج كل مقتطف معرفاً يعيده لموضعه، ويجب فصل مؤشر الصفحة عن إزاحة الكلمات.
+عند السؤال عن موعد إرجاع بضاعة قد يمتد الشرط مابين نهاية مقتطف وبداية التالي. نافذة قصيرة ذات تداخل مضبوط تحافظ على بعض السياق. وفي عرض المصدر تعرض واجهة المستخدم الصفحة نفسها حتى لو اختارت أكثر من مقتطف داخلها.
+يستقبل المثال كل صفحة مستقلة، ويختار نصاً بحجم ست كلمات وتداخل كلمتين. الإزاحة صفرية ضمن قائمة الكلمات، وليست موضع محرف ضمن الملف. تحقق من أن آخر مقتطف يصل إلى نهاية الصفحة دون إعادة إنتاج ذيل لا يضيف كلمات جديدة.
+python3 example.py|2:0 2:4
+def chunks_for_page(page: int, text: str, *, size: int = 6, overlap: int = 2):
+    if page < 1 or not 0 <= overlap < size:
+        raise ValueError("Invalid page or window")
+    words = text.split()
+    for start in range(0, len(words), size - overlap):
+        end = min(start + size, len(words))
+        yield {
+            "page": page, "word_start": start, "word_end": end,
+            "text": " ".join(words[start:end]),
+        }
+        if end == len(words):
+            break
+
+if __name__ == "__main__":
+    chunks = list(chunks_for_page(2, "one two three four five six seven eight"))
+    assert [item["word_end"] for item in chunks] == [6, 8]
+    assert all(item["page"] == 2 for item in chunks)
+    assert not list(chunks_for_page(3, ""))
+    print(" ".join(f"{item['page']}:{item['word_start']}" for item in chunks))
+---
 05|vector-baseline|Embeddings & Vector Databases|Vector Search Baseline|رتّب مرشحين ثم اختبر أثر عزل بيانات كل عميل.|https://github.com/pgvector/pgvector
 Embedding قائمة أرقام يصدرها نموذج مدرّب حين يمثل نصاً. ترتيب المرشحين يعتمد على توافق تمثيل السؤال والمستند ومقياس القرب. الفهرس التقريبي يختصر وقت البحث على حساب احتمال تفويت بعض النتائج.
 في دليل سياسات مشترك قد تكون سياسة شركة أخرى أقرب إلى صياغة السؤال من سياسة العميل الحالي. طبّق حدود الوصول كجزء من الاسترجاع، واختبر غياب المرشح غير المصرح به من مجموعة النتائج.

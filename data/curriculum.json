@@ -1983,6 +1983,220 @@
       "answer": "ليستطيع المراجع الرجوع إلى ما ورد فعلاً في المصدر عند وجود خلاف أو فقد تفاصيل في التطبيع."
     },
     {
+      "id": "pdf-page-text",
+      "stage": "04-invoice-csv",
+      "url": "curriculum/04-invoice-csv/pdf-page-text.html",
+      "title": "PDF Text Extraction by Page",
+      "objective": "استخرج النص المضمّن في PDF واربط كل نتيجة برقم صفحتها.",
+      "concept": "PDF يصف عرض الصفحة، وقد يحمل حروفاً قابلة للاستخراج أو صورة لصفحة ممسوحة أو الاثنين معاً. استخراج النص من طبقة الحروف يعيد محتوى هذه الطبقة وترتيبه التقريبي. وجود طبقة نص لا يضمن أن ترتيب الأعمدة أو صفوف الجدول يطابق ما يراه القارئ.",
+      "use": "عند فهرسة دليل من صفحتين، يمكن ربط كل نص برقم الصفحة في الملف كي يعود القارئ إلى الدليل. في نموذج مختلط قد تظهر صفحة بصورة خام فقط، ويجب تسجيل موضعها حتى لو لم ينتج استخراج النص عنها شيئاً.",
+      "practice": "ثبّت pypdf وشغّل المثال ضمن شجرة المستودع. يقرأ ملف العينة الواقع في datasets/pdf. استخدم صفحات مرقمة من 1 لنتائج العرض. افحص وجود العبارة في الصفحة الأولى واحتفاظ البيانات بالصفحة الثانية فارغة حتى تتخذ مرحلة المسار قرار التعامل معها.",
+      "reference": "https://pypdf.readthedocs.io/en/stable/user/extract-text.html",
+      "command": "python3 example.py",
+      "output": "1 text, 2 empty",
+      "code": "from pathlib import Path\n\nfrom pypdf import PdfReader\n\ndef extract_pages(path: Path) -> list[tuple[int, str]]:\n    reader = PdfReader(path)\n    return [\n        (number, (page.extract_text() or \"\").strip())\n        for number, page in enumerate(reader.pages, start=1)\n    ]\n\nif __name__ == \"__main__\":\n    sample = Path(__file__).resolve().parents[2] / \"datasets\" / \"pdf\" / \"mixed-pages.pdf\"\n    pages = extract_pages(sample)\n    assert len(pages) == 2 and \"Returns\" in pages[0][1]\n    assert pages[1] == (2, \"\")\n    print(\", \".join(f\"{number} {'text' if text else 'empty'}\" for number, text in pages))\n",
+      "example": "examples/pdf-page-text/example.py",
+      "requirements": "examples/pdf-page-text/requirements.txt",
+      "prerequisites": [
+        "multilingual-fields"
+      ],
+      "exercises": [
+        {
+          "id": "pdf-page-text-1",
+          "prompt": "شغّل المثال وتحقق من وجود سجلين رغم أن الصفحة الثانية بلا طبقة نص."
+        },
+        {
+          "id": "pdf-page-text-2",
+          "prompt": "ابحث عن Returns ضمن الصفحة الأولى وتأكد من غيابها في الثانية."
+        },
+        {
+          "id": "pdf-page-text-3",
+          "prompt": "اجمع فقط الصفحات غير الفارغة وتأكد من عدم إعادة ترقيم النتائج إذا حذفت الصفحات الفارغة."
+        }
+      ],
+      "mistake": "صفحة تعرض كتابة لكن extract_text يعيد فراغاً قد تكون صورة ممسوحة. افحص الصفحة بصرياً ووجود صور داخلها واستعمل OCR كمحاولة منفصلة.",
+      "comparison": "تجميع كل الصفحات قبل الإسناد يضيع رقم المصدر. استخراج قائمة مرقمة يحفظ ترتيب المصدر. احتفظ ببيانات جودة لكل صفحة كي تتعامل لاحقاً مع صفحات الصور والجداول.",
+      "solutions": [
+        "استعمل assert len(extract_pages(sample)) == 2 وثبّت أن أرقامها [1, 2].",
+        "مرّر sample وتحقق من أن النص الأول يتضمن Returns وأن الثاني يساوي سلسلة فارغة.",
+        "رشح النتيجة باستعمال [(number, text) for number, text in pages if text]. تجنب enumerate جديد حتى لا تتغير مراجع الصفحات."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يحدث في الصفحة الثانية من العينة؟",
+          "good": "يبقى رقمها 2 مع نص فارغ",
+          "wrong": [
+            "تُحذف وتُعاد تسمية الأولى",
+            "يُجرى OCR تلقائياً"
+          ],
+          "explanation": "القارئ يحتفظ بالصفحة، لكن استخراج الطبقة النصية لا يحلل البكسلات ولا يعيد ترتيب الصفحات."
+        },
+        {
+          "label": "لماذا قد تختلف نتيجة النص عن ترتيب الأعمدة؟",
+          "good": "وضع الحروف داخل الصفحة لا يحدد دائماً ترتيب القراءة",
+          "wrong": [
+            "لأن PDF لا يدعم عرض الأعمدة",
+            "لأن أرقام الصفحات تبدأ بصفر"
+          ],
+          "explanation": "PDF يصف التخطيط، وقد يعتمد ترتيب النص المستخرج على عمليات الرسم. رقم الصفحة لا يعيد ترتيب الحروف."
+        },
+        {
+          "label": "ما المعرف المناسب لإسناد نص في مستند؟",
+          "good": "هوية المستند ورقم الصفحة",
+          "wrong": [
+            "طول النص وحده",
+            "عنوان المشروع وحده"
+          ],
+          "explanation": "هوية المستند مع رقم صفحته تسمح بالرجوع إلى موضع المصدر. قد تتساوى أطوال النصوص وعناوين المشاريع."
+        }
+      ],
+      "solution": "استعمل مقارنة على مجال أرقام الصفحات، واختبر الحروف المستخرجة بشكل مستقل.",
+      "question": "لماذا تخزن رقم الصفحة قبل تصفية الصفحات الفارغة؟",
+      "answer": "حتى يبقى المؤشر مطابقاً لموضع المصدر عند فتح المستند."
+    },
+    {
+      "id": "ocr-page-routing",
+      "stage": "04-invoice-csv",
+      "url": "curriculum/04-invoice-csv/ocr-page-routing.html",
+      "title": "OCR Triage & Page Quality Signals",
+      "objective": "صنّف الصفحة وفق وجود الحروف والصور، وافصل الحاجة المحتملة إلى OCR عن الصفحة الفارغة.",
+      "concept": "Optical Character Recognition يحوّل أنماط الحروف في صورة إلى نص. لا تكفي محاولة استخراج طبقة PDF النصية لتشخيص الصفحة؛ الغياب قد يعني مسحاً ضوئياً أو صفحة بيضاء. وجود صورة مع نص معدوم أو قصير يعطي إشارة لتجربة OCR، وقد تكون الصورة مجرد شعار، لذا فهي إشارة عمل قابلة للمراجعة.",
+      "use": "يستقبل مركز دعم مستنداً فيه صفحة شروط رقمية وصفحة توقيع ممسوحة. يمرر نص الشروط مباشرة إلى محرك البحث، ويرسل الصفحة المحتملة للمسح إلى طابور OCR. يحفظ مصدر النص لكل صفحة كي يراجع المستخدم النص المستخرج بصرياً إذا كان مشوّهاً.",
+      "practice": "تأخذ العينة عدد الحروف الأبجدية والرقمية وإشارة وجود صورة. جرّب صفحة ذات نص طويل وصورة، وصفحة بصورة بلا نص، وصفحة بلا صورة أو نص. عند تفعيل OCR الفعلي ارسم صفحة مناسبة إلى صورة وحدد حزم اللغة ثم افحص الأرقام والحقول المهمة بعد التحويل.",
+      "reference": "https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html",
+      "command": "python3 example.py",
+      "output": "native ocr_candidate review",
+      "code": "def route_page(text: str, *, has_images: bool, minimum: int = 12) -> str:\n    if minimum < 1:\n        raise ValueError(\"Text threshold must be positive\")\n    characters = sum(char.isalnum() for char in text)\n    if characters >= minimum:\n        return \"native\"\n    if has_images:\n        return \"ocr_candidate\"\n    return \"review\"\n\nif __name__ == \"__main__\":\n    assert route_page(\"  \\n\", has_images=False) == \"review\"\n    assert route_page(\"A\", has_images=True) == \"ocr_candidate\"\n    assert route_page(\"Invoice 123456789\", has_images=True) == \"native\"\n    print(\n        route_page(\"Full return policy\", has_images=False),\n        route_page(\"\", has_images=True),\n        route_page(\"\", has_images=False),\n    )\n",
+      "example": "examples/ocr-page-routing/example.py",
+      "prerequisites": [
+        "pdf-page-text"
+      ],
+      "exercises": [
+        {
+          "id": "ocr-page-routing-1",
+          "prompt": "مرّر نصاً من 12 حرفاً بلا صور وتوقع native."
+        },
+        {
+          "id": "ocr-page-routing-2",
+          "prompt": "مرّر نصاً من حرف واحد مع صورة وتوقع ocr_candidate."
+        },
+        {
+          "id": "ocr-page-routing-3",
+          "prompt": "مرّر حد minimum=0 وتحقق من الرفض، ثم أعد تجربة مربع صورة بلا نص بحد 12."
+        }
+      ],
+      "mistake": "عند تصنيف صفحة تملؤها علامات ترقيم فقط بوصفها نصاً، راجع عتبة الحروف والأرقام بدلاً من len للنص الكامل. افحص مجموعة صفحات مأخوذة من الفئة نفسها قبل اختيار الحد.",
+      "comparison": "إرسال كل الصفحات إلى OCR يضيف وقتاً وقد يغير النص الرقمي الجيد. استخدام استخراج أصلي ثم إشارة ترشيح يقلل الحمل. اجمع نتائج مراجعة لتقييم الإشارة والحالات التي تفلت منها.",
+      "solutions": [
+        "استعمل route_page(\"ABCDEFGHIJKL\", has_images=False) وتأكد من native.",
+        "استعمل route_page(\"A\", has_images=True) وتوقع ocr_candidate، ثم بدّل has_images إلى False وتوقع review.",
+        "اعترض ValueError عند route_page(\"\",has_images=True,minimum=0)، وأعد المحاولة بالحد الافتراضي للتحقق من مسار الترشيح."
+      ],
+      "quiz": [
+        {
+          "label": "ما نتيجة وجود صورة مع نص رقمي كافٍ؟",
+          "good": "native في هذه القاعدة",
+          "wrong": [
+            "ocr_candidate دائماً",
+            "review دائماً"
+          ],
+          "explanation": "الشرط الأول يعطي أولوية للنص الكافي. صورة الشعار أو المخطط لا تعطل المسار النصي."
+        },
+        {
+          "label": "ماذا يعني ocr_candidate؟",
+          "good": "الصفحة مرشحة لفحص OCR",
+          "wrong": [
+            "تأكد وجود نص دقيق في الصورة",
+            "OCR اكتمل فعلاً"
+          ],
+          "explanation": "التصنيف يحدد مسار المعالجة فقط. لا يفحص الحروف داخل الصورة ولا يشغّل محرك OCR."
+        },
+        {
+          "label": "لماذا تحمل نتيجة OCR اسم مصدر النص؟",
+          "good": "كي يعرف المراجع كيف تولّد النص",
+          "wrong": [
+            "للدلالة على أن النص صحيح دائماً",
+            "كي يختفي رقم الصفحة"
+          ],
+          "explanation": "مصدر النص يوضح طريقة الاستخراج ويساعد في تتبع الأخطاء لكنه لا يضمن الصحة ولا يعوض رقم الصفحة."
+        }
+      ],
+      "solution": "اختبر حد الكثافة في الحالتين وميّز الإشارة عن إثبات المحتوى.",
+      "question": "ما سبب استعمال تصنيف ocr_candidate؟",
+      "answer": "وجود صورة وقلة النص يعطيان إشارة للفحص، ولا يثبتان أن الصورة تضم حروفاً."
+    },
+    {
+      "id": "page-chunking",
+      "stage": "04-invoice-csv",
+      "url": "curriculum/04-invoice-csv/page-chunking.html",
+      "title": "Page-Aware Chunks & Overlap",
+      "objective": "قطّع النص إلى نوافذ متداخلة مع مرجع صفحة وموضع لكل مقتطف.",
+      "concept": "Chunk وحدة نص يستهلكها الفهرس أو المسترجع. قد ينشأ المقتطف من نافذة كلمات داخل صفحة، ويسمح التداخل ببقاء العبارة ذات الصلة إذا وقعت قرب حد النافذة. يحتاج كل مقتطف معرفاً يعيده لموضعه، ويجب فصل مؤشر الصفحة عن إزاحة الكلمات.",
+      "use": "عند السؤال عن موعد إرجاع بضاعة قد يمتد الشرط مابين نهاية مقتطف وبداية التالي. نافذة قصيرة ذات تداخل مضبوط تحافظ على بعض السياق. وفي عرض المصدر تعرض واجهة المستخدم الصفحة نفسها حتى لو اختارت أكثر من مقتطف داخلها.",
+      "practice": "يستقبل المثال كل صفحة مستقلة، ويختار نصاً بحجم ست كلمات وتداخل كلمتين. الإزاحة صفرية ضمن قائمة الكلمات، وليست موضع محرف ضمن الملف. تحقق من أن آخر مقتطف يصل إلى نهاية الصفحة دون إعادة إنتاج ذيل لا يضيف كلمات جديدة.",
+      "reference": "https://docs.python.org/3/library/stdtypes.html#str.split",
+      "command": "python3 example.py",
+      "output": "2:0 2:4",
+      "code": "def chunks_for_page(page: int, text: str, *, size: int = 6, overlap: int = 2):\n    if page < 1 or not 0 <= overlap < size:\n        raise ValueError(\"Invalid page or window\")\n    words = text.split()\n    for start in range(0, len(words), size - overlap):\n        end = min(start + size, len(words))\n        yield {\n            \"page\": page, \"word_start\": start, \"word_end\": end,\n            \"text\": \" \".join(words[start:end]),\n        }\n        if end == len(words):\n            break\n\nif __name__ == \"__main__\":\n    chunks = list(chunks_for_page(2, \"one two three four five six seven eight\"))\n    assert [item[\"word_end\"] for item in chunks] == [6, 8]\n    assert all(item[\"page\"] == 2 for item in chunks)\n    assert not list(chunks_for_page(3, \"\"))\n    print(\" \".join(f\"{item['page']}:{item['word_start']}\" for item in chunks))\n",
+      "example": "examples/page-chunking/example.py",
+      "prerequisites": [
+        "ocr-page-routing"
+      ],
+      "exercises": [
+        {
+          "id": "page-chunking-1",
+          "prompt": "قطّع صفحة من ثلاث كلمات بحجم ست كلمات وتأكد من مقتطف واحد."
+        },
+        {
+          "id": "page-chunking-2",
+          "prompt": "استعمل عشر كلمات وحجم ست وتداخل كلمتين وتوقع موضعي 0 و4."
+        },
+        {
+          "id": "page-chunking-3",
+          "prompt": "أدخل overlap مساوياً للحجم وتوقع ValueError عند الاستهلاك، ثم اختبر حدود المقتطف الأخير."
+        }
+      ],
+      "mistake": "التداخل المساوي للحجم يجعل خطوة النافذة صفراً. افحص حجم النافذة والتداخل قبل الحلقة، وانتبه إلى أن الكود داخل المولد قد لا ينفذ إلا عند استهلاكه.",
+      "comparison": "تقطيع نص كل المستند قد يصنع مقتطفاً يعبر حدود الصفحات. التقطيع داخل الصفحة يحفظ الإسناد، وإضافة تداخل مضبوط تحافظ على بعض سياق الحد مع زيادة حجم الفهرس.",
+      "solutions": [
+        "استعمل list(chunks_for_page(1,\"a b c\")) وتحقق من مقتطف واحد وإزاحة نهاية 3.",
+        "اكتب قائمة من عشر كلمات مختلفة، واستعمل size=6 وoverlap=2. تحقق من word_start في [0,4] وword_end في [6,10].",
+        "استعمل list على chunks_for_page مع size=2 وoverlap=2 واعترض ValueError. ثم جرّب نصاً طوله سبع كلمات بحجم ست وتأكد من وصول آخر نهاية إلى 7."
+      ],
+      "quiz": [
+        {
+          "label": "بماذا توصف word_end؟",
+          "good": "مؤشر الكلمة التالية لنهاية المقتطف",
+          "wrong": [
+            "رقم الصفحة التالية",
+            "إزاحة بايت من ملف PDF"
+          ],
+          "explanation": "استعمال النهاية الحصرية يطابق تقطيع قوائم Python. ليس لها علاقة مباشرة بترتيب الصفحات أو الملف الثنائي."
+        },
+        {
+          "label": "ما فائدة التداخل؟",
+          "good": "الاحتفاظ بجزء من السياق حول الحد",
+          "wrong": [
+            "إلغاء الحاجة إلى بيانات المصدر",
+            "خفض عدد المقاطع دائماً"
+          ],
+          "explanation": "يكرر بعض الكلمات حول الحدود، وهو يزيد المحتوى المفهرس عادة. الإسناد يبقى مطلوباً."
+        },
+        {
+          "label": "متى ينبغي إنهاء الحلقة قبل خطوة لاحقة؟",
+          "good": "عندما يصل المقتطف الحالي إلى آخر كلمة",
+          "wrong": [
+            "عند بدء أول صفحة",
+            "عندما يساوي رقم الصفحة حجم النافذة"
+          ],
+          "explanation": "بعد الوصول إلى نهاية الصفحة لا توجد كلمات جديدة تغطيها النافذة التالية. القيم الأخرى لا تحدد نهاية النص."
+        }
+      ],
+      "solution": "تأكد من تغطية كل كلمة وأن التداخل لا ينتج ذيلاً لا يضيف كلمات.",
+      "question": "كيف تعرّف إزاحة المقتطف؟",
+      "answer": "بالصفحة وإزاحة الكلمات داخلها وفق القاعدة المعلنة، وهي مستقلة عن إزاحة البايتات."
+    },
+    {
       "id": "vector-baseline",
       "stage": "05-vector-baseline",
       "url": "curriculum/05-vector-baseline/vector-baseline.html",
@@ -1997,7 +2211,7 @@
       "code": "def similarity(left: tuple, right: tuple) -> float:\n    if len(left) != len(right):\n        raise ValueError(\"Vector dimensions differ\")\n    return sum(a * b for a, b in zip(left, right))\n\nvectors = [\n    (\"D-1\", \"other\", (1.0, 0.0)),\n    (\"D-2\", \"office\", (0.8, 0.2)),\n    (\"D-3\", \"office\", (0.3, 0.7)),\n]\nquery = (1.0, 0.0)\nranked = sorted(\n    (row for row in vectors if row[1] == \"office\"),\n    key=lambda row: similarity(row[2], query),\n    reverse=True,\n)\nprint(ranked[0][0])\n",
       "example": "examples/vector-baseline/example.py",
       "prerequisites": [
-        "multilingual-fields"
+        "page-chunking"
       ],
       "exercises": [
         {
@@ -2345,7 +2559,26 @@
         },
         {
           "lesson": "vector-baseline",
-          "task": "رتّب النتائج المرشحة لكل عميل. قارن مجموعة صغيرة مرتبة يدوياً بالنتائج الفعلية."
+          "task": "حضّر مقتطفات قابلة للفهرسة من ملف PDF مختلط. احتفظ برقم الصفحة وموضع المقتطف وبصمة المصدر، وسجّل صورة الصفحة الثانية كمرشّحة لـ OCR ثم استخدم المقتطفات عند تنفيذ الاسترجاع الدلالي.",
+          "files": [
+            {
+              "url": "projects/document-hub/pdf_index.py",
+              "label": "تهيئة صفحات PDF للفهرسة"
+            },
+            {
+              "url": "projects/document-hub/test_pdf_index.py",
+              "label": "اختبارات مسارات الصفحات"
+            },
+            {
+              "url": "datasets/pdf/mixed-pages.pdf",
+              "label": "ملف PDF اصطناعي مختلط"
+            },
+            {
+              "url": "projects/document-hub/README.md",
+              "label": "خطوات التشغيل"
+            }
+          ],
+          "command": "python3 projects/document-hub/pdf_index.py datasets/pdf/mixed-pages.pdf"
         },
         {
           "lesson": "grounding",
