@@ -3938,6 +3938,219 @@
       "answer": "قس الزمن المنقضي وسجّل العملية والحالة ومعرف الطلب وفق مخطط حقول محدود."
     },
     {
+      "id": "service-health-probes",
+      "stage": "11-telemetry",
+      "url": "curriculum/11-telemetry/service-health-probes.html",
+      "title": "Liveness, Readiness & Dependency Failures",
+      "objective": "افصل سلامة عملية الخدمة عن قدرتها الحالية على استقبال الطلبات.",
+      "concept": "Liveness يسأل هل عملية الخدمة تحتاج إعادة تشغيل. Readiness يسأل هل يمكن توجيه طلبات إليها الآن. قد تبقى واجهة HTTP حية في الوقت الذي يتوقف فيه مخزن بياناتها مؤقتاً. ربط الحالتين بإخفاق تخزين عابر قد يدفع منظّم التشغيل إلى إعادة تشغيل عدد كبير من النسخ بلا حاجة.",
+      "use": "خدمة تسجيل الوثائق تعمل على أكثر من نسخة. إذا تعذر فتح قاعدة البيانات على نسخة معينة، تفيد حالة 503 في وقف استقبال طلبات جديدة على تلك النسخة. تستمر إشارة liveness في إظهار أن العملية تستطيع الرد ويظل التشخيص متاحاً.",
+      "practice": "ابن عقداً لنتيجة كل فحص. فحص الجاهزية يتحقق من التبعية ضمن مهلة قصيرة وقد يعيد unavailable دون تسريب تفاصيل الاستثناء. في التطبيق الفعلي استعمل اختباراً منخفض الكلفة وتجنب إنشاء جدول أو إعادة فهرسة ضمن الفحص.",
+      "reference": "https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/",
+      "command": "python3 example.py",
+      "output": "200 503 200",
+      "code": "def live() -> tuple[int, str]:\n    return 200, \"alive\"\n\ndef ready(check_storage) -> tuple[int, str]:\n    try:\n        check_storage()\n    except OSError:\n        return 503, \"not_ready\"\n    return 200, \"ready\"\n\nif __name__ == \"__main__\":\n    def unavailable():\n        raise OSError(\"Temporary storage outage\")\n\n    assert ready(unavailable)[1] == \"not_ready\"\n    print(live()[0], ready(unavailable)[0], ready(lambda: None)[0])\n",
+      "example": "examples/service-health-probes/example.py",
+      "prerequisites": [
+        "telemetry"
+      ],
+      "exercises": [
+        {
+          "id": "service-health-probes-1",
+          "prompt": "مرّر فحص تخزين ناجحاً وتحقق من 200 وready."
+        },
+        {
+          "id": "service-health-probes-2",
+          "prompt": "حاكِ فشل فتح التخزين وتأكد من أن readiness يعيد 503 بينما liveness يبقى 200."
+        },
+        {
+          "id": "service-health-probes-3",
+          "prompt": "أضف عداداً لمحاولات فحص التبعية وأثبت أن live لا يستدعيها."
+        }
+      ],
+      "mistake": "إعادة تشغيل نسخ التطبيق لحظة تعطل قاعدة خارجية تشير غالباً إلى ربط ليفنس بفحص التخزين. قارن مؤشرات العملية مع جاهزية التبعيات في نفس اللحظة.",
+      "comparison": "فحص وحيد يصعّب التمييز بين موت العملية وتعطل التبعية. فصل الفحصين يوضّح قرار التوجيه. قلل كلفة فحص التخزين وامنع كشف تفاصيل الاتصال.",
+      "solutions": [
+        "استعمل ready(lambda: None) وتوقع (200,\"ready\").",
+        "مرّر unavailable إلى ready وتحقق من (503,\"not_ready\") ثم قارن live() بـ (200,\"alive\").",
+        "اعتمد دالة تخزين تسجل نداءاتها. افحص أن استدعاء live() لا يغير العداد واستدعاء ready يغيره مرة واحدة."
+      ],
+      "quiz": [
+        {
+          "label": "إلى ماذا تشير readiness؟",
+          "good": "قدرة النسخة الحالية على استقبال الطلبات",
+          "wrong": [
+            "أن الخادم يجب أن يُعاد تشغيله دائماً",
+            "ارتفاع سرعة جميع التبعيات"
+          ],
+          "explanation": "الجاهزية شرط توجيه. قد تتوقف لفترة قصيرة وتعود عند تعافي التبعية دون إعادة تشغيل."
+        },
+        {
+          "label": "ما الذي يجب أن تعيده الجاهزية حين ينقطع التخزين؟",
+          "good": "503 مع حالة مختصرة",
+          "wrong": [
+            "كلمة المرور للتشخيص",
+            "200 لأن العملية حيّة"
+          ],
+          "explanation": "الرد يعبّر عن عدم القدرة الحالية ويختصر التفاصيل. العملية قد تبقى حيّة في فحص منفصل."
+        },
+        {
+          "label": "ما السلوك المناسب لفحص دوري؟",
+          "good": "عملية منخفضة الكلفة بمهلة قصيرة",
+          "wrong": [
+            "إعادة فهرسة الملفات",
+            "قراءة حمولة العميل كاملة"
+          ],
+          "explanation": "يتكرر الفحص كثيراً ولا ينبغي له إضافة حمل غير لازم أو الاطلاع على بيانات المستخدم."
+        }
+      ],
+      "solution": "اختبر جداول نتائج الفحوص دون قاعدة بيانات حقيقية ثم أضف اختبار تكامل منفصلاً.",
+      "question": "لماذا لا يجعل فشل قاعدة البيانات العملية غير حية بالضرورة؟",
+      "answer": "لأن العملية تستطيع الرد والتشخيص مع عدم قدرتها على خدمة الطلبات المعتمدة على تلك القاعدة."
+    },
+    {
+      "id": "bounded-http-metrics",
+      "stage": "11-telemetry",
+      "url": "curriculum/11-telemetry/bounded-http-metrics.html",
+      "title": "Bounded Metrics Labels & HTTP Latency",
+      "objective": "سجّل زمن الطلب وحالته تحت أسماء مسارات ثابتة قابلة للتجميع.",
+      "concept": "Counter عداد تراكمي من لحظة بدء العملية. لتلخيص مدة الطلبات يمكن جمع الزمن بالثواني مع عد الطلبات. Labels تفصل السلاسل، لكن إضافة معرف عميل أو عنوان مستند إلى label يمكن أن تولد عدداً متزايداً دون حد. اسم قالب المسار وفئة رمز الحالة خيارات ذات نطاق محصور.",
+      "use": "تخدم واجهة الوثائق آلاف المعرفات عبر المسار نفسه. يريد فريق التشغيل معرفة بطء القراءة وزيادة أخطاء الخادم. جمع كل المعرفات تحت اسم read_document يعطي سلسلة واحدة لكل فئة خطأ ويساعد في حماية الخصوصية.",
+      "practice": "استعمل ساعة رتيبة لقياس الزمن المنقضي وأرسل الأعداد بأسماء توضح الوحدة مثل duration_seconds. تحقّق من أن طلبين لمعرفين مختلفين يضيفان إلى نفس الفريق التشغيلي. في تشغيل بعدة عمليات يجب أن يجمع نظام القياس بيانات كل عملية أو يستخدم مخزناً مخصصاً.",
+      "reference": "https://prometheus.io/docs/practices/naming/",
+      "command": "python3 example.py",
+      "output": "2 0.30",
+      "code": "from collections import defaultdict\n\ndef summarize(samples) -> dict:\n    metrics = defaultdict(lambda: [0, 0.0])\n    for route, status, seconds in samples:\n        key = (route, f\"{status // 100}xx\")\n        metrics[key][0] += 1\n        metrics[key][1] += seconds\n    return dict(metrics)\n\nif __name__ == \"__main__\":\n    report = summarize([\n        (\"read_document\", 200, 0.1), (\"read_document\", 200, 0.2),\n        (\"read_document\", 404, 0.03),\n    ])\n    hits, seconds = report[\"read_document\", \"2xx\"]\n    assert report[\"read_document\", \"4xx\"][0] == 1\n    print(f\"{hits} {seconds:.2f}\")\n",
+      "example": "examples/bounded-http-metrics/example.py",
+      "prerequisites": [
+        "service-health-probes"
+      ],
+      "exercises": [
+        {
+          "id": "bounded-http-metrics-1",
+          "prompt": "جمّع طلبين ناجحين للمسار نفسه وتحقق من العدد ومجموع الزمن."
+        },
+        {
+          "id": "bounded-http-metrics-2",
+          "prompt": "أضف 404 و503 وافحص فصل فئات الحالات الثلاث."
+        },
+        {
+          "id": "bounded-http-metrics-3",
+          "prompt": "افترض مسارات بمعرفات مختلفة وحولها إلى نفس اسم قالب القراءة قبل إرسال القياسات."
+        }
+      ],
+      "mistake": "إذا ارتفع عدد سلاسل القياس مع عدد الوثائق، افحص الوسوم بحثاً عن معرّف المورد أو المسار الخام. استبدله باسم قالب ثابت.",
+      "comparison": "كتابة لحظات زمن لكل طلب تفيد التحقيق لكن التجميع يسهل المقارنة التشغيلية. حل الوسوم المحدودة يحافظ على الأنماط. تستعمل خدمة متعددة العمليات نظام جمع مخصصاً.",
+      "solutions": [
+        "أضف (\"read_document\",200,0.1) و(\"read_document\",201,0.2) وتوقع مفتاح 2xx بعدد 2 ومجموع 0.3.",
+        "أضف ملاحظتين برمزي 404 و503. تحقق من عرض 4xx و5xx دون تعديل مقياس 2xx.",
+        "حوّل /documents/12 و/documents/32 إلى الاسم read_document قبل summarize. قارن مفاتيح التقرير وتوقع سلسلة واحدة للحالة نفسها."
+      ],
+      "quiz": [
+        {
+          "label": "ما الوحدة في duration_seconds؟",
+          "good": "الثواني",
+          "wrong": [
+            "ميلي ثانية لكل سجل",
+            "عدد الطلبات"
+          ],
+          "explanation": "اسم المقياس يعلن وحدته. عد الطلبات مقياس منفصل حتى لو استُعمل مع الزمن لحساب المتوسط."
+        },
+        {
+          "label": "لماذا لا نستعمل عنوان الوثيقة كوسم؟",
+          "good": "يضيف سلاسل كثيرة وقد يكشف محتوى خاصاً",
+          "wrong": [
+            "لأنه لا يمكن أن يكون نصاً",
+            "لأنه يساوي رمز HTTP"
+          ],
+          "explanation": "العناوين نصوص ممكنة عادة، لكن عدد القيم وتسرب المحتوى يجعلانها غير مناسبة."
+        },
+        {
+          "label": "أي ساعة تناسب قياس الزمن المنقضي؟",
+          "good": "ساعة رتيبة مثل perf_counter",
+          "wrong": [
+            "ساعة قد تعدل بالوقت المدني فقط",
+            "ساعة تقرأ تاريخ الفاتورة"
+          ],
+          "explanation": "الساعة الرتيبة تحفظ ترتيب القياسات خلال الطلب. التاريخ المدني وتاريخ الفاتورة ليسا عداد مدة."
+        }
+      ],
+      "solution": "اختبر مفاتيح القياسات لتتأكد من غياب معرفات الموارد.",
+      "question": "لماذا نتجنب Request ID كوسم قياس؟",
+      "answer": "لأنه فريد في العادة وينشئ سلسلة جديدة مع كل طلب مما يضاعف حجم البيانات."
+    },
+    {
+      "id": "deployment-config",
+      "stage": "11-telemetry",
+      "url": "curriculum/11-telemetry/deployment-config.html",
+      "title": "Deployment Settings & Fail-Fast Validation",
+      "objective": "تحقق مبكراً من إعدادات النشر وأبقِ مفاتيح الخدمات خارج سجلات الإقلاع.",
+      "concept": "Deployment Configuration مجموعة القيم التي تتغير حسب البيئة، مثل مسار التخزين ومدة فحص الجاهزية. تمر القيم من متغيرات البيئة أو مدير أسرار إلى دالة تحقق صريحة عند الإقلاع. أخطاء الإعداد ينبغي تشخيصها بذكر الحقل المعيب دون عرض القيمة السرية أو مسار خاص في سجل عام.",
+      "use": "تشغّل المؤسسة نسخة تطوير على ملف مؤقت ونسخة مختبر على تخزين دائم. تمرير مسار واضح يمنع خدمة من فتح قاعدة أخرى بالخطأ. يمكن للمختبر تعيين defaults آمنة، بينما تطلب بيئة النشر حقولاً إضافية وفق عقدها.",
+      "practice": "في المثال يقبل محلل المهلة ثواني بين 1 و5. يحتفظ بمفتاح الخدمة دون طباعته؛ وحتى repr لكائن الإعدادات يستثنيه. افحص فشل القيمة الفارغة والفشل عند قيمة عددية خارج المجال قبل أن يفتح التطبيق مسارات إنتاج.",
+      "reference": "https://12factor.net/config",
+      "command": "python3 example.py",
+      "output": "ready_timeout=2",
+      "code": "from dataclasses import dataclass, field\nfrom typing import Mapping\n\n@dataclass(frozen=True)\nclass Deployment:\n    ready_timeout: int\n    provider_key: str = field(repr=False)\n\ndef parse_settings(values: Mapping[str, str]) -> Deployment:\n    key = values.get(\"PROVIDER_KEY\", \"\").strip()\n    if not key:\n        raise ValueError(\"PROVIDER_KEY is required\")\n    try:\n        timeout = int(values.get(\"READY_TIMEOUT\", \"2\"))\n    except ValueError:\n        raise ValueError(\"READY_TIMEOUT must be an integer\") from None\n    if not 1 <= timeout <= 5:\n        raise ValueError(\"READY_TIMEOUT must be between 1 and 5\")\n    return Deployment(timeout, key)\n\nif __name__ == \"__main__\":\n    config = parse_settings({\"PROVIDER_KEY\": \"classroom-only\"})\n    assert \"classroom-only\" not in repr(config)\n    print(f\"ready_timeout={config.ready_timeout}\")\n",
+      "example": "examples/deployment-config/example.py",
+      "prerequisites": [
+        "bounded-http-metrics"
+      ],
+      "exercises": [
+        {
+          "id": "deployment-config-1",
+          "prompt": "مرّر PROVIDER_KEY تجريبياً بلا قيمة مهلة وتوقع القيمة 2."
+        },
+        {
+          "id": "deployment-config-2",
+          "prompt": "مرّر READY_TIMEOUT بقيمة abc ثم 0 وتحقق من رفض كل منهما."
+        },
+        {
+          "id": "deployment-config-3",
+          "prompt": "اختبر أن repr لا يضم المفتاح، ثم اكتب اختباراً لغياب المفتاح من البيئة."
+        }
+      ],
+      "mistake": "إذا بدأ التطبيق بالاتصال بمخزن خاطئ فتحقق من القيم الفعلية بعد إنشاء الإعدادات دون طباعة الأسرار. فشل مبكر باسم الحقل أسرع للتشخيص من خطأ طلب لاحق.",
+      "comparison": "التكوين الثابت في المصدر يتطلب بناءً جديداً عند النشر. متغيرات البيئة تفصل البيانات المتغيرة. تحقق الأنواع وقيود النشر مع إخفاء الأسرار عند التسجيل يحمي التشغيل.",
+      "solutions": [
+        "استعمل parse_settings({\"PROVIDER_KEY\":\"dummy\"}) وتوقع ready_timeout == 2.",
+        "مرّر READY_TIMEOUT بقيمة abc وتوقع خطأ التحويل، ثم 0 وتوقع خطأ المجال.",
+        "أنشئ config بقيمة dummy وأكد أن \"dummy\" غائبة من repr، ثم مرّر {} وتحقق من PROVIDER_KEY is required."
+      ],
+      "quiz": [
+        {
+          "label": "متى تُحوّل قيمة READY_TIMEOUT إلى عدد؟",
+          "good": "أثناء تحميل إعدادات التطبيق",
+          "wrong": [
+            "بعد أول تعطل في التخزين",
+            "بعد كل استعلام فقط"
+          ],
+          "explanation": "الفشل المبكر يمنع إطلاق نسخة تعمل بقيمة غير صالحة. التحويل ليس عملية خاصة بطلب استعلام."
+        },
+        {
+          "label": "هل repr=False يكفي لحجب المفتاح عن كل تسجيل؟",
+          "good": "يحجبه عن repr فقط",
+          "wrong": [
+            "يشفّره دائماً",
+            "يحذفه من متغير البيئة"
+          ],
+          "explanation": "يبقى المفتاح في كائن الإعدادات. تحتاج مسارات السجل إلى قائمة حقول صريحة حتى عند وجود repr آمن."
+        },
+        {
+          "label": "ماذا يخرج عند READY_TIMEOUT=0؟",
+          "good": "خطأ مجال الحقل",
+          "wrong": [
+            "استخدام 0 بصمت",
+            "طباعة المفتاح لتشخيص المشكلة"
+          ],
+          "explanation": "المجال المعلن 1 إلى 5، والدالة تعلن خطأ الحقل دون أسرار."
+        }
+      ],
+      "solution": "افصل تحقق وجود الحقل عن تحقق شكله ومجاله.",
+      "question": "لماذا يفضل فشل الإقلاع قبل استقبال طلبات بإعداد غير صالح؟",
+      "answer": "كي يُكتشف خطأ النشر مبكراً ولا تصل الخدمة إلى مسار لا يستطيع التنفيذ بصورة متوقعة."
+    },
+    {
       "id": "tenancy",
       "stage": "12-tenancy",
       "url": "curriculum/12-tenancy/tenancy.html",
@@ -3952,7 +4165,7 @@
       "code": "from __future__ import annotations\n\ndocuments = {\n    (\"office\", \"D-1\"): \"Office terms\",\n    (\"warehouse\", \"D-1\"): \"Warehouse terms\",\n}\n\ndef read_document(tenant: str, document_id: str) -> str | None:\n    return documents.get((tenant, document_id))\n\nassert read_document(\"unknown\", \"D-1\") is None\nprint(read_document(\"office\", \"D-1\"))\n",
       "example": "examples/tenancy/example.py",
       "prerequisites": [
-        "telemetry"
+        "deployment-config"
       ],
       "exercises": [
         {
@@ -4220,8 +4433,23 @@
           "command": "python3 projects/document-hub/evaluate_answers.py --split holdout"
         },
         {
-          "lesson": "telemetry",
-          "task": "قِس زمن الاسترجاع والحالة دون تضمين نص السؤال. وثّق طريقة متابعة تغيير إصدار البحث."
+          "lesson": "service-health-probes",
+          "task": "شغّل واجهة المستندات وافحص مساري الصحة. اجمع زمن الطلبات حسب اسم العملية وفئة الاستجابة، ثم اختبر غياب أسماء الوثائق والمعرفات من سجلات التشغيل.",
+          "files": [
+            {
+              "url": "projects/document-hub/operations.py",
+              "label": "مسارات الصحة والقياسات"
+            },
+            {
+              "url": "projects/document-hub/test_operations.py",
+              "label": "اختبارات الجاهزية وخصوصية السجل"
+            },
+            {
+              "url": "projects/document-hub/README.md",
+              "label": "خطوات التشغيل"
+            }
+          ],
+          "command": "python3 -m uvicorn api:create_app --factory --app-dir projects/document-hub --no-access-log"
         },
         {
           "lesson": "tenancy",

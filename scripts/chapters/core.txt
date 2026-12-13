@@ -1638,6 +1638,82 @@ event = observation(perf_counter(), True)
 assert event["duration_ms"] >= 0
 print(event["operation"])
 ---
+11|service-health-probes|Production AI, LLMOps & Security|Liveness, Readiness & Dependency Failures|افصل سلامة عملية الخدمة عن قدرتها الحالية على استقبال الطلبات.|https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+Liveness يسأل هل عملية الخدمة تحتاج إعادة تشغيل. Readiness يسأل هل يمكن توجيه طلبات إليها الآن. قد تبقى واجهة HTTP حية في الوقت الذي يتوقف فيه مخزن بياناتها مؤقتاً. ربط الحالتين بإخفاق تخزين عابر قد يدفع منظّم التشغيل إلى إعادة تشغيل عدد كبير من النسخ بلا حاجة.
+خدمة تسجيل الوثائق تعمل على أكثر من نسخة. إذا تعذر فتح قاعدة البيانات على نسخة معينة، تفيد حالة 503 في وقف استقبال طلبات جديدة على تلك النسخة. تستمر إشارة liveness في إظهار أن العملية تستطيع الرد ويظل التشخيص متاحاً.
+ابن عقداً لنتيجة كل فحص. فحص الجاهزية يتحقق من التبعية ضمن مهلة قصيرة وقد يعيد unavailable دون تسريب تفاصيل الاستثناء. في التطبيق الفعلي استعمل اختباراً منخفض الكلفة وتجنب إنشاء جدول أو إعادة فهرسة ضمن الفحص.
+python3 example.py|200 503 200
+def live() -> tuple[int, str]:
+    return 200, "alive"
+
+def ready(check_storage) -> tuple[int, str]:
+    try:
+        check_storage()
+    except OSError:
+        return 503, "not_ready"
+    return 200, "ready"
+
+if __name__ == "__main__":
+    def unavailable():
+        raise OSError("Temporary storage outage")
+
+    assert ready(unavailable)[1] == "not_ready"
+    print(live()[0], ready(unavailable)[0], ready(lambda: None)[0])
+---
+11|bounded-http-metrics|Production AI, LLMOps & Security|Bounded Metrics Labels & HTTP Latency|سجّل زمن الطلب وحالته تحت أسماء مسارات ثابتة قابلة للتجميع.|https://prometheus.io/docs/practices/naming/
+Counter عداد تراكمي من لحظة بدء العملية. لتلخيص مدة الطلبات يمكن جمع الزمن بالثواني مع عد الطلبات. Labels تفصل السلاسل، لكن إضافة معرف عميل أو عنوان مستند إلى label يمكن أن تولد عدداً متزايداً دون حد. اسم قالب المسار وفئة رمز الحالة خيارات ذات نطاق محصور.
+تخدم واجهة الوثائق آلاف المعرفات عبر المسار نفسه. يريد فريق التشغيل معرفة بطء القراءة وزيادة أخطاء الخادم. جمع كل المعرفات تحت اسم read_document يعطي سلسلة واحدة لكل فئة خطأ ويساعد في حماية الخصوصية.
+استعمل ساعة رتيبة لقياس الزمن المنقضي وأرسل الأعداد بأسماء توضح الوحدة مثل duration_seconds. تحقّق من أن طلبين لمعرفين مختلفين يضيفان إلى نفس الفريق التشغيلي. في تشغيل بعدة عمليات يجب أن يجمع نظام القياس بيانات كل عملية أو يستخدم مخزناً مخصصاً.
+python3 example.py|2 0.30
+from collections import defaultdict
+
+def summarize(samples) -> dict:
+    metrics = defaultdict(lambda: [0, 0.0])
+    for route, status, seconds in samples:
+        key = (route, f"{status // 100}xx")
+        metrics[key][0] += 1
+        metrics[key][1] += seconds
+    return dict(metrics)
+
+if __name__ == "__main__":
+    report = summarize([
+        ("read_document", 200, 0.1), ("read_document", 200, 0.2),
+        ("read_document", 404, 0.03),
+    ])
+    hits, seconds = report["read_document", "2xx"]
+    assert report["read_document", "4xx"][0] == 1
+    print(f"{hits} {seconds:.2f}")
+---
+11|deployment-config|Production AI, LLMOps & Security|Deployment Settings & Fail-Fast Validation|تحقق مبكراً من إعدادات النشر وأبقِ مفاتيح الخدمات خارج سجلات الإقلاع.|https://12factor.net/config
+Deployment Configuration مجموعة القيم التي تتغير حسب البيئة، مثل مسار التخزين ومدة فحص الجاهزية. تمر القيم من متغيرات البيئة أو مدير أسرار إلى دالة تحقق صريحة عند الإقلاع. أخطاء الإعداد ينبغي تشخيصها بذكر الحقل المعيب دون عرض القيمة السرية أو مسار خاص في سجل عام.
+تشغّل المؤسسة نسخة تطوير على ملف مؤقت ونسخة مختبر على تخزين دائم. تمرير مسار واضح يمنع خدمة من فتح قاعدة أخرى بالخطأ. يمكن للمختبر تعيين defaults آمنة، بينما تطلب بيئة النشر حقولاً إضافية وفق عقدها.
+في المثال يقبل محلل المهلة ثواني بين 1 و5. يحتفظ بمفتاح الخدمة دون طباعته؛ وحتى repr لكائن الإعدادات يستثنيه. افحص فشل القيمة الفارغة والفشل عند قيمة عددية خارج المجال قبل أن يفتح التطبيق مسارات إنتاج.
+python3 example.py|ready_timeout=2
+from dataclasses import dataclass, field
+from typing import Mapping
+
+@dataclass(frozen=True)
+class Deployment:
+    ready_timeout: int
+    provider_key: str = field(repr=False)
+
+def parse_settings(values: Mapping[str, str]) -> Deployment:
+    key = values.get("PROVIDER_KEY", "").strip()
+    if not key:
+        raise ValueError("PROVIDER_KEY is required")
+    try:
+        timeout = int(values.get("READY_TIMEOUT", "2"))
+    except ValueError:
+        raise ValueError("READY_TIMEOUT must be an integer") from None
+    if not 1 <= timeout <= 5:
+        raise ValueError("READY_TIMEOUT must be between 1 and 5")
+    return Deployment(timeout, key)
+
+if __name__ == "__main__":
+    config = parse_settings({"PROVIDER_KEY": "classroom-only"})
+    assert "classroom-only" not in repr(config)
+    print(f"ready_timeout={config.ready_timeout}")
+---
 12|tenancy|Enterprise AI Engineering|Tenant-Scoped Repositories|اختبر عزل السجلات حتى عند تطابق معرف المستند بين عميلين.|https://docs.python.org/3/tutorial/datastructures.html
 Tenant نطاق عميل داخل خدمة مشتركة. قد يشترك العملاء في جداول وخوادم التنفيذ بينما تبقى صلاحياتهم وبياناتهم منفصلة. يتبع معرف النطاق جميع الطبقات التي تقرأ أو تحفظ أو تخزن نتيجة مؤقتة.
 إذا احتفظ مزود SaaS بعرض أسعار لكل شركة، فمفتاح مخبأ يعتمد على رقم العرض فقط يعرض بيانات خاطئة عند تطابق الرقم. أضف هوية العميل الموثقة إلى عملية القراءة والمفتاح.

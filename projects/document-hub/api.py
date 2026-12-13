@@ -9,6 +9,8 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
 
+from operations import install_operations
+
 SCHEMA_VERSION = 2
 
 
@@ -16,6 +18,7 @@ SCHEMA_VERSION = 2
 class Settings:
     database: Path
     tenant: str
+    readiness_timeout: int = 2
 
     @classmethod
     def from_env(cls):
@@ -23,7 +26,13 @@ class Settings:
         tenant = os.environ.get("HUB_TENANT", "office").strip()
         if not database or not tenant:
             raise ValueError("HUB_DATABASE and HUB_TENANT must be non-empty")
-        return cls(Path(database), tenant)
+        try:
+            readiness_timeout = int(os.environ.get("HUB_READY_TIMEOUT", "2"))
+        except ValueError:
+            raise ValueError("HUB_READY_TIMEOUT must be an integer") from None
+        if not 1 <= readiness_timeout <= 5:
+            raise ValueError("HUB_READY_TIMEOUT must be between 1 and 5")
+        return cls(Path(database), tenant, readiness_timeout)
 
 
 class DocumentInput(BaseModel):
@@ -86,4 +95,5 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(404, "Document not found")
         return dict(row)
 
+    install_operations(app, settings.database, SCHEMA_VERSION, settings.readiness_timeout)
     return app

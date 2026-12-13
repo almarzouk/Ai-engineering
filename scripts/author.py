@@ -206,6 +206,16 @@ projects[0]['milestones'][9].update({
     ],
     'command': 'python3 projects/document-hub/evaluate_answers.py --split holdout',
 })
+projects[0]['milestones'][10].update({
+    'lesson': 'service-health-probes',
+    'task': 'شغّل واجهة المستندات وافحص مساري الصحة. اجمع زمن الطلبات حسب اسم العملية وفئة الاستجابة، ثم اختبر غياب أسماء الوثائق والمعرفات من سجلات التشغيل.',
+    'files': [
+        {'url': 'projects/document-hub/operations.py', 'label': 'مسارات الصحة والقياسات'},
+        {'url': 'projects/document-hub/test_operations.py', 'label': 'اختبارات الجاهزية وخصوصية السجل'},
+        {'url': 'projects/document-hub/README.md', 'label': 'خطوات التشغيل'},
+    ],
+    'command': 'python3 -m uvicorn api:create_app --factory --app-dir projects/document-hub --no-access-log',
+})
 projects.append({
     'id': 'business-data-processor', 'title': 'Business Data Processor',
     'url': 'projects/business-data-processor.html',
