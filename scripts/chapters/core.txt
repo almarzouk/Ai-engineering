@@ -1731,3 +1731,71 @@ def read_document(tenant: str, document_id: str) -> str | None:
 
 assert read_document("unknown", "D-1") is None
 print(read_document("office", "D-1"))
+---
+12|enterprise-tenant-identity|Enterprise AI Engineering|Authenticated Identity & Tenant Selection|تحقّق من العضوية قبل استعمال قيمة العميل التي يختارها الطلب.|https://fastapi.tiangolo.com/tutorial/security/first-steps/
+Authentication يثبت هوية المستدعي، بينما Tenant Selection يحدد نطاق الشركة التي يريد العمل ضمنها. يحق للعميل طلب نطاق، لكن التطبيق يربط هذا الاختيار بعضويات المستخدم الموثقة. هوية المورد وحدها لا تحدد من يملك حق الوصول إليه.
+يدير مستشار فواتير شركتين من جلسة واحدة. يحدد الطلب الشركة المختارة في عنوان المسار، ويفحص التطبيق أن المستشار عضو فيها قبل البحث عن المستند. إذا غابت المصادقة يعاد 401، وإذا تحققت الهوية ولم يملك المستخدم العضوية تعاد حالة رفض وفق عقد النظام.
+تستعمل العينة قاموساً يفصل الرمز التجريبي عن أسماء الأشخاص، ثم تربط كل شخص بعضوية. اختبر رمزاً غير قائم ثم رمزاً صحيحاً لنطاق يملكه وآخر خارج عضويته. في خدمة فعلية استند إلى مزوّد هوية معتمد وآلية إدارة انتهاء الجلسات.
+python3 example.py|200 403 401
+def authorize(token: str, requested: str, sessions: dict, memberships: dict) -> int:
+    user = sessions.get(token)
+    if user is None:
+        return 401
+    if requested not in memberships.get(user, set()):
+        return 403
+    return 200
+
+if __name__ == "__main__":
+    sessions = {"classroom-session": "reviewer"}
+    memberships = {"reviewer": {"office"}}
+    results = [authorize(token, tenant, sessions, memberships) for token, tenant in [
+        ("classroom-session", "office"), ("classroom-session", "warehouse"), ("expired", "office"),
+    ]]
+    assert results == [200, 403, 401]
+    print(*results)
+---
+12|enterprise-role-permissions|Enterprise AI Engineering|Tenant Membership Roles & Action Authorization|قيّد كل إجراء بدور المستخدم داخل العميل المختار.|https://csrc.nist.gov/projects/role-based-access-control
+Role-Based Access Control يربط الإجراء بمجموعة صلاحيات تمثل دوراً. في تطبيق متعدد العملاء يستطيع الشخص أن يكون محرراً لدى شركة وقارئاً لدى أخرى. لذلك تختار العضوية الدور ضمن نطاق الطلب، ثم تتحقق من الإجراء المطلوب قبل أي تعديل.
+تتيح منصة المستندات للقارئ معاينة سجل، وتتيح للمحرّر إنشاءه داخل شركته. إذا سمح التطبيق بالكتابة بناءً على دور عام من جلسة سابقة، قد تنتقل صلاحية التحرير إلى شركة أخرى. اجعل لكل عضوية عقداً واضحاً واختبر مستخدماً بأدوار مختلفة عبر عميلين.
+اعتمد جدولاً صريحاً للأدوار والأفعال. إذا كان الدور غير معروف أو الإجراء غير معلن، ارفض بصورة افتراضية. اختبر القراءة والكتابة لنفس المستخدم في نطاقين. أضف تسجيل أحداث الصلاحيات إلى تطبيق الإنتاج حسب احتياجات التدقيق.
+python3 example.py|True False True
+PERMISSIONS = {"reader": {"read"}, "editor": {"read", "write"}}
+
+def can_act(memberships: dict, tenant: str, action: str) -> bool:
+    role = memberships.get(tenant)
+    return action in PERMISSIONS.get(role, set())
+
+if __name__ == "__main__":
+    memberships = {"office": "editor", "warehouse": "reader"}
+    assert not can_act(memberships, "unknown", "read")
+    print(
+        can_act(memberships, "office", "write"),
+        can_act(memberships, "warehouse", "write"),
+        can_act(memberships, "warehouse", "read"),
+    )
+---
+12|enterprise-fixed-window|Enterprise AI Engineering|Fixed-Window Tenant Request Quotas|احسب حصة مشتركة لكل عميل وحدد متى يمكن إعادة الطلب المرفوض.|https://learn.microsoft.com/en-us/azure/architecture/patterns/throttling
+Rate Limit حد لكمية الطلبات خلال مدة. تقسم نافذة ثابتة الوقت إلى فترات معلنة، وتشارك طلبات العميل نفسه عداداً واحداً. عندما يُستنفد الحد، يعيد التطبيق 429 مع مدة انتظار تقريبية إلى بداية النافذة التالية. قد يسمح النظام بدفعتين متقاربتين زمنياً عند حد نافذتين، لذلك تتطلب بعض الأحمال خوارزمية مختلفة.
+تحتاج خدمة فواتير متعددة العملاء حماية تكلفة الاسترجاع. إذا أرسل عميل طلبات كثيرة ينبغي استمرار خدمة عميل آخر. لا تحسب الطلبات غير المصرح بها على حصة الشركة المستهدفة؛ طبّق المصادقة والتفويض قبل استهلاك حصة موارد الشركة.
+تخزن العينة آخر نافذة وعدد الطلبات لكل عميل. اختبر عميلين، وحداً مستنفداً، وعودة السعة عند تغيير النافذة. في التطبيق المتوازي يجب تحديث النافذة والعداد بعملية ذرية مشتركة بين العمال.
+python3 example.py|True False True True
+def admit(counters: dict, tenant: str, now: int, limit: int, size: int) -> bool:
+    if min(limit, size) <= 0:
+        raise ValueError("Invalid request quota")
+    window = now // size
+    previous_window, used = counters.get(tenant, (window, 0))
+    if previous_window != window:
+        used = 0
+    if used >= limit:
+        return False
+    counters[tenant] = (window, used + 1)
+    return True
+
+if __name__ == "__main__":
+    counts = {}
+    print(
+        admit(counts, "office", 0, 1, 60),
+        admit(counts, "office", 59, 1, 60),
+        admit(counts, "warehouse", 59, 1, 60),
+        admit(counts, "office", 60, 1, 60),
+    )

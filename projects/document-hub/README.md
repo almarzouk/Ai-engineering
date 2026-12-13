@@ -199,3 +199,32 @@ HUB_READY_TIMEOUT=2 .venv/bin/python -m uvicorn api:create_app --factory --app-d
 ```sh
 .venv/bin/python -m unittest discover -s projects/document-hub -p test_operations.py
 ```
+
+## 12. واجهة متعددة العملاء وحصة طلبات مشتركة
+
+أعد استعمال قاعدة المستندات أو اضبط `HUB_DATABASE` إلى ملف مختبر مستقل. أنشئ رمزاً عشوائياً للاختبار واحتفظ بتجزئته فقط في ملف العضويات المحلي:
+
+```sh
+export HUB_LAB_TOKEN="$(.venv/bin/python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export HUB_MEMBERS_FILE=hub-members.local.json
+.venv/bin/python - <<'PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+
+digest = hashlib.sha256(os.environ["HUB_LAB_TOKEN"].encode()).hexdigest()
+membership = {"members": [{"subject": "local-operator", "token_sha256": digest,
+                           "tenants": {"office": "editor", "warehouse": "reader"}}]}
+Path(os.environ["HUB_MEMBERS_FILE"]).write_text(json.dumps(membership), encoding="utf-8")
+PY
+.venv/bin/python -m uvicorn enterprise_api:create_app --factory --app-dir projects/document-hub --no-access-log
+```
+
+أرسل الطلبات إلى `/tenants/office/documents` مع رأس `Authorization: Bearer` يحمل الرمز. جرّب إنشاء مستند في office ثم حاول الكتابة في warehouse، حيث لا يملك المستخدم إلا القراءة. تتحقق الخدمة من التفويض قبل حصة العميل، وتحافظ عمليات SQLite الذرية على العداد عند تعدد العمال على الملف نفسه. الحد الافتراضي 20 طلباً لكل نافذة ثابتة طولها دقيقة. عند الرفض، يوضح `Retry-After` موعد تجدد الحصة.
+
+هذا مثال نشر محلي برموز ذات صلاحية ثابتة طوال إعداد المختبر. يحتاج النشر الخارجي ربط دورة الجلسات بمزوّد هوية وإدارة صلاحية الرموز والتدوير. لا تحفظ رمز المختبر في Git.
+
+```sh
+.venv/bin/python -m unittest discover -s projects/document-hub -p test_enterprise_api.py
+```

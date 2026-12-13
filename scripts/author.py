@@ -216,6 +216,16 @@ projects[0]['milestones'][10].update({
     ],
     'command': 'python3 -m uvicorn api:create_app --factory --app-dir projects/document-hub --no-access-log',
 })
+projects[0]['milestones'][11].update({
+    'lesson': 'enterprise-fixed-window',
+    'task': 'شغّل واجهة المستندات متعددة العملاء. اختبر القارئ والمحرر عبر شركتين، والتحقق من scope قبل الاستعلام، ومشاركة الحصة بين نسختين من التطبيق.',
+    'files': [
+        {'url': 'projects/document-hub/enterprise_api.py', 'label': 'واجهة المؤسسات متعددة العملاء'},
+        {'url': 'projects/document-hub/test_enterprise_api.py', 'label': 'اختبارات التفويض والحصص'},
+        {'url': 'projects/document-hub/README.md', 'label': 'إنشاء بيانات اعتماد مختبر وتشغيل الخدمة'},
+    ],
+    'command': 'python3 -m uvicorn enterprise_api:create_app --factory --app-dir projects/document-hub --no-access-log',
+})
 projects.append({
     'id': 'business-data-processor', 'title': 'Business Data Processor',
     'url': 'projects/business-data-processor.html',

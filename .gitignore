@@ -11,3 +11,4 @@ node_modules/
 /workflow.db-journal
 /workflow.db-wal
 /workflow.db-shm
+/hub-members.local.json

@@ -65,6 +65,28 @@ def migrate(database: Path) -> None:
             connection.execute("PRAGMA user_version = 2")
 
 
+def add_document(database: Path, tenant: str, document: DocumentInput) -> Optional[dict]:
+    with closing(sqlite3.connect(database)) as connection, connection:
+        result = connection.execute(
+            "INSERT INTO documents (tenant, id, title, sha256) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (tenant, id) DO NOTHING",
+            (tenant, document.id, document.title, document.sha256),
+        )
+        if result.rowcount == 0:
+            return None
+    return {**document.model_dump(), "state": "pending"}
+
+
+def find_document(database: Path, tenant: str, identifier: str) -> Optional[dict]:
+    with closing(sqlite3.connect(database)) as connection:
+        connection.row_factory = sqlite3.Row
+        row = connection.execute(
+            "SELECT id, title, sha256, state FROM documents WHERE tenant = ? AND id = ?",
+            (tenant, identifier),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
 def create_app(settings: Optional[Settings] = None) -> FastAPI:
     settings = settings or Settings.from_env()
     migrate(settings.database)
@@ -72,28 +94,18 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     @app.post("/documents", status_code=201, response_model=DocumentOutput)
     def register(document: DocumentInput, response: Response) -> dict:
-        with closing(sqlite3.connect(settings.database)) as connection, connection:
-            result = connection.execute(
-                "INSERT INTO documents (tenant, id, title, sha256) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT (tenant, id) DO NOTHING",
-                (settings.tenant, document.id, document.title, document.sha256),
-            )
-            if result.rowcount == 0:
-                raise HTTPException(409, "Document identifier already exists")
+        saved = add_document(settings.database, settings.tenant, document)
+        if saved is None:
+            raise HTTPException(409, "Document identifier already exists")
         response.headers["Location"] = f"/documents/{document.id}"
-        return {**document.model_dump(), "state": "pending"}
+        return saved
 
     @app.get("/documents/{identifier}", response_model=DocumentOutput)
     def lookup(identifier: str) -> dict:
-        with closing(sqlite3.connect(settings.database)) as connection:
-            connection.row_factory = sqlite3.Row
-            row = connection.execute(
-                "SELECT id, title, sha256, state FROM documents WHERE tenant = ? AND id = ?",
-                (settings.tenant, identifier),
-            ).fetchone()
-        if row is None:
+        saved = find_document(settings.database, settings.tenant, identifier)
+        if saved is None:
             raise HTTPException(404, "Document not found")
-        return dict(row)
+        return saved
 
     install_operations(app, settings.database, SCHEMA_VERSION, settings.readiness_timeout)
     return app
