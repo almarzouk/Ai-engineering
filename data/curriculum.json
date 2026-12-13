@@ -2445,6 +2445,79 @@
       "answer": "يميّز موضع أول نتيجة صالحة ضمن قائمة الاسترجاع بدلاً من اكتفاء الإجابة بوجودها."
     },
     {
+      "id": "pgvector-scoped-search",
+      "stage": "05-vector-baseline",
+      "url": "curriculum/05-vector-baseline/pgvector-scoped-search.html",
+      "title": "Persistent pgvector Search & Scope Filtering",
+      "objective": "خزّن متجهات في PostgreSQL واعزل ترتيب النتائج حسب العميل ونسخة النموذج.",
+      "concept": "pgvector إضافة PostgreSQL لنوع vector وعوامل مسافة مثل <=> الذي يعيد مسافة جيب التمام. يستعمل البحث الدقيق المسافة بين متجه السؤال وكل مرشح مؤهل. أعمدة العميل ونسخة النموذج تجعل نطاق المقارنة صريحاً في قاعدة البيانات.",
+      "use": "يحفظ التطبيق دليل كل شركة داخل مخزن مشترك. حتى إذا تطابق السؤال حرفياً مع نص خارج نطاق المستدعي، لا ينبغي أن ينافس ذلك النص في أفضل النتائج. كذلك يفصل الاستعلام متجهات النماذج عند نقل الفهرس إلى إصدار جديد.",
+      "practice": "اضبط ACADEMY_PGVECTOR_DSN إلى قاعدة مختبر فيها امتداد vector وثبّت psycopg. ينشئ المثال جدولاً مؤقتاً في جلسته ثم يقارن ترتيب نطاق office. استعمل معاملات مجدولة للقيم، واستعمل ORDER BY للمسافة تصاعدياً. يوضح المختبر الترتيب الدقيق؛ أعد تقييم جودة النتائج إذا استعملت فهرساً تقريبياً.",
+      "reference": "https://github.com/pgvector/pgvector",
+      "command": "python3 example.py",
+      "output": "manual",
+      "code": "import os\n\nimport psycopg\n\ndef lookup(connection, tenant: str, version: str, vector: str) -> str:\n    row = connection.execute(\n        \"\"\"\n        SELECT id FROM vector_lab\n        WHERE tenant = %s AND version = %s\n        ORDER BY embedding <=> %s::vector, id\n        LIMIT 1\n        \"\"\",\n        (tenant, version, vector),\n    ).fetchone()\n    return row[0] if row else \"\"\n\nif __name__ == \"__main__\":\n    with psycopg.connect(os.environ[\"ACADEMY_PGVECTOR_DSN\"]) as connection:\n        connection.execute(\n            \"CREATE TEMP TABLE vector_lab (tenant text, version text, id text, embedding vector(2))\"\n        )\n        with connection.cursor() as cursor:\n            cursor.executemany(\"INSERT INTO vector_lab VALUES (%s, %s, %s, %s::vector)\", [\n                (\"office\", \"v1\", \"manual\", \"[0.8,0.2]\"),\n                (\"office\", \"v1\", \"other\", \"[0,1]\"),\n                (\"warehouse\", \"v1\", \"private\", \"[1,0]\"),\n                (\"office\", \"v2\", \"obsolete\", \"[1,0]\"),\n            ])\n        result = lookup(connection, \"office\", \"v1\", \"[1,0]\")\n        assert result == \"manual\"\n        assert lookup(connection, \"absent\", \"v1\", \"[1,0]\") == \"\"\n        print(result)\n",
+      "example": "examples/pgvector-scoped-search/example.py",
+      "required_env": "ACADEMY_PGVECTOR_DSN",
+      "requirements": "examples/pgvector-scoped-search/requirements.txt",
+      "prerequisites": [
+        "retrieval-top-k"
+      ],
+      "exercises": [
+        {
+          "id": "pgvector-scoped-search-1",
+          "prompt": "أضف مرشحاً داخل office وv1 أقرب من manual ثم افحص ترتيبه."
+        },
+        {
+          "id": "pgvector-scoped-search-2",
+          "prompt": "أضف مرشحاً آخر في office وv2 مطابقاً للسؤال وافحص بقاء نتيجة v1."
+        },
+        {
+          "id": "pgvector-scoped-search-3",
+          "prompt": "استعمل عميل absent وتحقق من غياب نتيجة. جرّبه أيضاً مع نسخة غير موجودة لعميل صحيح."
+        }
+      ],
+      "mistake": "رسالة type vector does not exist تعني أن الإضافة ليست مفعلة في قاعدة الاتصال. تحقق من pg_extension ومن اسم القاعدة قبل تعديل العمود.",
+      "comparison": "تخزين المتجهات في الذاكرة يصلح لتجربة قصيرة. PostgreSQL يحفظها ويقيّد النطاق. ربط المتجه والمعرف والنسخة باختبارات استرجاع يقي من تلوث النتائج.",
+      "solutions": [
+        "أدخل ordinary-new ضمن office وv1 بمتجه [1,0]. تحقق من أنه صار الأول قبل manual.",
+        "أدخل [1,0] ضمن office وv2 واختبر lookup على office وv1 دون المرشح الجديد من التمرين الأول.",
+        "جرّب lookup(connection,\"absent\",\"v1\",\"[1,0]\") وlookup(connection,\"office\",\"v9\",\"[1,0]\") وتوقع \"\" في المثالين."
+      ],
+      "quiz": [
+        {
+          "label": "كيف يرتب الاستعلام مسافة <=>؟",
+          "good": "تصاعدياً",
+          "wrong": [
+            "تنازلياً",
+            "بحسب طول النص"
+          ],
+          "explanation": "المسافة الأقل تعني اتجاهاً أقرب. التنازل يقدم بعض المرشحين الأبعد. طول النص ليس معيار الترتيب هنا."
+        },
+        {
+          "label": "ما سبب اختيار manual رغم وجود private أقرب عددياً؟",
+          "good": "private خارج نطاق العميل",
+          "wrong": [
+            "لأن manual أول إدخال فقط",
+            "لأن private بلا متجه"
+          ],
+          "explanation": "تصفية tenant تخرج private من المرشحين. ترتيب الإدخال لا يحسم النتيجة والمتجه الخاص موجود أصلاً."
+        },
+        {
+          "label": "ماذا يحدث عند فهرسة نموذج جديد بأبعاد مماثلة؟",
+          "good": "تحتاج عزلاً بحسب model_version",
+          "wrong": [
+            "يمكن خلط المتجهات بلا قيد",
+            "تتطابق النتائج تلقائياً"
+          ],
+          "explanation": "عدد الأبعاد وحده لا يضمن تساوي فضاء النموذج. الإصدار قيد صريح يسمح بالفصل عند الاسترجاع."
+        }
+      ],
+      "solution": "أجر الاختبارات داخل الجلسة التي أنشأت الجدول المؤقت وقارن معرف النتيجة.",
+      "question": "لماذا تُقيَّد النسخة في الاستعلام؟",
+      "answer": "لتبقى المقارنة داخل فضاء تمثيل واحد ويمكن تشغيل أكثر من إصدار أثناء إعادة الفهرسة."
+    },
+    {
       "id": "grounding",
       "stage": "06-grounding",
       "url": "curriculum/06-grounding/grounding.html",
@@ -2459,7 +2532,7 @@
       "code": "from __future__ import annotations\n\nchunks = {\"P-2\": \"Returns within 14 days\"}\n\ndef answer(keyword: str) -> tuple[str, str | None]:\n    for identifier, text in chunks.items():\n        if keyword.casefold() in text.casefold():\n            return text, identifier\n    return \"Insufficient evidence\", None\n\nassert answer(\"warranty\")[1] is None\nprint(answer(\"returns\"))\n",
       "example": "examples/grounding/example.py",
       "prerequisites": [
-        "retrieval-top-k"
+        "pgvector-scoped-search"
       ],
       "exercises": [
         {
@@ -2480,6 +2553,148 @@
       "answer": "تحقق من وجود المرجع ضمن السياق ومن دعم المقتطف للادعاء."
     },
     {
+      "id": "rag-citation-contract",
+      "stage": "06-grounding",
+      "url": "curriculum/06-grounding/rag-citation-contract.html",
+      "title": "Verifiable Citation Identifiers & Exact Quotes",
+      "objective": "اربط اقتباس الإجابة بمقتطف معروض وحدد مصدره من بيانات موثوقة.",
+      "concept": "Citation معرّف يعود إلى دليل عرضه التطبيق ضمن سياق الاسترجاع لذلك الطلب. يمكن للرد تضمين اقتباس، ثم يستطيع التطبيق فحص مطابقته لمقطع متاح. يثبت الفحص وجود النص في المصدر؛ وتظل ملاءمة الاقتباس للسؤال وصحة أي استنتاج إضافي موضوعاً للتقييم.",
+      "use": "إذا أجاب المساعد عن سياسة الإرجاع مستشهداً بصفحة سياسة صحيحة، يظهر للمستخدم رقم الصفحة الذي استخرجه النظام عند الفهرسة. يرفض التطبيق معرّفاً غير موجود أو اقتباساً تغيرت فيه الكلمات حتى لو كان النص مقنعاً.",
+      "practice": "خزّن معرفات المقتطفات التي أُرسلت ضمن قاموس. اطلب معرفاً واقتباساً، ثم طابق النص حرفياً من هذا السياق وأعد رقم الصفحة من البيانات المسترجعة. اختبار الإسناد منفصل عن اختبار الاسترجاع الذي يقيس وصول الدليل أصلاً.",
+      "reference": "https://docs.python.org/3/library/stdtypes.html#text-sequence-type-str",
+      "command": "python3 example.py",
+      "output": "policy.pdf:2",
+      "code": "def cite(quote: str, identifier: str, evidence: dict) -> dict:\n    item = evidence.get(identifier)\n    if item is None or not quote.strip() or quote not in item[\"text\"]:\n        raise ValueError(\"Citation is not grounded in supplied evidence\")\n    return {\"quote\": quote, \"file\": item[\"file\"], \"page\": item[\"page\"], \"chunk_id\": identifier}\n\nif __name__ == \"__main__\":\n    evidence = {\"P-2\": {\"file\": \"policy.pdf\", \"page\": 2, \"text\": \"Returns require a receipt.\"}}\n    result = cite(\"require a receipt\", \"P-2\", evidence)\n    for quote, identifier in [(\"before 45 days\", \"P-2\"), (\"require a receipt\", \"P-7\")]:\n        try:\n            cite(quote, identifier, evidence)\n        except ValueError:\n            continue\n        raise AssertionError(\"Invalid citation accepted\")\n    print(f\"{result['file']}:{result['page']}\")\n",
+      "example": "examples/rag-citation-contract/example.py",
+      "prerequisites": [
+        "grounding"
+      ],
+      "exercises": [
+        {
+          "id": "rag-citation-contract-1",
+          "prompt": "اعرض اقتباساً مطابقاً من P-2 وتوقع page تساوي 2."
+        },
+        {
+          "id": "rag-citation-contract-2",
+          "prompt": "استعمل نصاً صالحاً مع معرف P-7 وتوقع رفض الإسناد."
+        },
+        {
+          "id": "rag-citation-contract-3",
+          "prompt": "أضف محاولة تزعم أن الصفحة 9. أظهر أن صفحة التطبيق تثبت من بيانات المصدر وتبقى 2."
+        }
+      ],
+      "mistake": "إذا أعاد الرد اقتباساً غير قابل للإسناد فافحص قائمة السياق الفعلية. قد يكون المعرف خارج المقتطفات أو تكون الكلمات تغيّرت عند إعادة صياغة الجملة.",
+      "comparison": "قبول أسماء صفحات أوجدها النموذج يجعل الإسناد غير قابل للتحقق. تحديد المقتطف ثم فحص الاقتباس يسمح باستشهاد ثابت. يظل التقييم منفصلاً لاختبار ملاءمة الدليل للسؤال.",
+      "solutions": [
+        "استعمل cite(\"require a receipt\",\"P-2\",evidence) وقارن page بالعدد 2.",
+        "استعمل cite(\"require a receipt\",\"P-7\",evidence) واعترض ValueError لأن P-7 لا يوجد في السياق.",
+        "اجعل رد النموذج التجريبي يحوي page=9، ومرّر quote وidentifier فقط إلى cite. أكّد أن الصفحة الناتجة 2."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يثبت اختبار التطابق الحرفي؟",
+          "good": "وجود الاقتباس في نص المقتطف المحدد",
+          "wrong": [
+            "صحة كل ادعاء إضافي في الجواب",
+            "أن كل سياق البحث اكتمل"
+          ],
+          "explanation": "يطابق العقد اقتباساً بعينه. صحة الاستنتاج وتغطية الاسترجاع تحتاج معيارين منفصلين."
+        },
+        {
+          "label": "هل يقبل المثال اقتباساً مكوناً من مسافات؟",
+          "good": "يرفضه",
+          "wrong": [
+            "يقبله إن وجدت مسافة",
+            "يحوّله إلى معرف للمصدر"
+          ],
+          "explanation": "يتحقق المثال من quote.strip قبل المطابقة. النص الفارغ بعد التجريد لا يكون استشهاداً."
+        },
+        {
+          "label": "من يقرر page في النتيجة؟",
+          "good": "البيانات المسترجعة المرافقة للمقتطف",
+          "wrong": [
+            "رقم يرسله النموذج بحرية",
+            "ترتيب ظهور الإجابة في المحادثة"
+          ],
+          "explanation": "صفحة الأصل تُقرأ من السياق الموثوق، لا من ادعاء الرد ولا موقعه في المحادثة."
+        }
+      ],
+      "solution": "اختبر حدّ كل مدخل على حدة دون تغيير قاموس السياق لمطابقة ما اقترحه النموذج.",
+      "question": "من أين يحصل التطبيق على رقم صفحة الاستشهاد؟",
+      "answer": "من سجل الاسترجاع الموثوق للمقتطف الذي عرضه على النموذج."
+    },
+    {
+      "id": "rag-abstention-gate",
+      "stage": "06-grounding",
+      "url": "curriculum/06-grounding/rag-abstention-gate.html",
+      "title": "Evidence Thresholds & Answer Abstention",
+      "objective": "اتخذ قراراً صريحاً بالامتناع عندما لا يوفر الاسترجاع دليلاً صالحاً للسؤال.",
+      "concept": "Abstention تعني أن الواجهة تعرض حالة نقص الدليل بدل تقديم إجابة غير مدعومة. من الممكن أن يعيد البحث أعلى نتيجة حتى عندما تكون جميع درجاتها ضعيفة. يستخدم هذا المختبر حد مسافة تجريبياً قبل إظهار اقتباس. لا تعادل درجة المسافة احتمال صحة الجواب.",
+      "use": "سُئل مساعد الوثائق عن تغطية الضمان بينما يضم الفهرس صفحة إرجاع فقط. أعلى مرشح ليس دليلاً كافياً لمجرد أنه الأول. ينبغي قياس قبول الإجابات ورفضها على مجموعة استعلامات مدعومة وأخرى لا توجد لها إجابة في الفهرس.",
+      "practice": "افترض أن المرشحين مرتبون من أقل مسافة، ثم افحص غياب النتيجة ونوع الدرجة والحد. يبيّن المختبر فرق القرار بين أقرب نتيجة تتجاوز الحد ونتيجة تقبله. عند تشغيل النموذج الحقيقي عاير العتبة على طلبات تمثل استعمال الفريق.",
+      "reference": "https://github.com/pgvector/pgvector",
+      "command": "python3 example.py",
+      "output": "answered insufficient_evidence",
+      "code": "from math import isfinite\n\ndef pick_candidate(hits: list[dict], maximum_distance: float) -> dict:\n    if not isfinite(maximum_distance) or not 0 <= maximum_distance <= 2:\n        raise ValueError(\"Invalid cosine distance limit\")\n    if hits:\n        first = hits[0]\n        if isfinite(first[\"distance\"]) and 0 <= first[\"distance\"] <= maximum_distance:\n            return {\"status\": \"answered\", \"chunk_id\": first[\"chunk_id\"]}\n    return {\"status\": \"insufficient_evidence\"}\n\nif __name__ == \"__main__\":\n    match = pick_candidate([{\"chunk_id\": \"P-2\", \"distance\": 0.29}], 0.3)\n    weak = pick_candidate([{\"chunk_id\": \"P-7\", \"distance\": 0.8}], 0.3)\n    assert match[\"chunk_id\"] == \"P-2\"\n    assert not pick_candidate([], 0.3).get(\"chunk_id\")\n    print(match[\"status\"], weak[\"status\"])\n",
+      "example": "examples/rag-abstention-gate/example.py",
+      "prerequisites": [
+        "rag-citation-contract"
+      ],
+      "exercises": [
+        {
+          "id": "rag-abstention-gate-1",
+          "prompt": "مرّر مسافة 0.3 مع حد 0.3 وتأكد من قبولها."
+        },
+        {
+          "id": "rag-abstention-gate-2",
+          "prompt": "مرّر قائمة فارغة وتأكد من ظهور insufficient_evidence."
+        },
+        {
+          "id": "rag-abstention-gate-3",
+          "prompt": "أعد دراسة الاختبار باستخدام NaN ومسافة 0.31 وحد 0.3، وجرّب حداً سالباً للتأكد من الرفض."
+        }
+      ],
+      "mistake": "نجاح البحث مع رد غير مفيد قد يعني أن المرشح الأول بعيد عن السؤال. راجع توزيع المسافات مع أمثلة لها دليل وأمثلة بلا دليل قبل ضبط العتبة.",
+      "comparison": "اختيار أول نتيجة دائماً يُخفي الحالات الضعيفة. حد تجريبي يتيح الامتناع. عاير العتبة لكل نموذج وفهرس لأن الدرجة وحدها لا تعني صحة الإجابة.",
+      "solutions": [
+        "استعمل pick_candidate([{\"chunk_id\":\"P-2\",\"distance\":0.3}],0.3) وتحقق من answered.",
+        "استعمل pick_candidate([],0.3) وتوقع قاموساً يحمل insufficient_evidence دون chunk_id.",
+        "مرّر float(\"nan\") ثم 0.31 في مرشح وتحقق من الامتناع في الحالتين. جرّب حداً −0.1 وتوقع ValueError."
+      ],
+      "quiz": [
+        {
+          "label": "هل المسافة 0.21 تعني احتمال صحة 79 بالمئة؟",
+          "good": "لا توجد هذه المعايرة في المقياس",
+          "wrong": [
+            "نعم دائماً",
+            "نعم إذا كان هناك مرشح واحد"
+          ],
+          "explanation": "المسافة إشارة هندسية بين المتجهات. لا تحولها إلى احتمال دون معايرة ببيانات وعقد واضح."
+        },
+        {
+          "label": "ماذا يفعل المختبر عند حد 0.3 ومسافة 0.8؟",
+          "good": "يمتنع",
+          "wrong": [
+            "يجيب لأنها أعلى نتيجة",
+            "يغيّر الحد دون اختبار"
+          ],
+          "explanation": "المسافة تتجاوز الحد. الرتبة وحدها لا تكفي لتفعيل الاقتباس ولا تغير السياسة المعلنة."
+        },
+        {
+          "label": "كيف تختار حداً للإنتاج؟",
+          "good": "باختبارات لأسئلة مدعومة وأخرى بلا دليل",
+          "wrong": [
+            "باستعمال قيمة ثابتة مشتركة دائماً",
+            "بتحسين حالة ناجحة واحدة فقط"
+          ],
+          "explanation": "التطبيق يحتاج توازن قبول الدليل الصحيح ورفض غير المدعوم عبر استعلامات ممثلة، لا قيمة عشوائية أو مثال واحد."
+        }
+      ],
+      "solution": "اختبر الحد وحالات الغياب وحالات تجاوز النطاق بشكل منفصل.",
+      "question": "لماذا لا يختار النظام أعلى مرشح تلقائياً؟",
+      "answer": "قد يرتب المسترجع المرشحين حتى في غياب دليل كافٍ، والرتبة نسبية داخل المجموعة."
+    },
+    {
       "id": "workflow-state",
       "stage": "07-workflow-state",
       "url": "curriculum/07-workflow-state/workflow-state.html",
@@ -2494,7 +2709,7 @@
       "code": "TRANSITIONS = {\n    (\"received\", \"extract\"): \"pending_review\",\n    (\"pending_review\", \"approve\"): \"accepted\",\n    (\"pending_review\", \"reject\"): \"rejected\",\n}\n\ndef advance(state: str, event: str) -> str:\n    try:\n        return TRANSITIONS[state, event]\n    except KeyError as error:\n        raise ValueError(\"Invalid transition\") from error\n\nprint(advance(advance(\"received\", \"extract\"), \"approve\"))\n",
       "example": "examples/workflow-state/example.py",
       "prerequisites": [
-        "grounding"
+        "rag-abstention-gate"
       ],
       "exercises": [
         {
@@ -2771,9 +2986,17 @@
           "command": "python3 projects/document-hub/extract.py datasets/invoice-text/invoice-ar.txt"
         },
         {
-          "lesson": "retrieval-top-k",
+          "lesson": "pgvector-scoped-search",
           "task": "حضّر مقتطفات قابلة للفهرسة من ملف PDF مختلط. احتفظ برقم الصفحة وموضع المقتطف وبصمة المصدر، وسجّل صورة الصفحة الثانية كمرشّحة لـ OCR ثم رتّب المقتطفات بمحرك البحث المحلي. قارن خط الأساس اللفظي بخيار التضمين في Ollama، وافحص بقاء الاسترجاع ضمن نطاق العميل.",
           "files": [
+            {
+              "url": "projects/document-hub/vector_store.py",
+              "label": "مخزن pgvector الدائم"
+            },
+            {
+              "url": "projects/document-hub/test_vector_store.py",
+              "label": "اختبارات PostgreSQL"
+            },
             {
               "url": "projects/document-hub/search.py",
               "label": "محرك البحث ومحولات التضمين"
@@ -2802,8 +3025,23 @@
           "command": "python3 projects/document-hub/pdf_index.py datasets/pdf/mixed-pages.pdf\npython3 projects/document-hub/search.py datasets/pdf/mixed-pages.pdf \"returns receipt\""
         },
         {
-          "lesson": "grounding",
-          "task": "أعد مقتطفاً له مرجع واضح. أضف مثالين لسؤال قابل للإجابة وآخر يفتقر إلى الدليل."
+          "lesson": "rag-abstention-gate",
+          "task": "اسأل مستودع PostgreSQL بعد فهرسة PDF. قارن اقتباساً يحمل مرجع صفحة بحالة الامتناع لسؤال لا يدعمه المستند.",
+          "files": [
+            {
+              "url": "projects/document-hub/answer.py",
+              "label": "مسار الإجابة الاستخراجية"
+            },
+            {
+              "url": "projects/document-hub/test_vector_store.py",
+              "label": "اختبارات الإسناد والامتناع"
+            },
+            {
+              "url": "projects/document-hub/README.md",
+              "label": "خطوات التشغيل"
+            }
+          ],
+          "command": "python3 projects/document-hub/answer.py office \"returns receipt\""
         },
         {
           "lesson": "workflow-state",

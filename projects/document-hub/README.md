@@ -90,3 +90,26 @@ python3 -m unittest discover -s projects/document-hub -p test_extract.py
 يعرض الطلب الصفحة الأولى ومعرّف المقتطف ودرجة التشابه. يحسب الخيار الافتراضي متجهات محلية من الكلمات بوصفها خط أساس لفظياً، ويطبق ترتيباً دقيقاً على مقتطفات العميل المحدد فقط. يحتفظ المختبر بفهرس الذاكرة طوال تشغيل الأمر.
 
 لتجربة تضمين دلالي، شغّل Ollama محلياً وثبّت نموذج تضمين، ثم مرّر اسمه في `--ollama-model`. يحافظ المحوّل على نفس النموذج للفهرسة والاستعلام ويطلب رفض تجاوز نافذة النموذج. اختُبر عقده عبر HTTP اصطناعي، ونجح استرجاع الصفحة الأولى بسؤال معاد الصياغة على Ollama محلي باستخدام all-minilm. لتكرار التجربة استعمل `--ollama-model all-minilm` بعد تثبيت النموذج، وجرّب الاستعلام `"Can I send back my purchase?"`.
+
+### التخزين الدائم والاسترجاع مع pgvector
+
+ثبّت امتداد vector على خادم PostgreSQL محلياً، وأنشئ قاعدة مخصصة للمختبر. اضبط `ACADEMY_PGVECTOR_DSN` إلى اتصال بهذه القاعدة. يحتاج أمر الفهرسة إلى تفعيل الامتداد في القاعدة وحق إنشاء جدول المختبر. إذا تعذر تفعيله بحساب التطبيق، فعّله أولاً باستخدام حساب إدارة القاعدة.
+
+```sh
+.venv/bin/python projects/document-hub/vector_store.py office index datasets/pdf/mixed-pages.pdf
+.venv/bin/python projects/document-hub/vector_store.py office query "returns receipt"
+```
+
+يخزّن هذا المختبر متجهات خط الأساس اللفظي بعرض 512، ويجري ترتيباً دقيقاً بعد حصر المرشحين بالعميل والنسخة. نطاق العميل في واجهة الأوامر مدخل مختبر يدوي. عند تعريض الفهرس لمستخدمين، تأتي هوية النطاق من خدمة مصادقة وتفويض. يبقى قياس الفهارس التقريبية وإدارة ترحيل مخطط النموذج الدائم عملاً منفصلاً.
+
+## 6. اقتباس مدعوم أو امتناع
+
+بعد الفهرسة شغّل:
+
+```sh
+.venv/bin/python projects/document-hub/answer.py office "returns receipt"
+.venv/bin/python projects/document-hub/answer.py office "warranty"
+.venv/bin/python -m unittest discover -s projects/document-hub -p test_vector_store.py
+```
+
+يعرض السؤال الأول مقتطف النص مع ملفه وصفحته. ينبغي أن يظهر للسؤال الثاني `insufficient_evidence`. هذه خطوة استخراجية من الفهرس، وتُقاس جودة الامتناع على مجموعة أكبر قبل استعمال حد المسافة في خدمة فعلية.

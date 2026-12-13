@@ -35,6 +35,8 @@ ACADEMY_EXAMPLE_PYTHON=.venv/bin/python python3 scripts/validate.py
 .venv/bin/python -m unittest discover -s projects/document-hub
 ```
 
+لتشغيل مثال pgvector واختبارات PostgreSQL، اضبط `ACADEMY_PGVECTOR_DSN` إلى قاعدة مختبر منفصلة فيها امتداد vector. يعرض محقق الدروس أمثلة التكامل التي تحتاج إعداداً عند غياب الاتصال.
+
 يولّد سكربت التأليف JSON وصفحات HTML مستقلة وأمثلة Python. ملفات النشر هي صفحات الجذر ومجلدات `assets` و`curriculum` و`data` و`datasets` و`examples` و`projects`. حافظ على المسارات النسبية عند النشر.
 
 لاختبار الواجهة، ثبّت Playwright في بيئة التطوير، وشغّل الخادم على المنفذ 8127، ثم نفّذ `node scripts/browser-test.cjs`. يدعم السكربت متغير `ACADEMY_BROWSER` لمسار متصفح Chromium مثبت و`ACADEMY_URL` لعنوان الخادم.

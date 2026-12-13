@@ -89,6 +89,9 @@ def check():
             if not interpreter:
                 skipped.append(lesson['id'])
                 continue
+        if lesson.get('required_env') and not os.environ.get(lesson['required_env']):
+            skipped.append(lesson['id'])
+            continue
         if lesson['id'] == 'venv':
             with TemporaryDirectory() as temp:
                 venv.EnvBuilder().create(temp)
@@ -100,7 +103,7 @@ def check():
     print(f'{len(pages)} routes, {len(stages)} stages, {len(lessons) - len(skipped)} executed examples, {len(projects)} project pages passed')
 
     if skipped:
-        print('Set ACADEMY_EXAMPLE_PYTHON to run dependency examples:', ', '.join(skipped))
+        print('Setup required for these example runs:', ', '.join(skipped))
 
 
 if __name__ == '__main__':
