@@ -1180,6 +1180,74 @@ if __name__ == "__main__":
     assert not pick_candidate([], 0.3).get("chunk_id")
     print(match["status"], weak["status"])
 ---
+06|rag-hybrid-fusion|Basic & Advanced RAG|Hybrid Retrieval & Reciprocal Rank Fusion|ادمج قوائم البحث اللفظي والمتجهي من دون جمع درجات بمقاييس متباينة.|https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reciprocal-rank-fusion
+البحث الهجين يجمع نتائج أكثر من طريقة استرجاع. قد يحافظ البحث اللفظي على رقم وثيقة حرفي، فيما يعثر التضمين على وثيقة تصف المعنى بتعبير مختلف. Reciprocal Rank Fusion أو RRF يعطي كل نتيجة مساهمة من موضعها في كل قائمة، فيعمل دون افتراض تساوي نطاق الدرجات الأصلية.
+لنفترض أن موظفاً يبحث عن سياسة Return-44. يتصدر المعرّف في البحث اللفظي سياسة واحدة، بينما يعيد البحث المتجهي صفحة شروط أقرب للمعنى. يمكن أن يرتفع الدليل الذي ورد في القائمتين على دليل جاء أولاً في إحداهما وحدها. يجب أن يعمل المساران ضمن حدود العميل نفسها.
+ابدأ بقوائم مرتبة ومعرفات ثابتة. احسب 1 مقسوماً على ثابت زائد الرتبة لكل نتيجة، واجمع مساهمات القوائم. امنع تكرار المعرف داخل المسار من زيادة وزنه. افحص عمق المرشحين وثابت الدمج على أمثلة قبل اختيار قيم الإنتاج.
+python3 example.py|shared lexical semantic
+from collections import defaultdict
+
+def fuse(rankings: list[list[str]], constant: int = 60) -> list[str]:
+    if constant <= 0:
+        raise ValueError("Expected a positive rank constant")
+    scores = defaultdict(float)
+    for ranking in rankings:
+        for rank, identifier in enumerate(dict.fromkeys(ranking), start=1):
+            scores[identifier] += 1 / (constant + rank)
+    return sorted(scores, key=lambda identifier: (-scores[identifier], identifier))
+
+if __name__ == "__main__":
+    result = fuse([["lexical", "shared"], ["semantic", "shared"]])
+    assert result == ["shared", "lexical", "semantic"]
+    assert fuse([["B", "B", "A"]]) == ["B", "A"]
+    print(" ".join(result))
+---
+06|rag-reranker|Basic & Advanced RAG|Bounded Candidate Reranking|أعد ترتيب مجموعة مرشحين محدودة اعتماداً على سؤال المستخدم ومحتوى كل مقتطف.|https://sbert.net/examples/sentence_transformer/applications/retrieve_rerank/README.html
+Reranking يعيد تقدير ترتيب مرشحين استخرجهم نظام أولي. المسترجع السريع يرى عدداً كبيراً من النصوص، بينما يستطيع معيد الترتيب فحص السؤال والمقتطف معاً لمجموعة أصغر. يُستخدم Cross Encoder في الإنتاج لهذا الغرض، ويمكن بدايةً اختبار منطق الترتيب بقاعدة شفافة لا تتطلب نموذجاً إضافياً.
+يبحث الموظف عن شروط إرجاع البطارية. وثيقة تتحدث عن الإرجاع عموماً وملحق يتحدث عن البطاريات والإرجاع قد يظهران ضمن المرشحين الأوائل. ينبغي أن ترفع إعادة الترتيب المقتطف الذي يغطي مصطلحات السؤال، مع الانتباه إلى أن التطابق اللفظي ليس فهماً كاملاً للجملة.
+اختر نافذة مرشحين ثم قيّم نسبة كلمات السؤال الموجودة في كل مقتطف. احتفظ بترتيب أولي ثابت عند التعادل لخفض التغيرات غير المفسرة. لا يستطيع معيد الترتيب استرجاع دليل استُبعد قبل وصوله، لذا قارن جودة المرشحين أولاً.
+python3 example.py|battery returns
+import re
+
+def tokens(text: str) -> set[str]:
+    return set(re.findall(r"[^\W_]+", text.casefold()))
+
+def rerank(query: str, candidates: list[tuple[str, str]], depth: int) -> list[str]:
+    if depth < 1:
+        raise ValueError("Candidate depth must be positive")
+    words = tokens(query)
+    scored = sorted(candidates[:depth], key=lambda candidate: -len(words & tokens(candidate[1])))
+    return [identifier for identifier, _ in scored]
+
+if __name__ == "__main__":
+    candidates = [
+        ("returns", "Ordinary returns require a receipt."),
+        ("battery", "For battery returns, include the protective case."),
+        ("warranty", "Warranty terms."),
+    ]
+    assert rerank("battery returns", candidates, 1) == ["returns"]
+    print(" ".join(rerank("battery returns", candidates, 2)))
+---
+06|rag-retrieval-evaluation|Basic & Advanced RAG|Reference Questions & Retrieval Regression Checks|حوّل أسئلة مرجعية إلى تقرير قابل للتكرار عن الدليل في أول K نتائج.|https://ir-measur.es/en/latest/measures.html
+مجموعة تقييم الاسترجاع تضم سؤالاً ومعرفات المقتطفات التي راجعها إنسان بوصفها أدلة. تثبيت الإصدار والمعرفات يسمح بمقارنة استراتيجية لفظية ومتجهية أو مقارنة تعديل حجم المقتطف. Hit يوضح ظهور دليل واحد، وRecall يوضح كم دليلاً من المطلوب ظهر فعلاً.
+يختبر فريق أرشفة مسار RAG على سؤال له جواب في صفحة الإرجاع، وسؤال يتطلب دليلاً مركباً بين صفحتين، وأسئلة لا تتوفر لها أدلة. تُقيّم الأسئلة بلا دليل على سياسة الامتناع حتى لا تُحسب تلقائياً كإخفاق في تغطية دليل غير موجود.
+اختبر قائمة معرفات المراجع مقارنة بأول K نتائج. أزل تكرار النتائج عند حساب تغطية الدليل. اعرض أعداد الحالات بجانب النسب وأبقِ مجموعة الأسئلة قابلة للقراءة. المتوسط التجريبي الصغير يكشف تراجعاً في عينة محددة، لكنه لا يبرهن دقة كل استعلام.
+python3 example.py|hit=0.50 recall=0.25
+def evaluate(examples: list[tuple[set[str], list[str]]], k: int) -> tuple[float, float]:
+    if k <= 0 or not examples or any(not relevant for relevant, _ in examples):
+        raise ValueError("Reference evidence and positive K are required")
+    counts = [
+        len(relevant.intersection(ranked[:k])) / len(relevant)
+        for relevant, ranked in examples
+    ]
+    return sum(value > 0 for value in counts) / len(counts), sum(counts) / len(counts)
+
+if __name__ == "__main__":
+    cases = [({"P-1", "P-2"}, ["P-1", "X", "P-2"]), ({"P-3"}, ["P-4", "P-5"])]
+    hit, recall = evaluate(cases, 2)
+    assert (hit, recall) == (0.5, 0.25)
+    print(f"hit={hit:.2f} recall={recall:.2f}")
+---
 07|workflow-state|AI Workflows & Automation|Workflow State Transitions|مثّل مراجعة الفاتورة كمراحل ذات انتقالات صريحة.|https://docs.python.org/3/library/enum.html
 Workflow سلسلة خطوات لها حالة تشرح ما تحقق وما الذي يُسمح بفعله بعده. عملية اعتماد فاتورة تملك قواعد يمكن تمثيلها بجدول انتقالات، ما يوفر أساساً واضحاً للاختبار والاستئناف.
 تصل فاتورة من صندوق بريد مشترك، ثم يراجع موظف معلوماتها قبل قبولها. لو توقفت العملية عند بُعد الاستخراج، تحفظ حالة pending_review لتستأنف منها.

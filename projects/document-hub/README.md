@@ -113,3 +113,20 @@ python3 -m unittest discover -s projects/document-hub -p test_extract.py
 ```
 
 يعرض السؤال الأول مقتطف النص مع ملفه وصفحته. ينبغي أن يظهر للسؤال الثاني `insufficient_evidence`. هذه خطوة استخراجية من الفهرس، وتُقاس جودة الامتناع على مجموعة أكبر قبل استعمال حد المسافة في خدمة فعلية.
+
+### البحث الهجين ومجموعة التقييم
+
+```sh
+.venv/bin/python projects/document-hub/hybrid.py office "returns receipt"
+.venv/bin/python projects/document-hub/evaluate_search.py --k 2
+```
+
+يُرتّب المسار اللفظي عبر بحث PostgreSQL النصي، ويُرتّب المسار المتجهي عبر pgvector. يدمج المشروع الرتب بـ RRF ويعيد ترتيب نافذة صغيرة بمطابقة كلمات السؤال. تحسب مجموعة الأسئلة الاصطناعية Hit Rate وRecall لكلا المسارين وللدمج، باستخدام جدول جلسة مؤقت.
+
+لتجربة اختيار اقتباس بمزوّد فعلي، اضبط أيضاً `HUB_OPENAI_MODEL` و`OPENAI_API_KEY` كما في خطوة التصنيف، واستخدم مستندات العينة:
+
+```sh
+.venv/bin/python projects/document-hub/generated_answer.py office "returns receipt"
+```
+
+يرسل الأمر السؤال ومقتطفاته إلى OpenAI Responses. يقبل التطبيق اقتباساً مطابقاً لأحد المقتطفات المعروضة أو امتناعاً صريحاً، ويقرأ الملف ورقم الصفحة من نتيجة الاسترجاع. اختُبر العقد عبر ناقل اصطناعي. التطابق الحرفي يفحص مصدر الاقتباس، ويظل تقييم مدى إجابته عن السؤال معياراً مستقلاً.

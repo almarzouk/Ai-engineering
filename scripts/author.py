@@ -145,14 +145,20 @@ projects[0]['milestones'][4].update({
                'python3 projects/document-hub/search.py datasets/pdf/mixed-pages.pdf "returns receipt"',
 })
 projects[0]['milestones'][5].update({
-    'lesson': 'rag-abstention-gate',
+    'lesson': 'rag-retrieval-evaluation',
     'task': 'اسأل مستودع PostgreSQL بعد فهرسة PDF. قارن اقتباساً يحمل مرجع صفحة بحالة الامتناع لسؤال لا يدعمه المستند.',
     'files': [
+        {'url': 'projects/document-hub/hybrid.py', 'label': 'البحث الهجين وإعادة الترتيب'},
+        {'url': 'projects/document-hub/evaluate_search.py', 'label': 'تقييم الاسترجاع'},
+        {'url': 'datasets/retrieval/office.json', 'label': 'أسئلة ومرشحات مرجعية'},
+        {'url': 'projects/document-hub/generated_answer.py', 'label': 'اختيار اقتباس بمزوّد نموذج'},
+        {'url': 'projects/document-hub/test_hybrid.py', 'label': 'اختبارات الاسترجاع واختيار الاقتباس'},
         {'url': 'projects/document-hub/answer.py', 'label': 'مسار الإجابة الاستخراجية'},
         {'url': 'projects/document-hub/test_vector_store.py', 'label': 'اختبارات الإسناد والامتناع'},
         {'url': 'projects/document-hub/README.md', 'label': 'خطوات التشغيل'},
     ],
-    'command': 'python3 projects/document-hub/answer.py office "returns receipt"',
+    'command': 'python3 projects/document-hub/answer.py office "returns receipt"\n'
+               'python3 projects/document-hub/evaluate_search.py --k 2',
 })
 projects.append({
     'id': 'business-data-processor', 'title': 'Business Data Processor',
