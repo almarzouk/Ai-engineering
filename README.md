@@ -23,11 +23,13 @@ python3 -m unittest discover -s projects/business-data-processor
 python3 -m unittest discover -s projects/document-hub -p test_hub.py
 ```
 
-لتشغيل أمثلة FastAPI وPytest ضمن التحقق، ثبّت تبعيات الأمثلة في بيئة افتراضية ثم مرّر مسار مفسرها إلى سكربت التحقق:
+لتشغيل أمثلة FastAPI وPytest وحساب الرموز ضمن التحقق، ثبّت تبعيات جميع الأمثلة في بيئة افتراضية ثم مرّر مسار مفسرها إلى سكربت التحقق. يتطلب أول استعمال لـ tiktoken تنزيل بيانات الترميز العامة:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install -r examples/fastapi-testing/requirements.txt -r examples/backend-settings/requirements.txt -r examples/document-http-api/requirements.txt -r examples/http-error-envelope/requirements.txt -r examples/pytest-parametrize/requirements.txt
+for requirements in examples/*/requirements.txt; do
+  .venv/bin/python -m pip install -r "$requirements" || exit 1
+done
 ACADEMY_EXAMPLE_PYTHON=.venv/bin/python python3 scripts/validate.py
 .venv/bin/python -m pip install -r projects/document-hub/requirements.txt
 .venv/bin/python -m unittest discover -s projects/document-hub

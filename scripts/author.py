@@ -105,6 +105,16 @@ projects[0]['milestones'][1].update({
     'command': 'python3 -m pip install -r projects/document-hub/requirements.txt\n'
                'python3 -m uvicorn api:create_app --factory --app-dir projects/document-hub',
 })
+projects[0]['milestones'][2].update({
+    'lesson': 'llm-provider-timeouts',
+    'task': 'شغّل مصنّف المستند مع المزوّد الاصطناعي. أرسل نصاً معروفاً وآخر عاماً لتجربة حالة المراجعة. افحص رفض الفئة المخالفة لعقد التطبيق.',
+    'files': [
+        {'url': 'projects/document-hub/classify.py', 'label': 'المصنّف ومحوّل المزوّد'},
+        {'url': 'projects/document-hub/test_classify.py', 'label': 'اختبارات المصنّف'},
+        {'url': 'projects/document-hub/README.md', 'label': 'خطوات التشغيل'},
+    ],
+    'command': 'python3 projects/document-hub/classify.py datasets/documents/policy.txt',
+})
 projects.append({
     'id': 'business-data-processor', 'title': 'Business Data Processor',
     'url': 'projects/business-data-processor.html',

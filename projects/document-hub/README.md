@@ -37,3 +37,13 @@ HUB_DATABASE=hub.db HUB_TENANT=office .venv/bin/python -m uvicorn api:create_app
 ```sh
 .venv/bin/python -m unittest discover -s projects/document-hub -v
 ```
+
+## 3. تصنيف مستند عبر مزوّد اصطناعي
+
+بعد تثبيت تبعيات الخطوة الثانية شغّل:
+
+```sh
+.venv/bin/python projects/document-hub/classify.py datasets/documents/policy.txt
+```
+
+تتضمن النتيجة الفئة policy وحالة المراجعة false. استعمل نصاً عاماً لا يتضمن returns أو invoice لتحصل على unknown وتحتاج مراجعة. يتولى محلّل العقد رفض أي فئة أخرى. يستخدم المختبر ناقلاً محلياً يحاكي HTTP ولا يرسل الملف عبر الشبكة. حد 16 KiB حد محلي لحجم الملف يُفحص قبل التصنيف. عند استعمال مزوّد فعلي، حدد أيضاً ميزانية الرموز وفق عقده.

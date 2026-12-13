@@ -614,6 +614,97 @@ def read_priority(raw: str) -> str:
 
 print(read_priority('{"priority": "normal"}'))
 ---
+03|llm-token-counting|LLM Engineering|Tokenization & Text Budgeting|قِس طول نص متعدد اللغات باستخدام tokenizer معلن واحسب المساحة المحجوزة للمخرجات.|https://github.com/openai/tiktoken
+Token وحدة يمثل بها النموذج أجزاء النص. قد تكون كلمة كاملة أو جزء كلمة أو علامة ترقيم. يختلف التقسيم باختلاف tokenizer والنص، لذلك يفيد عدّ الرموز الفعلي عند تحديد ما يسع الطلب. يختلف عدد رموز رسالة API الكاملة عن عدد رموز نصها بسبب تسلسل أدوار الرسائل والحقول الإضافية.
+تبني شركة تطبيقاً يراجع عناوين وثائق بالعربية والألمانية. القيد القائم على عدد الكلمات قد يعطي انطباعاً خاطئاً عن حجم الطلب. يقيس الفريق النص قبل الإرسال ويترك جزءاً من السياق للجواب وهامشاً للتغليف، ثم يقارن التقدير باستعمال الرموز الذي يعيده المزوّد.
+تستعمل العينة tiktoken مع ترميز o200k_base المصرّح به لغرض الدرس. يحمل أول استعمال بيانات الترميز العامة ويمكن إعادة استخدامها من cache. في تكامل فعلي اختر ترميز النموذج المقصود وتحقق من حدود ذلك النموذج. افحص النص المجمّع نفسه لأن قياس القطع منفصلة قد لا يطابق قياسها بعد الدمج.
+python3 example.py|budget verified
+import tiktoken
+
+def text_tokens(text: str) -> int:
+    encoding = tiktoken.get_encoding("o200k_base")
+    return len(encoding.encode_ordinary(text))
+
+def fits(text: str, *, window: int, output: int, overhead: int = 0) -> bool:
+    if min(window, output, overhead) < 0 or output + overhead > window:
+        raise ValueError("Invalid token budget")
+    return text_tokens(text) <= window - output - overhead
+
+if __name__ == "__main__":
+    text = "سياسة المرتجعات / Rücksendungen"
+    count = text_tokens(text)
+    assert count > 0
+    assert fits(text, window=count + 20, output=16, overhead=4)
+    assert not fits(text, window=count + 19, output=16, overhead=4)
+    print("budget verified")
+---
+03|llm-context-selection|LLM Engineering|Context Window & Evidence Selection|اختر مقتطفات كاملة وفق ميزانية رموز وتحقق من وجود مرجع لكل مقتطف مختار.|https://platform.openai.com/docs/guides/conversation-state
+Context Window الحد المتاح للرموز التي يعالجها النموذج ضمن طلب. تشمل الميزانية تعليمات الطلب وسؤال المستخدم والأدلة وموارد المخرجات. عندما يضيق السياق، يفضّل أن يقرر التطبيق أي دليل يضمّه بدلاً من الاعتماد على قصّ عشوائي.
+يسأل موظف عن الإرجاع ويسترجع النظام فقرة سياسة وملحقاً طويلاً. قد تناسب الميزانية فقرات قصيرة ذات معرّف صفحة معروف. إذا لم تتسع الأدلة الكافية، يعرض التطبيق نتيجة تحتاج مراجعة أو يعيد اختيار مقتطفات أصغر.
+حين ترتب المسترجعات حسب صلتها، جرّب إضافة كل مقتطف كاملاً مع معرفه. أعد حساب طول النص المجمّع عند كل إضافة كي تحسب الفواصل والمعرّفات. استبعد المقتطف الطويل ثم تابع تجربة الأدلة التالية. هذا الاختيار جشع حسب ترتيب المرشحين، ويجب تقييم أثره على تغطية الأدلة.
+python3 example.py|A C
+import tiktoken
+
+def select_evidence(question: str, candidates: list[tuple[str, str]], budget: int) -> tuple[str, list[str]]:
+    encode = tiktoken.get_encoding("o200k_base").encode_ordinary
+    prompt = f"Question: {question}\nEvidence:\n"
+    if len(encode(prompt)) > budget:
+        raise ValueError("Question exceeds input budget")
+    included = []
+    for identifier, passage in candidates:
+        candidate = f"{prompt}[{identifier}] {passage}\n"
+        if len(encode(candidate)) <= budget:
+            included.append(identifier)
+            prompt = candidate
+    return prompt, included
+
+if __name__ == "__main__":
+    candidates = [
+        ("A", "Returns require a receipt."),
+        ("B", " archived" * 200),
+        ("C", "Items must be unopened."),
+    ]
+    prompt, chosen = select_evidence("How do I return an item?", candidates, 48)
+    assert chosen == ["A", "C"]
+    assert "[C] Items must be unopened." in prompt and "[B]" not in prompt
+    assert select_evidence("Returns?", [], 48)[1] == []
+    print(" ".join(chosen))
+---
+03|llm-provider-timeouts|LLM Engineering|Provider Timeouts & Bounded Retries|اختبر مهلة قراءة وحداً لعدد المحاولات باستدعاء مزوّد عبر ناقل HTTP اصطناعي.|https://www.python-httpx.org/advanced/timeouts/
+مهلة HTTP تضع حداً لانتظار إحدى مراحل الاتصال. لدى HTTPX فئات للاتصال والقراءة والكتابة وانتظار اتصال من التجمع. إعادة المحاولة Retry تستهلك ميزانية زمن وتزيد حمل الخدمة. وقد يعالج مزوّد نموذج طلباً انتهت مهلة قراءته عند العميل رغم غياب الاستجابة لديه.
+توصل شركة خدمة التصنيف إلى مزوّد خارجي. عند انقطاع قصير في انتظار القراءة، قد ترغب في محاولة واحدة إضافية إن كان عقد التكامل يسمح بتكرار الطلب وتكلفته. إذا ظهر خطأ طلب غير صالح مثل 400، صحح المدخلات بدلاً من إعادة إرسالها. إذا لم يسمح التطبيق بالدفع المكرر، صمّم إزالة تكرار موثقة في جهة التكامل.
+اضبط مهلة قراءة واتصال على العميل. في المختبر تحاكي MockTransport انتهاء المهلة بإلقاء ReadTimeout عمداً، ثم تختبر استجابة ناجحة. المهلة المحددة ليست حداً إجمالياً على الطلب والمحاولات. في المسار الفعلي احسب ميزانية كلية واستعمل تراجعاً زمنياً وربطاً للقياسات عند الاقتضاء.
+python3 example.py|accepted 2
+import httpx
+
+def classify(client: httpx.Client, text: str) -> str:
+    for attempt in range(2):
+        try:
+            response = client.post("/classify", json={"text": text})
+            response.raise_for_status()
+            return response.json()["label"]
+        except httpx.ReadTimeout:
+            if attempt == 1:
+                raise
+    raise AssertionError("Retry loop did not finish")
+
+if __name__ == "__main__":
+    calls = []
+
+    def provider(request):
+        calls.append(request)
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("Mock delayed response", request=request)
+        return httpx.Response(200, json={"label": "accepted"})
+
+    with httpx.Client(
+        base_url="https://provider.test", transport=httpx.MockTransport(provider),
+        timeout=httpx.Timeout(2.0, connect=0.5),
+    ) as client:
+        label = classify(client, "Return request")
+    assert len(calls) == 2
+    print(label, len(calls))
+---
 04|invoice-csv|Document Processing|Invoice CSV Normalization|حوّل صفوف الفواتير إلى مخطط داخلي مع وحدة صريحة للمبلغ.|https://docs.python.org/3/library/csv.html
 Normalization توحيد شكل البيانات كي تتوقع الخطوات اللاحقة أسماء الحقول ووحداتها. قيمة 12,50 في ملف ألماني تحتوي فاصلة عشرية، بينما الفاصلة في بعض الملفات فاصل للحقول.
 في المحاسبة يجب أن يؤدي إدخال صف معيب إلى مراجعة واضحة مع رقم الصف. سجّل اسم المصدر مع النتيجة في تشغيل متعدد الملفات كي تتمكن من الرجوع إلى الأصل دون تخمين.

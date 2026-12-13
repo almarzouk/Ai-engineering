@@ -1305,6 +1305,222 @@
       "answer": "الأول يحقق قواعد الترميز، والثاني يحقق أيضاً مخطط الحقول والقيود."
     },
     {
+      "id": "llm-token-counting",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/llm-token-counting.html",
+      "title": "Tokenization & Text Budgeting",
+      "objective": "قِس طول نص متعدد اللغات باستخدام tokenizer معلن واحسب المساحة المحجوزة للمخرجات.",
+      "concept": "Token وحدة يمثل بها النموذج أجزاء النص. قد تكون كلمة كاملة أو جزء كلمة أو علامة ترقيم. يختلف التقسيم باختلاف tokenizer والنص، لذلك يفيد عدّ الرموز الفعلي عند تحديد ما يسع الطلب. يختلف عدد رموز رسالة API الكاملة عن عدد رموز نصها بسبب تسلسل أدوار الرسائل والحقول الإضافية.",
+      "use": "تبني شركة تطبيقاً يراجع عناوين وثائق بالعربية والألمانية. القيد القائم على عدد الكلمات قد يعطي انطباعاً خاطئاً عن حجم الطلب. يقيس الفريق النص قبل الإرسال ويترك جزءاً من السياق للجواب وهامشاً للتغليف، ثم يقارن التقدير باستعمال الرموز الذي يعيده المزوّد.",
+      "practice": "تستعمل العينة tiktoken مع ترميز o200k_base المصرّح به لغرض الدرس. يحمل أول استعمال بيانات الترميز العامة ويمكن إعادة استخدامها من cache. في تكامل فعلي اختر ترميز النموذج المقصود وتحقق من حدود ذلك النموذج. افحص النص المجمّع نفسه لأن قياس القطع منفصلة قد لا يطابق قياسها بعد الدمج.",
+      "reference": "https://github.com/openai/tiktoken",
+      "command": "python3 example.py",
+      "output": "budget verified",
+      "code": "import tiktoken\n\ndef text_tokens(text: str) -> int:\n    encoding = tiktoken.get_encoding(\"o200k_base\")\n    return len(encoding.encode_ordinary(text))\n\ndef fits(text: str, *, window: int, output: int, overhead: int = 0) -> bool:\n    if min(window, output, overhead) < 0 or output + overhead > window:\n        raise ValueError(\"Invalid token budget\")\n    return text_tokens(text) <= window - output - overhead\n\nif __name__ == \"__main__\":\n    text = \"سياسة المرتجعات / Rücksendungen\"\n    count = text_tokens(text)\n    assert count > 0\n    assert fits(text, window=count + 20, output=16, overhead=4)\n    assert not fits(text, window=count + 19, output=16, overhead=4)\n    print(\"budget verified\")\n",
+      "example": "examples/llm-token-counting/example.py",
+      "requirements": "examples/llm-token-counting/requirements.txt",
+      "prerequisites": [
+        "structured-output"
+      ],
+      "exercises": [
+        {
+          "id": "llm-token-counting-1",
+          "prompt": "قس عدد الرموز لعنوان عربي وعنوان ألماني على حدة."
+        },
+        {
+          "id": "llm-token-counting-2",
+          "prompt": "اضبط ميزانية مساوية للمدخل والمخرج والهامش ثم أنقصها رمزاً واحداً. تحقق من النجاح ثم الرفض."
+        },
+        {
+          "id": "llm-token-counting-3",
+          "prompt": "قارِن طول نص مجمّع مع مجموع طول قطعه، مع فصل الحالات التي أضفت فيها فاصلاً عن الحالات التي دمجت فيها دون فاصل."
+        }
+      ],
+      "mistake": "خطأ الحصول على بيانات الترميز في أول تشغيل يشير إلى تنزيل لم ينجح أو cache غير متاح. تحقق من تثبيت tiktoken والوصول إلى مصدر بيانات الترميز قبل فحص النص.",
+      "comparison": "عدد المحارف تقدير سريع، وقد يختلف عن عدد الرموز. قياس tokenizer مطابق يحسّن تقدير النص. قياس الاستعمال المعاد من المزوّد يكشف تكلفة التغليف والإضافات.",
+      "solutions": [
+        "استدع text_tokens(\"شروط الإرجاع\") ثم text_tokens(\"Rückgabe\") واطبع العدد لكل منهما. لا تفترض تناسبهما مع عدد الكلمات.",
+        "استعمل نافذة count + 20 مع output=16 وoverhead=4. تحقق من True، ثم استعمل count + 19 وتحقق من False.",
+        "احسب text_tokens(\"a\" + \"b\") وقارنها بمجموع العد الفردي، ثم أعد الحساب بعد إدراج مسافة. سجّل القيم الثلاث بدلاً من افتراض المساواة."
+      ],
+      "quiz": [
+        {
+          "label": "ما الذي يجب حجزه قبل اختيار طول المدخل؟",
+          "good": "مساحة المخرج وهامش التغليف",
+          "wrong": [
+            "عدد الكلمات العربية فقط",
+            "سعة المدخل كاملة للمخرجات"
+          ],
+          "explanation": "تُطرح حجوزات المخرج والتغليف من النافذة لتحديد المتاح للمدخل. لغته وحدها لا تقرر النتيجة."
+        },
+        {
+          "label": "لماذا يظهر فرق بين عدد محارف النص وعدد رموزه؟",
+          "good": "لأن tokenizer يجزّئ النص إلى وحدات تختلف عن المحارف",
+          "wrong": [
+            "لأن كل رمز يتكون من محرفين دائماً",
+            "لأن سعة النموذج تحذف أحرف النص تلقائياً"
+          ],
+          "explanation": "قواعد الترميز تحدد التقسيم، ولا توجد نسبة ثابتة. سعة الطلب ليست آلية لتجزئة المحارف."
+        },
+        {
+          "label": "أي استدعاء ينجح لنص طوله 10 مع output=4 وoverhead=1؟",
+          "good": "window=15",
+          "wrong": [
+            "window=14",
+            "window=4"
+          ],
+          "explanation": "المجموع المطلوب 15. النافذة 14 تعجز عن إدخال النص، والنافذة 4 تعجز عن الحجوزات قبل حساب النص."
+        }
+      ],
+      "solution": "استعمل text_tokens على النص الكامل ثم على القطع وأثبت أثر القرار في fits.",
+      "question": "لماذا تقارن الاستعمال الذي يعيده المزوّد بقياس النص المحلي؟",
+      "answer": "للتأكد من أن هامش التغليف يأخذ في الحسبان بنية الرسائل والحقول التي لم يحسبها قياس النص."
+    },
+    {
+      "id": "llm-context-selection",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/llm-context-selection.html",
+      "title": "Context Window & Evidence Selection",
+      "objective": "اختر مقتطفات كاملة وفق ميزانية رموز وتحقق من وجود مرجع لكل مقتطف مختار.",
+      "concept": "Context Window الحد المتاح للرموز التي يعالجها النموذج ضمن طلب. تشمل الميزانية تعليمات الطلب وسؤال المستخدم والأدلة وموارد المخرجات. عندما يضيق السياق، يفضّل أن يقرر التطبيق أي دليل يضمّه بدلاً من الاعتماد على قصّ عشوائي.",
+      "use": "يسأل موظف عن الإرجاع ويسترجع النظام فقرة سياسة وملحقاً طويلاً. قد تناسب الميزانية فقرات قصيرة ذات معرّف صفحة معروف. إذا لم تتسع الأدلة الكافية، يعرض التطبيق نتيجة تحتاج مراجعة أو يعيد اختيار مقتطفات أصغر.",
+      "practice": "حين ترتب المسترجعات حسب صلتها، جرّب إضافة كل مقتطف كاملاً مع معرفه. أعد حساب طول النص المجمّع عند كل إضافة كي تحسب الفواصل والمعرّفات. استبعد المقتطف الطويل ثم تابع تجربة الأدلة التالية. هذا الاختيار جشع حسب ترتيب المرشحين، ويجب تقييم أثره على تغطية الأدلة.",
+      "reference": "https://platform.openai.com/docs/guides/conversation-state",
+      "command": "python3 example.py",
+      "output": "A C",
+      "code": "import tiktoken\n\ndef select_evidence(question: str, candidates: list[tuple[str, str]], budget: int) -> tuple[str, list[str]]:\n    encode = tiktoken.get_encoding(\"o200k_base\").encode_ordinary\n    prompt = f\"Question: {question}\\nEvidence:\\n\"\n    if len(encode(prompt)) > budget:\n        raise ValueError(\"Question exceeds input budget\")\n    included = []\n    for identifier, passage in candidates:\n        candidate = f\"{prompt}[{identifier}] {passage}\\n\"\n        if len(encode(candidate)) <= budget:\n            included.append(identifier)\n            prompt = candidate\n    return prompt, included\n\nif __name__ == \"__main__\":\n    candidates = [\n        (\"A\", \"Returns require a receipt.\"),\n        (\"B\", \" archived\" * 200),\n        (\"C\", \"Items must be unopened.\"),\n    ]\n    prompt, chosen = select_evidence(\"How do I return an item?\", candidates, 48)\n    assert chosen == [\"A\", \"C\"]\n    assert \"[C] Items must be unopened.\" in prompt and \"[B]\" not in prompt\n    assert select_evidence(\"Returns?\", [], 48)[1] == []\n    print(\" \".join(chosen))\n",
+      "example": "examples/llm-context-selection/example.py",
+      "requirements": "examples/llm-context-selection/requirements.txt",
+      "prerequisites": [
+        "llm-token-counting"
+      ],
+      "exercises": [
+        {
+          "id": "llm-context-selection-1",
+          "prompt": "أزل المقتطف B وتأكد من اختيار A وC."
+        },
+        {
+          "id": "llm-context-selection-2",
+          "prompt": "اختبر سؤالاً طويلاً يتجاوز الميزانية بمفرده وتوقع ValueError."
+        },
+        {
+          "id": "llm-context-selection-3",
+          "prompt": "بدّل ترتيب المقتطفات وناقش أثر الترتيب عندما تسمح الميزانية بأحد الدليلين القصيرين فقط."
+        }
+      ],
+      "mistake": "إذا تجاوز الإدخال الميزانية رغم طلب مقتطفات قصيرة، احسب السؤال والعناوين والمعرّفات والفواصل أيضاً. الاختبار هنا يقيس النص المجمّع بعد الإضافة.",
+      "comparison": "ضم جميع المقاطع أبسط لكنه قد يتجاوز الحدود. اختيار المقاطع الكاملة يحفظ نسبتها إلى المصدر. يمكن ترتيبها بوزن منفعة وتقييم الاسترجاع عندما تصبح تغطية الأدلة أهم من البساطة.",
+      "solutions": [
+        "احذف الصف (\"B\", ...) واستعمل assert select_evidence(question, [candidates[0], candidates[2]], 48)[1] == [\"A\", \"C\"].",
+        "مرّر \" question\" * 200 مع ميزانية 48 واعترض ValueError قبل محاولة اختيار أي مقتطف.",
+        "اضبط budget بين طول الطلب مع مقتطف واحد وطول الطلب مع الاثنين. بدّل [A, C] إلى [C, A] وافحص المعرّف المضمّن أولاً."
+      ],
+      "quiz": [
+        {
+          "label": "لماذا تواصل الحلقة بعد تجاوز المقتطف B للميزانية؟",
+          "good": "قد يتسع مقتطف تالٍ أقصر",
+          "wrong": [
+            "لأن B يضاف رغم تجاوزه",
+            "لأن الميزانية تتوسع تلقائياً"
+          ],
+          "explanation": "التجاوز يترك prompt كما هو. المقتطف التالي قد يناسبه، ولا ينمو الحد المتاح."
+        },
+        {
+          "label": "ما وظيفة معرّف A داخل نص السياق؟",
+          "good": "ربط المقتطف بمصدره عند الإسناد",
+          "wrong": [
+            "زيادة النافذة المتاحة",
+            "ضغط كلمات السؤال"
+          ],
+          "explanation": "المعرف يحمل مرجع الأصل. لا يغير سعة النافذة ولا يضغط السؤال."
+        },
+        {
+          "label": "هل يبدأ ترتيب المقتطفات بتحديد تواتر الأحرف؟",
+          "good": "يصل إلى المختبر من مرحلة ترتيب سابقة",
+          "wrong": [
+            "يرتّب تلقائياً حسب أسماء المعرفات",
+            "تحدده نتيجة عدّ الرموز وحدها"
+          ],
+          "explanation": "تلتزم الحلقة بترتيب قائمة candidates. لا تفرز المعرّفات ولا تستنتج الصلة من عد الرموز."
+        }
+      ],
+      "solution": "اختبر حالات المدخل الخالي وغياب الأدلة وامتلاء السياق، واحتفظ بمعرف المصدر في كل نص قصير.",
+      "question": "لماذا تحسب الإدخال كاملاً بعد إضافة مقتطف؟",
+      "answer": "لتضمين المعرّف والفواصل وتغيّر تجزئة الرموز عند دمج النصوص."
+    },
+    {
+      "id": "llm-provider-timeouts",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/llm-provider-timeouts.html",
+      "title": "Provider Timeouts & Bounded Retries",
+      "objective": "اختبر مهلة قراءة وحداً لعدد المحاولات باستدعاء مزوّد عبر ناقل HTTP اصطناعي.",
+      "concept": "مهلة HTTP تضع حداً لانتظار إحدى مراحل الاتصال. لدى HTTPX فئات للاتصال والقراءة والكتابة وانتظار اتصال من التجمع. إعادة المحاولة Retry تستهلك ميزانية زمن وتزيد حمل الخدمة. وقد يعالج مزوّد نموذج طلباً انتهت مهلة قراءته عند العميل رغم غياب الاستجابة لديه.",
+      "use": "توصل شركة خدمة التصنيف إلى مزوّد خارجي. عند انقطاع قصير في انتظار القراءة، قد ترغب في محاولة واحدة إضافية إن كان عقد التكامل يسمح بتكرار الطلب وتكلفته. إذا ظهر خطأ طلب غير صالح مثل 400، صحح المدخلات بدلاً من إعادة إرسالها. إذا لم يسمح التطبيق بالدفع المكرر، صمّم إزالة تكرار موثقة في جهة التكامل.",
+      "practice": "اضبط مهلة قراءة واتصال على العميل. في المختبر تحاكي MockTransport انتهاء المهلة بإلقاء ReadTimeout عمداً، ثم تختبر استجابة ناجحة. المهلة المحددة ليست حداً إجمالياً على الطلب والمحاولات. في المسار الفعلي احسب ميزانية كلية واستعمل تراجعاً زمنياً وربطاً للقياسات عند الاقتضاء.",
+      "reference": "https://www.python-httpx.org/advanced/timeouts/",
+      "command": "python3 example.py",
+      "output": "accepted 2",
+      "code": "import httpx\n\ndef classify(client: httpx.Client, text: str) -> str:\n    for attempt in range(2):\n        try:\n            response = client.post(\"/classify\", json={\"text\": text})\n            response.raise_for_status()\n            return response.json()[\"label\"]\n        except httpx.ReadTimeout:\n            if attempt == 1:\n                raise\n    raise AssertionError(\"Retry loop did not finish\")\n\nif __name__ == \"__main__\":\n    calls = []\n\n    def provider(request):\n        calls.append(request)\n        if len(calls) == 1:\n            raise httpx.ReadTimeout(\"Mock delayed response\", request=request)\n        return httpx.Response(200, json={\"label\": \"accepted\"})\n\n    with httpx.Client(\n        base_url=\"https://provider.test\", transport=httpx.MockTransport(provider),\n        timeout=httpx.Timeout(2.0, connect=0.5),\n    ) as client:\n        label = classify(client, \"Return request\")\n    assert len(calls) == 2\n    print(label, len(calls))\n",
+      "example": "examples/llm-provider-timeouts/example.py",
+      "requirements": "examples/llm-provider-timeouts/requirements.txt",
+      "prerequisites": [
+        "llm-context-selection"
+      ],
+      "exercises": [
+        {
+          "id": "llm-provider-timeouts-1",
+          "prompt": "استعمل ناقلاً ينجح من المرة الأولى وتأكد من استدعاء واحد."
+        },
+        {
+          "id": "llm-provider-timeouts-2",
+          "prompt": "عدّل الناقل ليرفع ReadTimeout دائماً وتحقق من استدعاءين ثم فشل."
+        },
+        {
+          "id": "llm-provider-timeouts-3",
+          "prompt": "أعد استجابة 400 وتأكد من وقوع HTTPStatusError دون تكرار الطلب."
+        }
+      ],
+      "mistake": "إذا تجاوز الاختبار عدد الاستدعاءات المتوقع، راجع الاستثناء الذي تمسكه الحلقة وحد المحاولات. موضع raise بعد آخر محاولة يحافظ على سبب فشل القراءة.",
+      "comparison": "تكرار بلا حد يربط الطلب ويرهق المزوّد. محاولة إضافية محدودة تقيد هذا السلوك في المختبر. في الإنتاج اربط السياسة بحد زمني كلي وميزانية للتكرار وقابلية إزالة الازدواج.",
+      "solutions": [
+        "احذف Raise في الناقل واجعل الاستجابة ناجحة دائماً. تحقق من len(calls) == 1.",
+        "اجعل provider يسجّل كل استدعاء ثم يرفع ReadTimeout. اعترضه حول classify وتحقق من len(calls) == 2.",
+        "أعد httpx.Response(400) من الناقل. تحقق من أن classify يرفع HTTPStatusError وأن عداد الاستدعاء بقي 1."
+      ],
+      "quiz": [
+        {
+          "label": "كم استدعاء يحصل إذا نجحت المحاولة الأولى؟",
+          "good": "واحد",
+          "wrong": [
+            "اثنان دائماً",
+            "صفر"
+          ],
+          "explanation": "تنهي return الدالة بعد النجاح. الاستدعاء الإضافي مخصص لفشل القراءة الأول، والتنفيذ يستدعي المزوّد مرة على الأقل."
+        },
+        {
+          "label": "ما المتوقع عند ReadTimeout في المحاولة الثانية؟",
+          "good": "يرتفع الاستثناء إلى المستدعي",
+          "wrong": [
+            "يظهر accepted بقيمة افتراضية",
+            "تبدأ محاولة ثالثة"
+          ],
+          "explanation": "يعيد فرع المحاولة الثانية رفع نفس الاستثناء. لا يعيد مخرجات اصطناعية ولا يوسّع الحلقة."
+        },
+        {
+          "label": "ماذا يثبت الناقل في هذا المختبر؟",
+          "good": "سلوك إعادة المحاولة عند استثناء القراءة",
+          "wrong": [
+            "زمن انتهاء اتصال HTTP عبر شبكة حقيقية",
+            "دعم المزوّد لإزالة الازدواج"
+          ],
+          "explanation": "الناقل يرفع استثناءً اصطناعياً ويفحص ما يفعله المستدعي. لم يجر اتصال فعلي ولا اختبار قدرة مزوّد على إزالة التكرار."
+        }
+      ],
+      "solution": "احسب الاستدعاءات في دالة الناقل، واستعمل اختباراً مستقلاً لكل حالة من حالات النجاح والفشل.",
+      "question": "لماذا لا تعيد كل طلب فشل بسبب مهلة؟",
+      "answer": "قد يكون المزوّد أنجز الطلب فعلاً، فتحتاج إلى تقييم تكلفة التكرار وأثره وميزانية زمن العميل."
+    },
+    {
       "id": "invoice-csv",
       "stage": "04-invoice-csv",
       "url": "curriculum/04-invoice-csv/invoice-csv.html",
@@ -1319,7 +1535,7 @@
       "code": "import csv\nfrom decimal import Decimal\nfrom io import StringIO\n\nsource = StringIO(\"invoice;amount\\nA-7;12,50\\n\")\nrow = next(csv.DictReader(source, delimiter=\";\"))\namount = Decimal(row[\"amount\"].replace(\",\", \".\"))\ncents = amount * 100\nif not cents.is_finite() or cents != cents.to_integral_value():\n    raise ValueError(\"Expected whole cents\")\nprint(int(cents))\n",
       "example": "examples/invoice-csv/example.py",
       "prerequisites": [
-        "structured-output"
+        "llm-provider-timeouts"
       ],
       "exercises": [
         {
@@ -1655,8 +1871,23 @@
           "command": "python3 -m pip install -r projects/document-hub/requirements.txt\npython3 -m uvicorn api:create_app --factory --app-dir projects/document-hub"
         },
         {
-          "lesson": "structured-output",
-          "task": "أضف واجهة للمزوّد وتحقق من سجل التصنيف باستخدام مخرجات اصطناعية قبل اتصال حقيقي."
+          "lesson": "llm-provider-timeouts",
+          "task": "شغّل مصنّف المستند مع المزوّد الاصطناعي. أرسل نصاً معروفاً وآخر عاماً لتجربة حالة المراجعة. افحص رفض الفئة المخالفة لعقد التطبيق.",
+          "files": [
+            {
+              "url": "projects/document-hub/classify.py",
+              "label": "المصنّف ومحوّل المزوّد"
+            },
+            {
+              "url": "projects/document-hub/test_classify.py",
+              "label": "اختبارات المصنّف"
+            },
+            {
+              "url": "projects/document-hub/README.md",
+              "label": "خطوات التشغيل"
+            }
+          ],
+          "command": "python3 projects/document-hub/classify.py datasets/documents/policy.txt"
         },
         {
           "lesson": "invoice-csv",
