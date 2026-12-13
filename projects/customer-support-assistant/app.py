@@ -1,11 +1,16 @@
 """Local support assistant lab with an injectable, read-only order tool."""
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 import json
+import os
 from pathlib import Path
 import re
 from typing import Literal, Optional
 
-from fastapi import FastAPI
+import httpx
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
+
+from provider import ProviderUnavailable, ResponsesProvider
 from pydantic import BaseModel, ConfigDict, Field
 
 DATA = Path(__file__).resolve().parents[2] / "datasets" / "customer-support" / "fixtures.json"
@@ -46,17 +51,55 @@ def resolve(action, orders, account: str) -> Answer:
     return Answer(status="answered", order_id=args.order_id, order_status=status)
 
 
-def create_app(account: str = "demo-office", *, planner=local_planner) -> FastAPI:
+def create_app(account: str = "demo-office", *, planner=local_planner, provider=None) -> FastAPI:
+    live = os.environ.get("SUPPORT_PROVIDER") == "openai" and provider is None
     @asynccontextmanager
     async def lifespan(app):
         fixture = json.loads(DATA.read_text(encoding="utf-8"))
         app.state.orders = {(row["account"], row["id"]): row["status"] for row in fixture["orders"]}
-        yield
+        with ExitStack() as stack:
+            app.state.provider = provider
+            if live:
+                key = os.environ.get("OPENAI_API_KEY", "").strip()
+                model = os.environ.get("SUPPORT_MODEL", "").strip()
+                if not key or not model:
+                    raise ValueError("Set OPENAI_API_KEY and SUPPORT_MODEL")
+                client = stack.enter_context(httpx.Client(
+                    base_url="https://api.openai.com/v1/",
+                    headers={"Authorization": f"Bearer {key}"},
+                    timeout=httpx.Timeout(15, connect=3),
+                ))
+                app.state.provider = ResponsesProvider(client, model)
+            yield
 
     app = FastAPI(title="Customer Support Assistant Lab", lifespan=lifespan)
 
+    def lookup(question: Question) -> Answer:
+        def dispatch(action):
+            return resolve(action, app.state.orders, account)
+
+        if app.state.provider is None:
+            return dispatch(planner(question.text))
+        return app.state.provider.answer(question.text, dispatch, Answer(status="insufficient_evidence"))
+
     @app.post("/ask", response_model=Answer, response_model_exclude_none=True)
     def ask(question: Question) -> Answer:
-        return resolve(planner(question.text), app.state.orders, account)
+        try:
+            return lookup(question)
+        except ProviderUnavailable:
+            raise HTTPException(503, "Support provider unavailable") from None
+
+    @app.post("/ask/stream")
+    def ask_stream(question: Question):
+        def frames():
+            yield 'event: started\ndata: {}\n\n'
+            try:
+                result = lookup(question)
+            except ProviderUnavailable:
+                yield 'event: failed\ndata: {"status":"provider_unavailable"}\n\n'
+                return
+            yield f'event: completed\ndata: {result.model_dump_json(exclude_none=True)}\n\n'
+
+        return StreamingResponse(frames(), media_type="text/event-stream")
 
     return app

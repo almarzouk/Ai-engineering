@@ -284,7 +284,7 @@ projects.append({
 projects.append({
     'id': 'customer-support-assistant', 'title': 'AI Customer Support Assistant',
     'url': 'projects/customer-support-assistant.html',
-    'description': 'مختبر FastAPI لدعم العملاء يقرأ حالة طلب اصطناعي بأداة مقيّدة، ويمتنع عند غياب الدليل. يستعمل مخططاً محلياً للمرحلة الأولى.',
+    'description': 'مختبر FastAPI لدعم العملاء يقرأ حالة طلب اصطناعي بأداة مقيّدة، ويمتنع عند غياب الدليل. يدعم مخططاً محلياً وموصّلاً اختيارياً لواجهة Responses.',
     'milestones': [
         {'lesson': 'llm-tool-result-contract', 'task': 'تحقق من مدخل أداة قراءة حالة الطلب. جرّب معرفاً صالحاً ضمن حساب المختبر ثم معرفاً خارج النطاق.',
          'files': [
@@ -293,6 +293,9 @@ projects.append({
          ],
          'command': 'python3 -m pip install -r projects/customer-support-assistant/requirements.txt'},
         {'lesson': 'llm-paired-variant-evaluation', 'task': 'حقن مخططاً يقترح أداة غير مسموحة وتأكد من الامتناع. قارن حالة نجاح الطلب بالحالة التي يتغير فيها نطاق الحساب.'},
+        {'lesson': 'llm-stream-completion', 'task': 'شغّل بث حالة الرد وتحقق من الامتناع عن تثبيت الجزء المبتور عند انقطاع النموذج.',
+         'files': [{'url': 'projects/customer-support-assistant/provider.py', 'label': 'موصّل Responses الاختياري'}],
+         'command': 'python3 -m unittest discover -s projects/customer-support-assistant'},
     ],
     'implementation': 'projects/customer-support-assistant/app.py',
     'tests': 'projects/customer-support-assistant/test_app.py',

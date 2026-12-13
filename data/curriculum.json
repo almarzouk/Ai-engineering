@@ -4178,6 +4178,219 @@
       "answer": "قد يخفي المتوسط الثابت تحسناً في نوع من الطلبات وتراجعاً في نوع آخر."
     },
     {
+      "id": "llm-prompt-revisions",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/llm-prompt-revisions.html",
+      "title": "Prompt Revisions & Reproducible Runs",
+      "objective": "اربط نتيجة التجربة بإصدار قالب وتعليمات محددة قابلة لإعادة الفحص.",
+      "concept": "يمثل إصدار القالب معرّفاً مرئياً لمجموعة التعليمات التي تستخدمها الخدمة. يمكن لبصمة النص كشف تغيّر محتواه حتى لو بقي اسمه ثابتاً. تتطلب إعادة التجربة بيانات التقييم وإعدادات النموذج، وقد تبقى استجابات المزوّد غير حتمية رغم توافق الإعدادات.",
+      "use": "يغيّر فريق الدعم قاعدة إعلان حالة طلب مجهول. يثبت سجل التقييم اسم النموذج وإصدار قالب الامتناع وبصمته حتى يمكن مقارنة نتائج نسختين على نفس الأسئلة. لا يحتاج هذا السجل إلى حفظ محتوى الطلب الشخصي.",
+      "practice": "احسب SHA-256 لتعليمات التطبيق المرمزة بـ UTF-8. قارن البصمة لتغييرات مقصودة، واحتفظ بالإصدار المقروء لتسهيل المراجعة. لا تخلط بصمة التعليمات الثابتة ببصمة المدخل الذي يحتوي معلومات عميل.",
+      "reference": "https://developers.openai.com/api/docs/guides/production-best-practices",
+      "command": "python3 example.py",
+      "output": "v2 changed",
+      "code": "from hashlib import sha256\n\ndef run_metadata(version: str, prompt: str, model: str) -> dict:\n    return {\"version\": version, \"digest\": sha256(prompt.encode(\"utf-8\")).hexdigest(), \"model\": model}\n\nif __name__ == \"__main__\":\n    old = run_metadata(\"v1\", \"Answer order questions.\", \"classroom\")\n    current = run_metadata(\"v2\", \"Answer only when an order is known.\", \"classroom\")\n    assert old[\"digest\"] != current[\"digest\"]\n    print(current[\"version\"], \"changed\")\n",
+      "example": "examples/llm-prompt-revisions/example.py",
+      "prerequisites": [
+        "llm-paired-variant-evaluation"
+      ],
+      "exercises": [
+        {
+          "id": "llm-prompt-revisions-1",
+          "prompt": "احسب بصمة قالبين مختلفين وقارن."
+        },
+        {
+          "id": "llm-prompt-revisions-2",
+          "prompt": "احسب بصمة نفس القالب مرتين وتأكد من الاستقرار."
+        },
+        {
+          "id": "llm-prompt-revisions-3",
+          "prompt": "غيّر نص القالب مع بقاء معرّف إصداره واكتب فحصاً يكشف تضارب البصمة."
+        }
+      ],
+      "mistake": "إذا ظهرت نتائج مختلفة لنفس نسخة القالب، قارن البصمات الفعلية واسم النموذج قبل تفسير الجودة.",
+      "comparison": "السجل باسم يدوي عرضة للتضارب. حفظ البصمة يكشف تغيير النص. ضم إعدادات النموذج يزيد إمكانية المقارنة.",
+      "solutions": [
+        "استعمل old وcurrent من العينة وتوقع اختلاف digest.",
+        "استدع run_metadata مرتين على نفس النص وأكّد تطابق البصمتين.",
+        "ثبّت version في القاموسين وعدّل prompt في أحدهما، ثم ارفض الحالة عند تطابق الإصدار واختلاف digest."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا تكشف البصمة؟",
+          "good": "تغير النص الثابت",
+          "wrong": [
+            "هوية العميل",
+            "أن كل رد سيكون حتمياً"
+          ],
+          "explanation": "البصمة تمثل التعليمات. لا تحدد بيانات العميل أو سلوك التوليد."
+        },
+        {
+          "label": "لماذا نحتفظ بالإصدار المقروء؟",
+          "good": "لتفسير التغييرات أثناء المراجعة",
+          "wrong": [
+            "لاستبدال النموذج",
+            "لتشفير الرسائل"
+          ],
+          "explanation": "الاسم يمثل نقطة في دورة التغييرات، بينما البصمة تقيس النص الفعلي."
+        },
+        {
+          "label": "ماذا يلزم لمقارنة تجربتين؟",
+          "good": "تثبيت بيانات التقييم وتوثيق إعدادات التشغيل",
+          "wrong": [
+            "حذف أسماء النماذج",
+            "مقارنة طول البصمة"
+          ],
+          "explanation": "الفرق يحتاج سياقاً معروفاً يتجاوز التوقيع النصي."
+        }
+      ],
+      "solution": "قارن معرّف الإصدار والبصمة وثبّت إعدادات النموذج عند مقارنة النتائج.",
+      "question": "لماذا توثق اسم النموذج أيضاً؟",
+      "answer": "ترتبط نتيجة التجربة بالنموذج والتعليمات معاً."
+    },
+    {
+      "id": "llm-token-cost-estimate",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/llm-token-cost-estimate.html",
+      "title": "Token Usage and Unit Cost Estimates",
+      "objective": "احسب تكلفة تقديرية من عدد رموز الإدخال والإخراج وأسعار مفصولة بوحدة معلنة.",
+      "concept": "قد يكون لرموز الإدخال والإخراج أسعار مختلفة. تحتاج تكلفة كل طلب إلى عد الرموز ووحدة السعر وتاريخ مرجع التسعير. الأسعار في هذه العينة اصطناعية. تتطلب مطابقة الفاتورة الفعلية معالجة أي فئات إضافية مثل التخزين المؤقت أو استعمال أدوات منفصلة.",
+      "use": "يعاير فريق الدعم طول الإجابات ويريد مقارنة تكلفة نسختين. يتخذ عد الرموز المستخدم في التجربة أساساً للحساب، ويحفظ العملة والسعر ووقت التقييم. تُراجع الأسعار دورياً في وثائق المزوّد.",
+      "practice": "استعمل Decimal لتفادي التقريب الثنائي واكتب السعر لكل مليون رمز. افحص عدداً صفرياً ورصيد إخراج أكبر، واحتفظ بالدقة قبل التقريب لأغراض العرض.",
+      "reference": "https://developers.openai.com/api/docs/guides/production-best-practices",
+      "command": "python3 example.py",
+      "output": "0.0060",
+      "code": "from decimal import Decimal\n\ndef estimate(input_count: int, output_count: int) -> Decimal:\n    if min(input_count, output_count) < 0:\n        raise ValueError(\"Token counts must be nonnegative\")\n    return (input_count * Decimal(\"2\") + output_count * Decimal(\"8\")) / 1_000_000\n\nif __name__ == \"__main__\":\n    assert estimate(0, 0) == 0\n    print(f\"{estimate(1000, 500):.4f}\")\n",
+      "example": "examples/llm-token-cost-estimate/example.py",
+      "prerequisites": [
+        "llm-prompt-revisions"
+      ],
+      "exercises": [
+        {
+          "id": "llm-token-cost-estimate-1",
+          "prompt": "احسب التكلفة التجريبية للمثال."
+        },
+        {
+          "id": "llm-token-cost-estimate-2",
+          "prompt": "غيّر عدد رموز الإخراج إلى الصفر واحسب أثر ذلك."
+        },
+        {
+          "id": "llm-token-cost-estimate-3",
+          "prompt": "اختبر عداداً سالباً وبيّن كيف تختار دقة عرض لا تُسقط التكلفة الصغيرة."
+        }
+      ],
+      "mistake": "عند فرق مقداره مليون مرة افحص وحدة السعر وهل قُسم الناتج على مليون رمز.",
+      "comparison": "سعر واحد لكل الرموز يضيع اختلاف الفئات. تسجيل الأسعار منفصلة يجعل المقارنة قابلة للمراجعة. استخدم تاريخ تسعير عند التعامل مع مزوّد فعلي.",
+      "solutions": [
+        "احسب (1000*2+500*8)/1000000 وتوقع 0.0060.",
+        "استعمل estimate(1000,0) وتوقع Decimal(\"0.002\").",
+        "مرّر -1 وتوقع رفضاً، ثم استعمل عدداً صغيراً وجرّب عرض أربع أو ست منازل مع حفظ القيمة الأصلية."
+      ],
+      "quiz": [
+        {
+          "label": "لماذا يقسم المثال على مليون؟",
+          "good": "السعر معلن لكل مليون رمز",
+          "wrong": [
+            "كل طلب يتضمن مليون رمز",
+            "لتحويل الزمن"
+          ],
+          "explanation": "القسمة تحول السعر الوحدوي إلى تكلفة العدد المستعمل."
+        },
+        {
+          "label": "أي فئة أغلى في هذا المختبر؟",
+          "good": "الإخراج",
+          "wrong": [
+            "الإدخال",
+            "السعران متساويان"
+          ],
+          "explanation": "معامل الإخراج 8 ومعامل الإدخال 2 في المثال الاصطناعي."
+        },
+        {
+          "label": "كيف تُحسب المقارنة بين نسختين؟",
+          "good": "بنفس تعريف الفئات والأسعار الموثقة",
+          "wrong": [
+            "بعد حذف السعر",
+            "بعدد الأسئلة فقط"
+          ],
+          "explanation": "تحتاج المقارنة إلى وحدات وأسعار متسقة وعد الرموز الفعلي."
+        }
+      ],
+      "solution": "حوّل السعر لكل مليون إلى تكلفة الاستعمال دون خلط فئتي الرموز.",
+      "question": "هل تعادل تكلفة هذه العينة فاتورة حقيقية؟",
+      "answer": "الأسعار اصطناعية، وتحتاج الفاتورة أسعاراً وفئات فعلية."
+    },
+    {
+      "id": "llm-provider-failure-contract",
+      "stage": "03-structured-output",
+      "url": "curriculum/03-structured-output/llm-provider-failure-contract.html",
+      "title": "Provider Failures & Safe Service Responses",
+      "objective": "افصل إخفاق المزوّد عن الامتناع الناتج عن غياب دليل الاسترجاع.",
+      "concept": "تعطل مزوّد النموذج حالة تشغيلية منفصلة عن غياب دليل. يمكن لواجهة خدمة إظهار 503 عند عدم توفر المزوّد، بينما تظل حالة insufficient_evidence نتيجة عمل صالحة عند اكتمال البحث دون جواب. يفيد التمييز عند عرض إعادة المحاولة وقياس التوافر.",
+      "use": "يفشل اتصال خدمة الدعم في قراءة رد، فيعرض التطبيق رسالة مؤقتة للمستخدم. لا يقتبس التطبيق نص استثناء داخلي أو محتوى طلب. عند غياب الدليل بعد بحث صالح، يعرض التطبيق امتناعاً دون إعلان فشل تقني.",
+      "practice": "مرر وظيفة مزوّد قابلة للاستبدال، وحوّل خطأ مهلة واضحاً إلى رمز عام. اختبر حالات النجاح والامتناع والمهلة. الخطأ غير المصنف يحتاج معالجة مناسبة في طبقة التشغيل.",
+      "reference": "https://developers.openai.com/api/docs/guides/error-codes",
+      "command": "python3 example.py",
+      "output": "200 503",
+      "code": "def ask(provider):\n    try:\n        return 200, provider()\n    except TimeoutError:\n        return 503, {\"status\": \"provider_unavailable\"}\n\nif __name__ == \"__main__\":\n    def slow():\n        raise TimeoutError(\"private connection details\")\n    ok = ask(lambda: {\"status\": \"insufficient_evidence\"})\n    failed = ask(slow)\n    assert \"private\" not in repr(failed)\n    print(ok[0], failed[0])\n",
+      "example": "examples/llm-provider-failure-contract/example.py",
+      "prerequisites": [
+        "llm-token-cost-estimate"
+      ],
+      "exercises": [
+        {
+          "id": "llm-provider-failure-contract-1",
+          "prompt": "استعمل مزوّداً يعيد الامتناع وتحقق من 200."
+        },
+        {
+          "id": "llm-provider-failure-contract-2",
+          "prompt": "فعّل المهلة وتأكد من 503 دون ظهور النص الخام."
+        },
+        {
+          "id": "llm-provider-failure-contract-3",
+          "prompt": "اجعل المزوّد يرفع ValueError وتأكد من أن عقد المهلة لا يبتلعه."
+        }
+      ],
+      "mistake": "إذا أعطت المهلة نتيجة insufficient_evidence فافحص معالجة استثناء المزوّد قبل قرار الامتناع.",
+      "comparison": "رسالة فشل واحدة تخفي الفرق بين جواب صالح وتعطل خارجي. عقد واضح يتيح للواجهة التصرف الصحيح. أزل التفاصيل الداخلية من الرد.",
+      "solutions": [
+        "استعمل ask(lambda: {\"status\":\"insufficient_evidence\"}) وتوقع 200.",
+        "استعمل slow وتأكد من (503,{\"status\":\"provider_unavailable\"}).",
+        "مرّر دالة ترفع ValueError وافحص أنه ينتشر ضمن المختبر بدلاً من تفسيره كمهلة."
+      ],
+      "quiz": [
+        {
+          "label": "أي رمز يعلن تعطل المزوّد في العينة؟",
+          "good": "503",
+          "wrong": [
+            "200",
+            "201"
+          ],
+          "explanation": "العطل حالة تشغيلية و503 يصف غياب الخدمة المؤقت."
+        },
+        {
+          "label": "ما معنى 200 مع insufficient_evidence؟",
+          "good": "اكتمل الطلب دون دليل كافٍ",
+          "wrong": [
+            "انقطع الاتصال",
+            "اُنشئ طلب شراء"
+          ],
+          "explanation": "الحالة نتيجة منطق العمل وتختلف عن المهلة."
+        },
+        {
+          "label": "هل نعرض نص الاستثناء الخام؟",
+          "good": "نستعمل رسالة عقد عامة",
+          "wrong": [
+            "نعم دائماً",
+            "نعرض تفاصيل الاعتماد"
+          ],
+          "explanation": "النص الداخلي قد يضم معلومات تشغيل لا يحتاجها المستخدم."
+        }
+      ],
+      "solution": "اختبر دلالة الحالة والحمولة قبل عرضها للمستخدم.",
+      "question": "ماذا يختلف في غياب الدليل مقارنة بتعطل المزوّد؟",
+      "answer": "الامتناع نتيجة عمل والمهلة إخفاق تشغيلي."
+    },
+    {
       "id": "invoice-csv",
       "stage": "04-invoice-csv",
       "url": "curriculum/04-invoice-csv/invoice-csv.html",
@@ -4192,7 +4405,7 @@
       "code": "import csv\nfrom decimal import Decimal\nfrom io import StringIO\n\nsource = StringIO(\"invoice;amount\\nA-7;12,50\\n\")\nrow = next(csv.DictReader(source, delimiter=\";\"))\namount = Decimal(row[\"amount\"].replace(\",\", \".\"))\ncents = amount * 100\nif not cents.is_finite() or cents != cents.to_integral_value():\n    raise ValueError(\"Expected whole cents\")\nprint(int(cents))\n",
       "example": "examples/invoice-csv/example.py",
       "prerequisites": [
-        "llm-paired-variant-evaluation"
+        "llm-provider-failure-contract"
       ],
       "exercises": [
         {
@@ -7232,7 +7445,7 @@
       "id": "customer-support-assistant",
       "title": "AI Customer Support Assistant",
       "url": "projects/customer-support-assistant.html",
-      "description": "مختبر FastAPI لدعم العملاء يقرأ حالة طلب اصطناعي بأداة مقيّدة، ويمتنع عند غياب الدليل. يستعمل مخططاً محلياً للمرحلة الأولى.",
+      "description": "مختبر FastAPI لدعم العملاء يقرأ حالة طلب اصطناعي بأداة مقيّدة، ويمتنع عند غياب الدليل. يدعم مخططاً محلياً وموصّلاً اختيارياً لواجهة Responses.",
       "milestones": [
         {
           "lesson": "llm-tool-result-contract",
@@ -7252,6 +7465,17 @@
         {
           "lesson": "llm-paired-variant-evaluation",
           "task": "حقن مخططاً يقترح أداة غير مسموحة وتأكد من الامتناع. قارن حالة نجاح الطلب بالحالة التي يتغير فيها نطاق الحساب."
+        },
+        {
+          "lesson": "llm-stream-completion",
+          "task": "شغّل بث حالة الرد وتحقق من الامتناع عن تثبيت الجزء المبتور عند انقطاع النموذج.",
+          "files": [
+            {
+              "url": "projects/customer-support-assistant/provider.py",
+              "label": "موصّل Responses الاختياري"
+            }
+          ],
+          "command": "python3 -m unittest discover -s projects/customer-support-assistant"
         }
       ],
       "implementation": "projects/customer-support-assistant/app.py",

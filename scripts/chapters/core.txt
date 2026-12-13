@@ -1589,6 +1589,57 @@ if __name__ == "__main__":
     assert sum(old.values()) == sum(new.values())
     print("improved", *result["improved"], "regressed", *result["regressed"])
 ---
+03|llm-prompt-revisions|LLM Engineering|Prompt Revisions & Reproducible Runs|اربط نتيجة التجربة بإصدار قالب وتعليمات محددة قابلة لإعادة الفحص.|https://developers.openai.com/api/docs/guides/production-best-practices
+يمثل إصدار القالب معرّفاً مرئياً لمجموعة التعليمات التي تستخدمها الخدمة. يمكن لبصمة النص كشف تغيّر محتواه حتى لو بقي اسمه ثابتاً. تتطلب إعادة التجربة بيانات التقييم وإعدادات النموذج، وقد تبقى استجابات المزوّد غير حتمية رغم توافق الإعدادات.
+يغيّر فريق الدعم قاعدة إعلان حالة طلب مجهول. يثبت سجل التقييم اسم النموذج وإصدار قالب الامتناع وبصمته حتى يمكن مقارنة نتائج نسختين على نفس الأسئلة. لا يحتاج هذا السجل إلى حفظ محتوى الطلب الشخصي.
+احسب SHA-256 لتعليمات التطبيق المرمزة بـ UTF-8. قارن البصمة لتغييرات مقصودة، واحتفظ بالإصدار المقروء لتسهيل المراجعة. لا تخلط بصمة التعليمات الثابتة ببصمة المدخل الذي يحتوي معلومات عميل.
+python3 example.py|v2 changed
+from hashlib import sha256
+
+def run_metadata(version: str, prompt: str, model: str) -> dict:
+    return {"version": version, "digest": sha256(prompt.encode("utf-8")).hexdigest(), "model": model}
+
+if __name__ == "__main__":
+    old = run_metadata("v1", "Answer order questions.", "classroom")
+    current = run_metadata("v2", "Answer only when an order is known.", "classroom")
+    assert old["digest"] != current["digest"]
+    print(current["version"], "changed")
+---
+03|llm-token-cost-estimate|LLM Engineering|Token Usage and Unit Cost Estimates|احسب تكلفة تقديرية من عدد رموز الإدخال والإخراج وأسعار مفصولة بوحدة معلنة.|https://developers.openai.com/api/docs/guides/production-best-practices
+قد يكون لرموز الإدخال والإخراج أسعار مختلفة. تحتاج تكلفة كل طلب إلى عد الرموز ووحدة السعر وتاريخ مرجع التسعير. الأسعار في هذه العينة اصطناعية. تتطلب مطابقة الفاتورة الفعلية معالجة أي فئات إضافية مثل التخزين المؤقت أو استعمال أدوات منفصلة.
+يعاير فريق الدعم طول الإجابات ويريد مقارنة تكلفة نسختين. يتخذ عد الرموز المستخدم في التجربة أساساً للحساب، ويحفظ العملة والسعر ووقت التقييم. تُراجع الأسعار دورياً في وثائق المزوّد.
+استعمل Decimal لتفادي التقريب الثنائي واكتب السعر لكل مليون رمز. افحص عدداً صفرياً ورصيد إخراج أكبر، واحتفظ بالدقة قبل التقريب لأغراض العرض.
+python3 example.py|0.0060
+from decimal import Decimal
+
+def estimate(input_count: int, output_count: int) -> Decimal:
+    if min(input_count, output_count) < 0:
+        raise ValueError("Token counts must be nonnegative")
+    return (input_count * Decimal("2") + output_count * Decimal("8")) / 1_000_000
+
+if __name__ == "__main__":
+    assert estimate(0, 0) == 0
+    print(f"{estimate(1000, 500):.4f}")
+---
+03|llm-provider-failure-contract|LLM Engineering|Provider Failures & Safe Service Responses|افصل إخفاق المزوّد عن الامتناع الناتج عن غياب دليل الاسترجاع.|https://developers.openai.com/api/docs/guides/error-codes
+تعطل مزوّد النموذج حالة تشغيلية منفصلة عن غياب دليل. يمكن لواجهة خدمة إظهار 503 عند عدم توفر المزوّد، بينما تظل حالة insufficient_evidence نتيجة عمل صالحة عند اكتمال البحث دون جواب. يفيد التمييز عند عرض إعادة المحاولة وقياس التوافر.
+يفشل اتصال خدمة الدعم في قراءة رد، فيعرض التطبيق رسالة مؤقتة للمستخدم. لا يقتبس التطبيق نص استثناء داخلي أو محتوى طلب. عند غياب الدليل بعد بحث صالح، يعرض التطبيق امتناعاً دون إعلان فشل تقني.
+مرر وظيفة مزوّد قابلة للاستبدال، وحوّل خطأ مهلة واضحاً إلى رمز عام. اختبر حالات النجاح والامتناع والمهلة. الخطأ غير المصنف يحتاج معالجة مناسبة في طبقة التشغيل.
+python3 example.py|200 503
+def ask(provider):
+    try:
+        return 200, provider()
+    except TimeoutError:
+        return 503, {"status": "provider_unavailable"}
+
+if __name__ == "__main__":
+    def slow():
+        raise TimeoutError("private connection details")
+    ok = ask(lambda: {"status": "insufficient_evidence"})
+    failed = ask(slow)
+    assert "private" not in repr(failed)
+    print(ok[0], failed[0])
+---
 04|invoice-csv|Document Processing|Invoice CSV Normalization|حوّل صفوف الفواتير إلى مخطط داخلي مع وحدة صريحة للمبلغ.|https://docs.python.org/3/library/csv.html
 Normalization توحيد شكل البيانات كي تتوقع الخطوات اللاحقة أسماء الحقول ووحداتها. قيمة 12,50 في ملف ألماني تحتوي فاصلة عشرية، بينما الفاصلة في بعض الملفات فاصل للحقول.
 في المحاسبة يجب أن يؤدي إدخال صف معيب إلى مراجعة واضحة مع رقم الصف. سجّل اسم المصدر مع النتيجة في تشغيل متعدد الملفات كي تتمكن من الرجوع إلى الأصل دون تخمين.
