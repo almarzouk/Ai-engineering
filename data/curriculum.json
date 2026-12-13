@@ -3191,6 +3191,221 @@
       "answer": "طبقة التطبيق التي تعرف الهوية وقواعد العمل، باستقلال عن اقتراح النموذج."
     },
     {
+      "id": "agent-tool-schema",
+      "stage": "08-agent-tools",
+      "url": "curriculum/08-agent-tools/agent-tool-schema.html",
+      "title": "Strict Tool Inputs & Trusted Execution Context",
+      "objective": "تحقق من الاسم والمعاملات قبل استدعاء أداة قراءة ضمن نطاق يحدده التطبيق.",
+      "concept": "Tool Calling آلية يقترح فيها النموذج اسم وظيفة ومعاملاتها. يجري التطبيق التنفيذ بعد التحقق من المعاملات والصلاحيات. الأدوات المتاحة قائمة صريحة، وعقد المدخلات يحدد ما يجوز للنموذج تحديده. يأتي نطاق العميل من جلسة التطبيق ويظل مستقلاً عن البيانات المقترحة.",
+      "use": "يمكن لمساعد مراجعة الفواتير طلب حالة الحدث E-1. يتولى التطبيق تحديد العميل ويعيد الحالة ضمن ذلك النطاق. محاولة إضافة tenant إلى المعاملات أو طلب وظيفة approve_invoice لا ينبغي أن تمنح صلاحيات جديدة.",
+      "practice": "حدد مخطط المدخلات في Pydantic مع حظر الحقول الزائدة والوضع الصارم. اختبر القيم العددية والأطوال والأحرف غير المسموحة. أبقِ هوية العميل مع دالة التنفيذ ولا تعرّضها كمعامل للنموذج.",
+      "reference": "https://developers.openai.com/api/docs/guides/function-calling",
+      "command": "python3 example.py",
+      "output": "pending_review",
+      "code": "from pydantic import BaseModel, ConfigDict, Field\n\nclass Lookup(BaseModel):\n    model_config = ConfigDict(extra=\"forbid\", strict=True)\n    event_id: str = Field(pattern=r\"^[A-Z]-[0-9]{1,6}$\")\n\ndef invoke(tool: str, arguments: str, tenant: str, records: dict) -> str:\n    if tool != \"lookup_status\":\n        raise ValueError(\"Tool is not available\")\n    request = Lookup.model_validate_json(arguments)\n    return records.get((tenant, request.event_id), \"unavailable\")\n\nif __name__ == \"__main__\":\n    records = {(\"office\", \"E-1\"): \"pending_review\", (\"other\", \"E-1\"): \"approved\"}\n    assert invoke(\"lookup_status\", '{\"event_id\":\"E-1\"}', \"office\", records) == \"pending_review\"\n    try:\n        invoke(\"lookup_status\", '{\"event_id\":\"E-1\",\"tenant\":\"other\"}', \"office\", records)\n    except ValueError:\n        pass\n    else:\n        raise AssertionError(\"Unexpected tenant supplied by the tool request\")\n    print(invoke(\"lookup_status\", '{\"event_id\":\"E-1\"}', \"office\", records))\n",
+      "example": "examples/agent-tool-schema/example.py",
+      "requirements": "examples/agent-tool-schema/requirements.txt",
+      "prerequisites": [
+        "agent-tools"
+      ],
+      "exercises": [
+        {
+          "id": "agent-tool-schema-1",
+          "prompt": "اقرأ E-1 ضمن office وتحقق من pending_review."
+        },
+        {
+          "id": "agent-tool-schema-2",
+          "prompt": "أرسل event_id كعدد وتأكد من رفضه."
+        },
+        {
+          "id": "agent-tool-schema-3",
+          "prompt": "أضف tenant إلى الوسائط وجرّب approve_invoice كاسم وظيفة. أثبت رفضهما قبل تنفيذ أثر."
+        }
+      ],
+      "mistake": "إذا فشل مخطط الأداة برفض حقل زائد، افحص الوسائط دون توسيع صلاحيات الوظيفة استجابة لمخرجات المخطط. حدّد الحقول التي تحتاجها الدالة فعلاً.",
+      "comparison": "تنفيذ دالة من اسم نصي مفتوح يعرض وظائف غير مخصصة. قائمة مسموح بها تحدد السطح. تحقق المعاملات والنطاق الموثوق يحميان القراءة وسجل العمل.",
+      "solutions": [
+        "استعمل invoke(\"lookup_status\",'{\"event_id\":\"E-1\"}',\"office\",records) وتوقع pending_review.",
+        "استعمل '{\"event_id\":1}' وتوقع ValueError من Pydantic قبل قراءة records.",
+        "مرّر '{\"event_id\":\"E-1\",\"tenant\":\"other\"}' مع lookup_status واختبر الرفض، ثم invoke مع approve_invoice وتوقع Tool is not available."
+      ],
+      "quiz": [
+        {
+          "label": "ما الذي يقرّر نطاق القراءة؟",
+          "good": "سياق التطبيق الموثوق",
+          "wrong": [
+            "أي وسيط tenant يقترحه النموذج",
+            "صيغة معرف الحدث وحدها"
+          ],
+          "explanation": "المخزن يُستدعى بنطاق يمرره التطبيق. معرف الحدث يحدد المورد داخل النطاق، والنموذج لا يحدد هوية المستدعي."
+        },
+        {
+          "label": "ماذا يفعل extra=forbid؟",
+          "good": "يرفض مفاتيح غير موجودة في المخطط",
+          "wrong": [
+            "يحوّل كل المعاملات إلى نص",
+            "يمنح الصلاحيات المطلوبة تلقائياً"
+          ],
+          "explanation": "الإعداد يضبط بنية البيانات. الأنواع والصلاحيات تحتاج قواعدها المنفصلة."
+        },
+        {
+          "label": "متى ينفّذ التطبيق الأداة؟",
+          "good": "بعد قبول الاسم والمعاملات والنطاق",
+          "wrong": [
+            "عند كل نص يكتبه النموذج",
+            "عندما يوجد event_id مهما كان الاسم"
+          ],
+          "explanation": "الوظيفة تسمح باستدعاء معروف وبمدخل صالح ضمن النطاق. النص أو المعرف وحده غير كافٍ."
+        }
+      ],
+      "solution": "تحقق من رسالة الخطأ ومن عدم وصول التنفيذ إلى المخزن.",
+      "question": "لماذا تستبعد tenant من مخطط الأداة؟",
+      "answer": "كي يتحكم التطبيق في النطاق اعتماداً على سياق التنفيذ الموثوق."
+    },
+    {
+      "id": "agent-tool-loop",
+      "stage": "08-agent-tools",
+      "url": "curriculum/08-agent-tools/agent-tool-loop.html",
+      "title": "Tool Loops, Step Budgets & Stop Reasons",
+      "objective": "اقطع حلقة استدعاءات لا تصل إلى نتيجة ضمن عدد خطوات محدد.",
+      "concept": "Tool Loop تتكرر عندما يرسل التطبيق نتيجة أداة إلى المخطط فيقترح خطوة أخرى أو يقرر الاكتفاء. قد تستمر الحلقة بسبب مدخل ناقص أو خطأ متكرر. يحدد التطبيق عدداً أقصى لخطوات التخطيط والتنفيذ، ويعيد سبب توقف واضحاً يمكن تحليله.",
+      "use": "يستعلم الوكيل عن حالة فاتورة. قد يعيد المخطط طلب الحالة نفسها حتى بعد ظهورها. الحد الأقصى يحافظ على الموارد ويتيح للواجهة عرض أن المهمة لم تحسم. عدّ كل استدعاء يؤدي إلى تخطيط جديد كي لا تبقى الخطوات المؤجلة بلا نهاية.",
+      "practice": "استعمل مزود تخطيط مصطنعاً قابلاً للاستدعاء. مثّل القرار النهائي بـ None. افحص أن التوقف عند اكتمال القرار يحتفظ بالمشاهدات، وأن مستدعياً يطلب أداة دائماً لا يتجاوز الحد. في الخدمة الفعلية يمكن فرض مهلة كلية وحجم أقصى للرسائل بجانب ميزانية الخطوات.",
+      "reference": "https://developers.openai.com/api/docs/guides/function-calling",
+      "command": "python3 example.py",
+      "output": "step_limit 2",
+      "code": "def run(planner, tool, *, limit: int) -> dict:\n    if limit < 1:\n        raise ValueError(\"Expected a positive step limit\")\n    observations = []\n    for _ in range(limit):\n        action = planner(tuple(observations))\n        if action is None:\n            return {\"status\": \"done\", \"observations\": observations}\n        observations.append(tool(action))\n    return {\"status\": \"step_limit\", \"observations\": observations}\n\nif __name__ == \"__main__\":\n    def read(event):\n        return f\"{event}: pending_review\"\n\n    assert run(lambda items: None if items else \"E-1\", read, limit=2)[\"status\"] == \"done\"\n    result = run(lambda items: \"E-1\", read, limit=2)\n    assert result[\"observations\"] == [\"E-1: pending_review\"] * 2\n    print(result[\"status\"], len(result[\"observations\"]))\n",
+      "example": "examples/agent-tool-loop/example.py",
+      "prerequisites": [
+        "agent-tool-schema"
+      ],
+      "exercises": [
+        {
+          "id": "agent-tool-loop-1",
+          "prompt": "اجعل المخطط يتوقف بعد نتيجة واحدة وتحقق من done."
+        },
+        {
+          "id": "agent-tool-loop-2",
+          "prompt": "اجعل المخطط يطلب أداة دائماً واختر حد 3 وتوقع ثلاث نتائج فقط."
+        },
+        {
+          "id": "agent-tool-loop-3",
+          "prompt": "مرّر limit=0 وتأكد من الرفض، واختبر أن عداد tool يبقى صفراً."
+        }
+      ],
+      "mistake": "استمرار استدعاءات بعد الوصول إلى حد معلن يعني أن الحلقة قد لا تحسب كل طلب تخطيط. سجّل عدد الخطوات في الاختبار وافحص شرط التوقف قبل استدعاء جديد.",
+      "comparison": "حلقة مفتوحة قد تستهلك الزمن والتكلفة. حد الخطوات يوفر نهاية قابلة للتوقع، ويمكن ضم مهلة كلية وتسجيل سبب التوقف في الخدمة.",
+      "solutions": [
+        "استعمل المخطط الذي يعيد None حين تتوفر observations مع limit=2. توقع done ونتيجة واحدة.",
+        "مرّر lambda items: \"E-1\" مع limit=3 وتحقق من step_limit وطول observations يساوي 3.",
+        "مرّر limit=0 وعرّف أداة ترفع AssertionError عند استدعائها. يجب أن يرفع run ValueError، مما يثبت أن الأداة لم تعمل."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا تمثل None في قرار المخطط؟",
+          "good": "إنهاء التنفيذ مع النتائج الموجودة",
+          "wrong": [
+            "استدعاء أداة اسمها None",
+            "إعادة محاولة تلقائية"
+          ],
+          "explanation": "الدالة تختبر None قبل الاستدعاء وتعيد done. لا تفوض التوقف أو إعادة المحاولة للأداة."
+        },
+        {
+          "label": "ماذا يحدث إن كرر المخطط الاقتراح حتى الحد؟",
+          "good": "تعاد حالة step_limit",
+          "wrong": [
+            "تتضاعف ميزانية الخطوات",
+            "تُحذف المشاهدات"
+          ],
+          "explanation": "الحلقة تنتهي عند الحد وتعيد النتائج المجموعة. تبقى التكلفة محدودة بعدد الخطوات."
+        },
+        {
+          "label": "ما القيد المطلوب إذا استغرقت خطوة واحدة زمناً طويلاً؟",
+          "good": "مهلة مستقلة لكل خطوة أو للتنفيذ",
+          "wrong": [
+            "زيادة حد الخطوات",
+            "حذف سبب التوقف"
+          ],
+          "explanation": "حد العدد لا يضبط زمن الخطوة. يمكن فرض مهلة من طبقة التنفيذ وتسجيل سبب الانقطاع."
+        }
+      ],
+      "solution": "اختبر الحد والمخرجات وسبب التوقف على نحو منفصل.",
+      "question": "ما الفرق بين عدد خطوات الوكيل ومهلة الخدمة؟",
+      "answer": "الخطوات تحكم عدد المحاولات، والمهلة تقيس الزمن المنقضي وقد تستنفد قبل بلوغ العدد."
+    },
+    {
+      "id": "langgraph-routing",
+      "stage": "08-agent-tools",
+      "url": "curriculum/08-agent-tools/langgraph-routing.html",
+      "title": "LangGraph State & Conditional Routing",
+      "objective": "ابن مسار حالة ينتقل إلى عقدة قراءة أو ينتهي بطلب مراجعة وفق مدخل معروف.",
+      "concept": "يمثل StateGraph سير العمل بعقد تحدّث حالة مشتركة وبحواف تتحكم في العقدة التالية. تقرأ الحافة الشرطية الحالة وتوجه التنفيذ إلى اسم معرّف مسبقاً. يساعد تحديد مخطط الحالة في فصل المعلومة التي يحتاجها القرار عن نتيجة القراءة وعن حالة النهاية.",
+      "use": "يقوم مساعد الفواتير بقراءة حدث موجود عند طلب الحالة. إذا كان الطلب قرار موافقة، يوجهه التطبيق إلى المراجعة. تكون كل عقدة قابلة للاختبار بالمدخل الذي يخصها، ويستطيع اختبار الرسم تأكيد عدم المرور بعقدة القراءة عند اختيار المسار الآخر.",
+      "practice": "يعرّف المثال TypedDict للحالة، ثم يضع START وEND وحافتين شرطيتين. العقد تعيد تحديثات للحالة بدلاً من تمرير جميع التفاصيل بين الدوال. ثبّت تبعية المثال وشغّل حالتي read وapprove للتحقق من المسارين.",
+      "reference": "https://docs.langchain.com/oss/python/langgraph/graph-api",
+      "command": "python3 example.py",
+      "output": "pending_review human_review",
+      "code": "from typing import TypedDict\n\nfrom langgraph.graph import END, START, StateGraph\n\nclass State(TypedDict, total=False):\n    request: str\n    event_id: str\n    result: str\n\ndef choose(state: State) -> str:\n    return \"read_status\" if state[\"request\"] == \"read\" else \"request_review\"\n\ndef read_status(state: State) -> dict:\n    return {\"result\": \"pending_review\" if state[\"event_id\"] == \"E-1\" else \"unavailable\"}\n\ndef request_review(state: State) -> dict:\n    return {\"result\": \"human_review\"}\n\ndef build():\n    graph = StateGraph(State)\n    graph.add_node(\"read_status\", read_status)\n    graph.add_node(\"request_review\", request_review)\n    graph.add_conditional_edges(START, choose, {\n        \"read_status\": \"read_status\", \"request_review\": \"request_review\",\n    })\n    graph.add_edge(\"read_status\", END)\n    graph.add_edge(\"request_review\", END)\n    return graph.compile()\n\nif __name__ == \"__main__\":\n    graph = build()\n    read = graph.invoke({\"request\": \"read\", \"event_id\": \"E-1\"})\n    approval = graph.invoke({\"request\": \"approve\"})\n    assert graph.invoke({\"request\": \"read\", \"event_id\": \"E-9\"})[\"result\"] == \"unavailable\"\n    print(read[\"result\"], approval[\"result\"])\n",
+      "example": "examples/langgraph-routing/example.py",
+      "requirements": "examples/langgraph-routing/requirements.txt",
+      "prerequisites": [
+        "agent-tool-loop"
+      ],
+      "exercises": [
+        {
+          "id": "langgraph-routing-1",
+          "prompt": "شغّل الرسم بطلب read حدث E-1 وتحقق من pending_review."
+        },
+        {
+          "id": "langgraph-routing-2",
+          "prompt": "جرّب approve دون event_id وتأكد من حالة human_review."
+        },
+        {
+          "id": "langgraph-routing-3",
+          "prompt": "أضف عقدة مستقلة لبناء سجل نتيجة قراءة، واربطها بعد read_status فقط، ثم أثبت عدم ظهورها في مسار المراجعة."
+        }
+      ],
+      "mistake": "إذا اختير مسار غير صحيح، افحص القيمة التي تعيدها choose وقاموس الوجهات. طابق أسماء العقد مع ما سُجّل عبر add_node.",
+      "comparison": "اشتراطات متفرقة يصعب تتبعها. الرسم الصريح يعلن المسارات ويتيح اختبارها. فصل عقد تنفيذ الأدوات عن عقد القرار يحد تفاصيل الحالة المتبادلة.",
+      "solutions": [
+        "استعمل build().invoke({\"request\":\"read\",\"event_id\":\"E-1\"}) وتأكد من result يساوي pending_review.",
+        "استعمل build().invoke({\"request\":\"approve\"}) وتوقع human_review رغم عدم وجود event_id.",
+        "أضف عقدة تُرجع {\"audit\":\"read\"} وأعلن audit في State ثم ضع حافة من read_status إليها ومنها إلى END. افحص غياب audit في مسار الموافقة."
+      ],
+      "quiz": [
+        {
+          "label": "ما الذي تحدده choose؟",
+          "good": "اسم المسار حسب الحالة",
+          "wrong": [
+            "عبارة SQL للتنفيذ داخل PostgreSQL",
+            "نتيجة القراءة من الأداة"
+          ],
+          "explanation": "تقرأ choose طلب المستخدم وتعيد اسماً. عقدة القراءة هي التي تحدد النتيجة في المختبر."
+        },
+        {
+          "label": "متى ينتهي المسار في المثال؟",
+          "good": "بعد عقدة القراءة أو طلب المراجعة",
+          "wrong": [
+            "يعود إلى START بلا نهاية",
+            "عند غياب event_id فقط"
+          ],
+          "explanation": "لكلا المسارين حافة إلى END. عدم وجود معرف يعالج ضمن اختيار المسار أو عقدة القراءة."
+        },
+        {
+          "label": "هل TypedDict قاعدة صلاحيات؟",
+          "good": "هي توصيف لمفاتيح الحالة",
+          "wrong": [
+            "تحقق هوية المستخدم تلقائياً",
+            "تمنع طلب approve من الوصول"
+          ],
+          "explanation": "التوصيف يعلن المكونات للبرامج والأدوات. choose وضوابط التطبيق هما اللذان يوجهان التنفيذ."
+        }
+      ],
+      "solution": "اكتب اختباراً لكل فرع واحفظ مفاتيح تحديث الحالة المرتبطة به.",
+      "question": "متى تفيد الحافة الشرطية؟",
+      "answer": "عندما تكون خطوة العمل التالية مرتبطة بقيمة معروفة في حالة التنفيذ."
+    },
+    {
       "id": "mcp-boundaries",
       "stage": "09-mcp-boundaries",
       "url": "curriculum/09-mcp-boundaries/mcp-boundaries.html",
@@ -3205,7 +3420,7 @@
       "code": "def result_for(reply: dict, expected_id: int) -> object:\n    if reply.get(\"jsonrpc\") != \"2.0\" or reply.get(\"id\") != expected_id:\n        raise ValueError(\"Response does not match request\")\n    if \"error\" in reply:\n        raise RuntimeError(\"RPC call failed\")\n    return reply[\"result\"]\n\nprint(result_for({\"jsonrpc\": \"2.0\", \"id\": 41, \"result\": 7}, 41))\n",
       "example": "examples/mcp-boundaries/example.py",
       "prerequisites": [
-        "agent-tools"
+        "langgraph-routing"
       ],
       "exercises": [
         {
@@ -3509,8 +3724,23 @@
           "command": "python3 projects/document-hub/workflow.py workflow.db office submit E-1 datasets/invoice-text/invoice-ar.txt\npython3 projects/document-hub/workflow.py workflow.db office work\npython3 projects/document-hub/workflow.py workflow.db office show E-1"
         },
         {
-          "lesson": "agent-tools",
-          "task": "عرّف أداة قراءة لحالة المستند. اختبر رفض الأداة غير المسجلة والمعرف خارج النطاق."
+          "lesson": "langgraph-routing",
+          "task": "شغّل مساعد حالة المهام على حدث سبق استخراجه. أرسل طلب موافقة وتحقق من رفض الأداة وبقاء المهمة قابلة للمراجعة البشرية.",
+          "files": [
+            {
+              "url": "projects/document-hub/review_agent.py",
+              "label": "مساعد القراءة المحدودة"
+            },
+            {
+              "url": "projects/document-hub/test_review_agent.py",
+              "label": "اختبارات النطاق والأدوات"
+            },
+            {
+              "url": "projects/document-hub/README.md",
+              "label": "خطوات التشغيل"
+            }
+          ],
+          "command": "python3 projects/document-hub/review_agent.py workflow.db office status E-1\npython3 projects/document-hub/review_agent.py workflow.db office approve E-1"
         },
         {
           "lesson": "mcp-boundaries",

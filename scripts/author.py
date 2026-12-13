@@ -172,6 +172,17 @@ projects[0]['milestones'][6].update({
                'python3 projects/document-hub/workflow.py workflow.db office work\n'
                'python3 projects/document-hub/workflow.py workflow.db office show E-1',
 })
+projects[0]['milestones'][7].update({
+    'lesson': 'langgraph-routing',
+    'task': 'شغّل مساعد حالة المهام على حدث سبق استخراجه. أرسل طلب موافقة وتحقق من رفض الأداة وبقاء المهمة قابلة للمراجعة البشرية.',
+    'files': [
+        {'url': 'projects/document-hub/review_agent.py', 'label': 'مساعد القراءة المحدودة'},
+        {'url': 'projects/document-hub/test_review_agent.py', 'label': 'اختبارات النطاق والأدوات'},
+        {'url': 'projects/document-hub/README.md', 'label': 'خطوات التشغيل'},
+    ],
+    'command': 'python3 projects/document-hub/review_agent.py workflow.db office status E-1\n'
+               'python3 projects/document-hub/review_agent.py workflow.db office approve E-1',
+})
 projects.append({
     'id': 'business-data-processor', 'title': 'Business Data Processor',
     'url': 'projects/business-data-processor.html',

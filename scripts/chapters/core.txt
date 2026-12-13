@@ -1353,6 +1353,100 @@ def dispatch(tool: str, document: str, visible: dict[str, str]) -> str:
 
 print(dispatch("lookup_status", "D-1", {"D-1": "ready"}))
 ---
+08|agent-tool-schema|AI Agents & LangGraph|Strict Tool Inputs & Trusted Execution Context|تحقق من الاسم والمعاملات قبل استدعاء أداة قراءة ضمن نطاق يحدده التطبيق.|https://developers.openai.com/api/docs/guides/function-calling
+Tool Calling آلية يقترح فيها النموذج اسم وظيفة ومعاملاتها. يجري التطبيق التنفيذ بعد التحقق من المعاملات والصلاحيات. الأدوات المتاحة قائمة صريحة، وعقد المدخلات يحدد ما يجوز للنموذج تحديده. يأتي نطاق العميل من جلسة التطبيق ويظل مستقلاً عن البيانات المقترحة.
+يمكن لمساعد مراجعة الفواتير طلب حالة الحدث E-1. يتولى التطبيق تحديد العميل ويعيد الحالة ضمن ذلك النطاق. محاولة إضافة tenant إلى المعاملات أو طلب وظيفة approve_invoice لا ينبغي أن تمنح صلاحيات جديدة.
+حدد مخطط المدخلات في Pydantic مع حظر الحقول الزائدة والوضع الصارم. اختبر القيم العددية والأطوال والأحرف غير المسموحة. أبقِ هوية العميل مع دالة التنفيذ ولا تعرّضها كمعامل للنموذج.
+python3 example.py|pending_review
+from pydantic import BaseModel, ConfigDict, Field
+
+class Lookup(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    event_id: str = Field(pattern=r"^[A-Z]-[0-9]{1,6}$")
+
+def invoke(tool: str, arguments: str, tenant: str, records: dict) -> str:
+    if tool != "lookup_status":
+        raise ValueError("Tool is not available")
+    request = Lookup.model_validate_json(arguments)
+    return records.get((tenant, request.event_id), "unavailable")
+
+if __name__ == "__main__":
+    records = {("office", "E-1"): "pending_review", ("other", "E-1"): "approved"}
+    assert invoke("lookup_status", '{"event_id":"E-1"}', "office", records) == "pending_review"
+    try:
+        invoke("lookup_status", '{"event_id":"E-1","tenant":"other"}', "office", records)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Unexpected tenant supplied by the tool request")
+    print(invoke("lookup_status", '{"event_id":"E-1"}', "office", records))
+---
+08|agent-tool-loop|AI Agents & LangGraph|Tool Loops, Step Budgets & Stop Reasons|اقطع حلقة استدعاءات لا تصل إلى نتيجة ضمن عدد خطوات محدد.|https://developers.openai.com/api/docs/guides/function-calling
+Tool Loop تتكرر عندما يرسل التطبيق نتيجة أداة إلى المخطط فيقترح خطوة أخرى أو يقرر الاكتفاء. قد تستمر الحلقة بسبب مدخل ناقص أو خطأ متكرر. يحدد التطبيق عدداً أقصى لخطوات التخطيط والتنفيذ، ويعيد سبب توقف واضحاً يمكن تحليله.
+يستعلم الوكيل عن حالة فاتورة. قد يعيد المخطط طلب الحالة نفسها حتى بعد ظهورها. الحد الأقصى يحافظ على الموارد ويتيح للواجهة عرض أن المهمة لم تحسم. عدّ كل استدعاء يؤدي إلى تخطيط جديد كي لا تبقى الخطوات المؤجلة بلا نهاية.
+استعمل مزود تخطيط مصطنعاً قابلاً للاستدعاء. مثّل القرار النهائي بـ None. افحص أن التوقف عند اكتمال القرار يحتفظ بالمشاهدات، وأن مستدعياً يطلب أداة دائماً لا يتجاوز الحد. في الخدمة الفعلية يمكن فرض مهلة كلية وحجم أقصى للرسائل بجانب ميزانية الخطوات.
+python3 example.py|step_limit 2
+def run(planner, tool, *, limit: int) -> dict:
+    if limit < 1:
+        raise ValueError("Expected a positive step limit")
+    observations = []
+    for _ in range(limit):
+        action = planner(tuple(observations))
+        if action is None:
+            return {"status": "done", "observations": observations}
+        observations.append(tool(action))
+    return {"status": "step_limit", "observations": observations}
+
+if __name__ == "__main__":
+    def read(event):
+        return f"{event}: pending_review"
+
+    assert run(lambda items: None if items else "E-1", read, limit=2)["status"] == "done"
+    result = run(lambda items: "E-1", read, limit=2)
+    assert result["observations"] == ["E-1: pending_review"] * 2
+    print(result["status"], len(result["observations"]))
+---
+08|langgraph-routing|AI Agents & LangGraph|LangGraph State & Conditional Routing|ابن مسار حالة ينتقل إلى عقدة قراءة أو ينتهي بطلب مراجعة وفق مدخل معروف.|https://docs.langchain.com/oss/python/langgraph/graph-api
+يمثل StateGraph سير العمل بعقد تحدّث حالة مشتركة وبحواف تتحكم في العقدة التالية. تقرأ الحافة الشرطية الحالة وتوجه التنفيذ إلى اسم معرّف مسبقاً. يساعد تحديد مخطط الحالة في فصل المعلومة التي يحتاجها القرار عن نتيجة القراءة وعن حالة النهاية.
+يقوم مساعد الفواتير بقراءة حدث موجود عند طلب الحالة. إذا كان الطلب قرار موافقة، يوجهه التطبيق إلى المراجعة. تكون كل عقدة قابلة للاختبار بالمدخل الذي يخصها، ويستطيع اختبار الرسم تأكيد عدم المرور بعقدة القراءة عند اختيار المسار الآخر.
+يعرّف المثال TypedDict للحالة، ثم يضع START وEND وحافتين شرطيتين. العقد تعيد تحديثات للحالة بدلاً من تمرير جميع التفاصيل بين الدوال. ثبّت تبعية المثال وشغّل حالتي read وapprove للتحقق من المسارين.
+python3 example.py|pending_review human_review
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+class State(TypedDict, total=False):
+    request: str
+    event_id: str
+    result: str
+
+def choose(state: State) -> str:
+    return "read_status" if state["request"] == "read" else "request_review"
+
+def read_status(state: State) -> dict:
+    return {"result": "pending_review" if state["event_id"] == "E-1" else "unavailable"}
+
+def request_review(state: State) -> dict:
+    return {"result": "human_review"}
+
+def build():
+    graph = StateGraph(State)
+    graph.add_node("read_status", read_status)
+    graph.add_node("request_review", request_review)
+    graph.add_conditional_edges(START, choose, {
+        "read_status": "read_status", "request_review": "request_review",
+    })
+    graph.add_edge("read_status", END)
+    graph.add_edge("request_review", END)
+    return graph.compile()
+
+if __name__ == "__main__":
+    graph = build()
+    read = graph.invoke({"request": "read", "event_id": "E-1"})
+    approval = graph.invoke({"request": "approve"})
+    assert graph.invoke({"request": "read", "event_id": "E-9"})["result"] == "unavailable"
+    print(read["result"], approval["result"])
+---
 09|mcp-boundaries|MCP & External Integrations|MCP Resources and Tools|حدّد ما يعرضه خادم MCP إلى التطبيق المضيف.|https://modelcontextprotocol.io/specification/latest
 MCP بروتوكول يربط تطبيقاً مضيفاً بخوادم تقدم سياقاً وقدرات. يتيح الخادم Resources للوصول إلى سياق ويعرض Tools لتنفيذ وظائف ويقدم Prompts كقوالب تفاعل. المستخدم والتطبيق يحددان سلطة التنفيذ.
 خادم دليل الموظفين يستطيع عرض سياسة منشورة كمورد، وتقديم أداة للبحث وفق صلاحيات المتصل. يُحوّل التطبيق فسخ الاتصال أو رفض الإذن إلى حالة واضحة مع إبقاء قدم الشبكة منفصلة عن منطق الأعمال.
