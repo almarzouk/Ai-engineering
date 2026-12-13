@@ -23,7 +23,13 @@ python3 -m unittest discover -s projects/business-data-processor
 python3 -m unittest discover -s projects/document-hub
 ```
 
-لتشغيل مثال FastAPI ضمن التحقق، ثبّت تبعياته من `examples/fastapi-testing/requirements.txt` في venv، ومرّر مسار المفسر عبر `ACADEMY_EXAMPLE_PYTHON`.
+لتشغيل أمثلة FastAPI وPytest ضمن التحقق، ثبّت تبعيات الأمثلة في بيئة افتراضية ثم مرّر مسار مفسرها إلى سكربت التحقق:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r examples/fastapi-testing/requirements.txt -r examples/document-http-api/requirements.txt -r examples/pytest-parametrize/requirements.txt
+ACADEMY_EXAMPLE_PYTHON=.venv/bin/python python3 scripts/validate.py
+```
 
 يولّد سكربت التأليف JSON وصفحات HTML مستقلة وأمثلة Python. ملفات النشر هي صفحات الجذر ومجلدات `assets` و`curriculum` و`data` و`datasets` و`examples` و`projects`. حافظ على المسارات النسبية عند النشر.
 

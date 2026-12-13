@@ -62,12 +62,13 @@ for block in (chapters / 'core.txt').read_text().strip().split('\n---\n'):
     example = f'examples/{slug}/example.py'
     (ROOT / example).parent.mkdir(parents=True, exist_ok=True)
     (ROOT / example).write_text(code, encoding='utf-8')
+    requirements = f'examples/{slug}/requirements.txt'
     lessons.append({
         'id': slug, 'stage': stage_id, 'url': url, 'title': title,
         'objective': objective, 'concept': concept, 'use': use, 'practice': practice,
         'reference': reference, 'command': command, 'output': output, 'code': code,
         'example': example,
-        **({'requirements': 'examples/fastapi-testing/requirements.txt'} if slug == 'fastapi-testing' else {}),
+        **({'requirements': requirements} if (ROOT / requirements).is_file() else {}),
         'prerequisites': [earlier] if earlier else [],
         'exercises': [
             {'id': f'{slug}-{number}', 'prompt': prompt}
@@ -92,6 +93,7 @@ hub_tasks = [
 ]
 for milestone, task in zip(projects[0]['milestones'], hub_tasks):
     milestone['task'] = task
+projects[0]['milestones'][1]['lesson'] = 'document-http-api'
 projects.append({
     'id': 'business-data-processor', 'title': 'Business Data Processor',
     'url': 'projects/business-data-processor.html',

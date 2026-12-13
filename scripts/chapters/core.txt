@@ -163,14 +163,51 @@ class InvoiceItem:
     def total_cents(self) -> int:
         return self.quantity * self.unit_cents
 
-assert InvoiceItem(1, 0).total_cents == 0
-try:
-    InvoiceItem(0, 100)
-except ValueError:
-    pass
-else:
-    raise AssertionError("Zero quantity accepted")
-print(InvoiceItem(3, 250).total_cents)
+if __name__ == "__main__":
+    assert InvoiceItem(1, 0).total_cents == 0
+    try:
+        InvoiceItem(0, 100)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Zero quantity accepted")
+    print(InvoiceItem(3, 250).total_cents)
+---
+01|pytest-parametrize|Python Engineering|Pytest Parametrization & Boundaries|حوّل قواعد بند الفاتورة إلى جدول اختبارات يعزل الحالات الحدّية.|https://docs.pytest.org/en/stable/how-to/parametrize.html
+Parametrization يعني تشغيل اختبار واحد مرات متعددة بقيم مستقلة. يصنع pytest لكل صف حالة لها اسم ونتيجة خاصة، ما يسهل معرفة المدخل الذي فشل. استخدمه عندما تتشارك حالات متعددة ترتيب الخطوات والتأكيد، واترك لكل سلوك مختلف اختباراً باسمه.
+في تطبيق الفواتير يتوقع المحاسب قبول كوبون يجعل سعر البند صفراً ورفض بند بكميّة صفرية. يحفظ جدول النجاح حساب الإجمالي مع أقل كمية، ويحفظ جدول الرفض قيود إنشاء كائن البند. عندما تتغير قاعدة العمل يراجع الفريق المدخل والنتيجة جنباً إلى جنب.
+ثبّت حزمة pytest من ملف التبعيات. يحمّل المثال كائن InvoiceItem من درس Dataclasses المنشور في المجلد الشقيق. ادخل إلى examples/pytest-parametrize داخل نسخة محلية من المستودع. شغّل python3 -m pytest -q example.py لعرض الحالات الخمس. عند ظهور فشل تأكد من الصف وأعد تشغيله بخيار -k مع اسم مثل free. في المشاريع الثابتة استورد الكائن من حزمة التطبيق المعتادة بلا تعديل sys.path.
+python3 example.py|5 passed
+from pathlib import Path
+import re
+from runpy import run_path
+import subprocess
+import sys
+
+import pytest
+
+InvoiceItem = run_path(
+    str(Path(__file__).resolve().parents[1] / "dataclasses" / "example.py")
+)["InvoiceItem"]
+
+@pytest.mark.parametrize(
+    ("quantity", "unit_cents", "total"),
+    [(1, 150, 150), (2, 0, 0), (3, 250, 750)],
+    ids=["minimum", "free", "multiple"],
+)
+def test_invoice_total(quantity, unit_cents, total):
+    assert InvoiceItem(quantity, unit_cents).total_cents == total
+
+@pytest.mark.parametrize("quantity,unit_cents", [(0, 100), (1, -1)])
+def test_invalid_item(quantity, unit_cents):
+    with pytest.raises(ValueError, match="Invalid invoice item"):
+        InvoiceItem(quantity, unit_cents)
+
+if __name__ == "__main__":
+    report = subprocess.check_output(
+        [sys.executable, "-m", "pytest", "-q", __file__], text=True,
+    )
+    print(re.search(r"\d+ passed", report)[0])
 ---
 02|http-contract|FastAPI & Backend Engineering|HTTP Response Contracts|صمّم عقداً يميز المستند الموجود عن المعرف المفقود.|https://fastapi.tiangolo.com/tutorial/handling-errors/
 عقد HTTP يحدد أثر الطلب وشكل النتيجة ورمز الحالة. GET عملية قراءة، ويعبّر 404 عن غياب المورد ضمن نطاق الصلاحيات. يستطيع العميل معالجة الحالة قبل محاولة تفسير JSON.
@@ -212,6 +249,109 @@ if __name__ == "__main__":
         assert response.json() == {"title": "Shipping terms"}
         assert client.post("/documents", json={"title": ""}).status_code == 422
         print(response.status_code)
+---
+02|sqlite-repository|FastAPI & Backend Engineering|SQLite Persistence & Repository Boundaries|احفظ بيانات مستند وأعد قراءتها باتصال جديد للتحقق من الاستمرارية.|https://docs.python.org/3/library/sqlite3.html
+Repository طبقة تقدّم عمليات قراءة وكتابة يعرفها التطبيق، مثل save وfind، وتخفي تفاصيل SQL عن منطق العمل. يحفظ SQLite البيانات داخل ملف محلي. تُطبّق العملية المحاطة بمعاملة دفعة واحدة، ويعكس الالتزام commit التغييرات للاتصالات اللاحقة.
+فهرس المستندات الذي يبقى في ذاكرة الخدمة يختفي عند إعادة تشغيلها. يبدأ فريق صغير بملف SQLite لبيانات العرض المحلي. عند مشاركة الكتّاب على خوادم متعددة قيّم حدود التزامن والتخزين المشترك واختر قاعدة ملائمة.
+أنشئ المخطط واتصالاً مؤقتاً في أول تجربة. يحفظ هذا المثال حقول المعرف والعنوان وبصمة المحتوى. مرّر القيم بوسائط ? لضمان فصل SQL عن البيانات. اختبر حفظ عنوان يحوي فاصلة اقتباس. يتحكم with connection بالمعاملة، ويضمن closing إغلاق الاتصال نفسه عند الخروج.
+python3 example.py|D-1: Driver's handbook
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+from typing import Optional
+
+class Documents:
+    def __init__(self, path: Path):
+        self.path = path
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS documents ("
+                "id TEXT PRIMARY KEY, title TEXT NOT NULL, sha256 TEXT NOT NULL)"
+            )
+
+    def save(self, identifier: str, title: str, digest: str) -> None:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute(
+                "INSERT INTO documents (id, title, sha256) VALUES (?, ?, ?)",
+                (identifier, title, digest),
+            )
+
+    def find(self, identifier: str) -> Optional[dict]:
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.row_factory = sqlite3.Row
+            row = connection.execute(
+                "SELECT id, title, sha256 FROM documents WHERE id = ?", (identifier,),
+            ).fetchone()
+            return dict(row) if row is not None else None
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as temp:
+        path = Path(temp) / "documents.db"
+        Documents(path).save("D-1", "Driver's handbook", "a" * 64)
+        reader = Documents(path)
+        assert reader.find("unknown") is None
+        found = reader.find("D-1")
+        print(f"{found['id']}: {found['title']}")
+---
+02|document-http-api|FastAPI & Backend Engineering|Document API CRUD Foundations|اربط مساري إنشاء مستند وقراءته بمخزن دائم واختبر عقد HTTP.|https://fastapi.tiangolo.com/tutorial/testing/
+تستقبل طبقة HTTP بيانات الطلب وتطبق عقد الإدخال ثم تستدعي منطق الاستخدام. تعرّف 201 إنشاء مورد، و404 غياب مورد في نطاق الطلب. تعيد واجهة الإنشاء Location عندما يكون للمورد الجديد مسار قراءة معروف. يمر اختبار TestClient بالمسارات والتحقق دون توصيل عبر منفذ شبكة.
+تحتاج صفحة موظف إلى تسجيل بيانات وصفية لوثيقة ثم الرجوع إلى رابطها بعد فتح جلسة جديدة. يتولّد المعرف على الخادم، وتُشغّل كل حالة اختبار بقاعدة معزولة. هذه العينة تستخدم بيانات وصفية فقط؛ يتطلب تخزين الملفات والمصادقة تصميمين منفصلين.
+ادخل إلى examples/document-http-api داخل نسخة محلية من المستودع وثبّت التبعيات، لأن المثال يستورد المخزن من درس SQLite المجاور. يختبر المثال مسار القراءة بقيمة Location الفعلية، ثم يعيد إنشاء التطبيق على نفس الملف ليثبت بقاء البيانات. افحص رمز 422 عند قيمة بصمة غير صالحة ورمز 404 عند معرف غير معروف.
+python3 example.py|201 200 404 422
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException, Response
+from fastapi.testclient import TestClient
+from pydantic import BaseModel, Field
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sqlite-repository"))
+from example import Documents
+
+class DocumentInput(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+class DocumentOutput(DocumentInput):
+    id: str
+
+def app_for(database: Path) -> FastAPI:
+    app = FastAPI()
+    store = Documents(database)
+
+    @app.post("/documents", status_code=201, response_model=DocumentOutput)
+    def create_document(payload: DocumentInput, response: Response) -> dict:
+        identifier = uuid4().hex
+        store.save(identifier, payload.title, payload.sha256)
+        response.headers["Location"] = f"/documents/{identifier}"
+        return {"id": identifier, **payload.model_dump()}
+
+    @app.get("/documents/{identifier}", response_model=DocumentOutput)
+    def read_document(identifier: str) -> dict:
+        document = store.find(identifier)
+        if document is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+        return document
+
+    return app
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as temp:
+        path = Path(temp) / "documents.db"
+        with TestClient(app_for(path)) as client:
+            created = client.post("/documents", json={"title": "Policy", "sha256": "a" * 64})
+            invalid = client.post("/documents", json={"title": "Policy", "sha256": "abc"})
+            assert created.status_code == 201
+            assert invalid.status_code == 422
+        with TestClient(app_for(path)) as client:
+            loaded = client.get(created.headers["Location"])
+            missing = client.get("/documents/unknown")
+            assert loaded.status_code == 200 and loaded.json() == created.json()
+            assert missing.status_code == 404
+        print(created.status_code, loaded.status_code, missing.status_code, invalid.status_code)
 ---
 03|structured-output|LLM Engineering|Structured Output Validation|تحقق من مخرجات نموذج قبل استخدامها في منطق العمل.|https://docs.python.org/3/library/json.html
 Structured Output قيمة تنتظرها برمجياً وفق عقد حقول وأنواع محددة. نجاح قراءة JSON يضمن صحة التركيب فحسب، لذلك يلزم التحقق من المعنى والنطاق قبل التأثير على بيانات الشركة.
