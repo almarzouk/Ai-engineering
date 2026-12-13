@@ -256,8 +256,9 @@ async function start() {
     renderNav();
     const headings = [['concept', 'المفهوم'], ['why', 'حالة الاستخدام'], ['lab', 'التطبيق'],
       ['practice', 'أفضل الممارسات'], ['exercises', 'التمارين'], ['quiz', 'الاختبار'], ['interview', 'المقابلة'], ['summary', 'الملخص']];
+    if (lesson.mistake) headings.splice(4, 0, ['diagnostics', 'تشخيص الأخطاء']);
     const [previous, next] = [lessons[lessonIndex - 1], lessons[lessonIndex + 1]];
-    const choices = [
+    const choices = lesson.quiz ?? [
       { label: 'ما نتيجة تشغيل العينة كما هي؟', good: lesson.output, wrong: ['خطأ عند تحميل الملف', 'لا توجد مخرجات'] },
       { label: 'ما القرار الذي يحقق هدف الدرس؟', good: lesson.objective, wrong: ['تأجيل تحديد شروط النجاح حتى التشغيل الفعلي', 'الحكم على النجاح من بدء العملية فقط'] },
       { label: lesson.question, good: lesson.answer, wrong: ['نعتمد على المدخلات كما وصلت من المصدر دائماً', 'نفوّض قرار التطبيق إلى المخرجات المطبوعة'] },
@@ -270,10 +271,11 @@ async function start() {
       + section('why', 'حالة الاستخدام', `<p>${e(lesson.use)}</p>`)
       + section('lab', 'التطبيق', `<ol><li>افتح مجلداً مستقلاً للعمل ونزّل <a href="${base}${e(lesson.example)}" download>example.py</a>.</li>${lesson.requirements ? `<li>في مجلد المثال احفظ <a href="${base}${e(lesson.requirements)}" download>requirements.txt</a>، ثم ثبّت الحزم باستخدام بيئة افتراضية.${codeBlock('python3 -m venv .venv\nsource .venv/bin/activate\npython3 -m pip install -r requirements.txt')}</li>` : ''}<li>اقرأ الملف وحدد المدخلات المتوقعة.</li><li>شغّل الأمر من مجلد المثال وقارن الخرج.</li></ol><details open><summary>كود المثال</summary>${codeBlock(lesson.code, 'python')}</details>${codeBlock(lesson.command)}<p>الخرج المتوقع</p>${codeBlock(lesson.output)}`)
       + section('practice', 'أفضل الممارسات', `<p>${e(lesson.practice)}</p>`)
+      + (lesson.mistake ? section('diagnostics', 'تشخيص الأخطاء ومقارنة الحلول', `<p>${e(lesson.mistake)}</p><p>${e(lesson.comparison)}</p>`) : '')
       + section('exercises', 'التمارين', `<ol>${lesson.exercises.map((exercise, i) =>
         `<li><strong>${['أساسي', 'متوسط', 'متقدم'][i]}</strong><p>${e(exercise.prompt)}</p>
-          <label><input type="checkbox" data-exercise="${e(exercise.id)}" ${data.exercises?.includes(exercise.id) ? 'checked' : ''}> سجّل المحاولة</label></li>`).join('')}</ol>
-        <details><summary>تلميح</summary><p>${e(lesson.practice)}</p></details><details><summary>الحل المقترح</summary>${codeBlock(lesson.solution)}</details>`)
+          <label><input type="checkbox" data-exercise="${e(exercise.id)}" ${data.exercises?.includes(exercise.id) ? 'checked' : ''}> سجّل المحاولة</label>${lesson.solutions ? `<details><summary>حل التمرين</summary><p>${e(lesson.solutions[i])}</p></details>` : ''}</li>`).join('')}</ol>
+        <details><summary>تلميح</summary><p>${e(lesson.practice)}</p></details>${lesson.solutions ? '' : `<details><summary>الحل المقترح</summary>${codeBlock(lesson.solution)}</details>`}`)
       + section('quiz', 'الاختبار', `<form id="quiz-form">${choices.map((item, index) => {
         const answers = [...item.wrong];
         answers.splice((lessonIndex + index) % 3, 0, item.good);
@@ -328,7 +330,7 @@ async function start() {
       const correct = choices.filter((item, index) => responses.get('q' + index) === item.good).length;
       data.quiz = Math.round(correct / choices.length * 100);
       $('#score').innerHTML = `<p>النتيجة · ${data.quiz}٪</p>` + list(choices.map((item, index) =>
-        `${responses.get('q' + index) === item.good ? 'صحيح' : 'راجع الإجابة'} · ${e(item.good)}`));
+        `${responses.get('q' + index) === item.good ? 'صحيح' : 'راجع الإجابة'} · ${e(item.good)}${item.explanation ? `<p>${e(item.explanation)}</p>` : ''}`));
       persist();
     };
     $('#quiz-form').onreset = () => { $('#score').textContent = 'اختر إجابات المحاولة الجديدة.'; };

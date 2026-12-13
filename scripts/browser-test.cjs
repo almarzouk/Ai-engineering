@@ -58,6 +58,18 @@ async function test() {
     await page.locator('main').getByRole('link', { name: data.lessons[0].title }).waitFor();
     await page.goto(base + '/notes.html');
     await page.locator('main').getByText('<img src=x>', { exact: true }).waitFor();
+    await page.goto(base + '/curriculum/01-python/functions.html');
+    const exerciseSolution = page.getByText('حل التمرين', { exact: true }).first();
+    await exerciseSolution.waitFor();
+    assert.equal(await exerciseSolution.locator('..').getAttribute('open'), null);
+    await exerciseSolution.click();
+    assert.equal(await exerciseSolution.locator('..').locator('p').isVisible(), true);
+    for (const [index, answer] of ['None', '0', 'الخصم Keyword-only'].entries()) {
+      await page.locator(`[name=q${index}][value="${answer}"]`).check();
+    }
+    await page.getByRole('button', { name: 'احسب النتيجة' }).click();
+    assert.match(await page.locator('#score').textContent(), /100٪/);
+    assert.match(await page.locator('#score').textContent(), /قيمة الاستدعاء الافتراضية/);
     assert.deepEqual(errors, []);
     console.log(`${routes.length} pages, mobile layout, search, theme, progress, quiz, notes, bookmarks, review scheduling and backup passed`);
   } finally {

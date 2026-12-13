@@ -68,6 +68,13 @@ def check():
         for key in ('title', 'concept', 'practice', 'objective', 'use', 'question', 'answer', 'solution'):
             assert lesson[key].strip(), f'Empty {key}: {lesson["id"]}'
         assert len(lesson['exercises']) == 3
+        if 'quiz' in lesson:
+            assert len(lesson['quiz']) == 3
+            assert len(lesson['solutions']) == len(lesson['exercises'])
+            assert all(solution.strip() for solution in lesson['solutions'])
+            for question in lesson['quiz']:
+                assert question['label'].strip() and question['explanation'].strip()
+                assert len(set([question['good'], *question['wrong']])) == 3
         assert urlparse(lesson['reference']).scheme == 'https'
         example = route(lesson['example'])
         assert example.read_text() == lesson['code']

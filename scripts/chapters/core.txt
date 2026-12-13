@@ -83,6 +83,95 @@ try:
 except InvalidDocumentCount as error:
     print(error)
 ---
+01|functions|Python Engineering|Functions, Parameters & Return Values|استخرج حساب صافي فاتورة إلى دالة يمكن اختبارها مستقلة عن واجهة المستخدم.|https://docs.python.org/3/tutorial/controlflow.html#defining-functions
+يعلن def دالة قابلة للاستدعاء. Parameter اسم تعطيه الدالة لقيمة تدخل إليها، وArgument قيمة فعلية يمررها المستدعي. تنهي return الاستدعاء وتعيد قيمة يمكن تركيبها مع قيم أخرى. عند نهاية الدالة دون return صريحة تعيد Python القيمة None. تختبر الدالة بسهولة عندما يتحدد خرجها بمدخلاتها.
+يحتاج متجر إلى احتساب صافي كل فاتورة بعد خصم ثابت بالسنت، مرة من سطر الأوامر ومرة داخل API. وضع الحساب داخل دالة يتيح مشاركة نفس قاعدة العمل. إذا كانت العملية قصيرة لا يعاد استعمالها ويظل معناها واضحاً في موضعها، قد يكفي إبقاؤها فيه.
+ابدأ بالمجموع والخصم كمدخلات صحيحة بالسنت. اختر اسماً يوضح وحدة القياس. ضع المبلغ والخصم في اختبارين عادي وحدّي. اجعل discount وسيطاً مسمّى فقط بأن تضعه بعد العلامة * لأن تبديل المبلغ والخصم قد يخفي خطأ في المراجعة.
+python3 example.py|725
+def net_cents(subtotal: int, *, discount: int = 0) -> int:
+    if subtotal < 0 or not 0 <= discount <= subtotal:
+        raise ValueError("Invalid invoice amounts")
+    return subtotal - discount
+
+assert net_cents(1000) == 1000
+assert net_cents(1000, discount=1000) == 0
+try:
+    net_cents(100, discount=101)
+except ValueError:
+    pass
+else:
+    raise AssertionError("Oversized discount accepted")
+print(net_cents(1000, discount=275))
+---
+01|function-defaults|Python Engineering|Mutable Defaults & Scope|اختبر استقلال نتائج دالة تضيف سجلاً عند استدعائها أكثر من مرة.|https://docs.python.org/3/tutorial/controlflow.html#default-argument-values
+تُحسب القيم الافتراضية عند تعريف الدالة. إذا كانت القيمة قائمة، تشترك الاستدعاءات التي تحذف الوسيط في نفس الكائن. الاسم المحلي داخل الدالة له نطاق مستقل، لكن الاسم قد يشير إلى كائن مشترك يمكن تعديله. يمكن استخدام None كعلامة على غياب الوسيط.
+في مهمة فحص الفواتير يتوقع كل ملف تقرير رفض يبدأ فارغاً. مشاركة القائمة عبر دفعات عمل مستقلة تخلط تقاريرها. عند تجميع نتائج دفعات متعددة عمداً، مرّر القائمة صراحة وحدّد هل تُعدَّل أم تُنسخ.
+اختبر استدعاءين متتاليين حتى ترى أثر العمر الزمني للكائن. تنسخ العينة قائمة المدخلات حتى يحتفظ المستدعي بقيمته الأصلية. إذا كان عدد السجلات كبيراً، يمكن توثيق تعديل قائمة مررها المستدعي صراحة لتجنب النسخ.
+python3 example.py|['line 4']
+from typing import Optional
+
+def add_rejection(message: str, previous: Optional[list[str]] = None) -> list[str]:
+    result = [] if previous is None else list(previous)
+    result.append(message)
+    return result
+
+assert add_rejection("line 2") == ["line 2"]
+assert add_rejection("line 3") == ["line 3"]
+initial = ["line 1"]
+assert add_rejection("line 4", initial) == ["line 1", "line 4"]
+assert initial == ["line 1"]
+print(add_rejection("line 4"))
+---
+01|type-contracts|Python Engineering|Type Hints & Optional Values|عبّر عن وجود سعر أو غيابه واختبر الفرق بين السعر المجاني والحقل المفقود.|https://docs.python.org/3/library/typing.html
+Type Hint توصيف لأنواع القيم المتوقعة يقرأه المحرر والمدقق الساكن. Optional[int] يعني int أو None. لا ينفذ Python فحص النوع لمجرد كتابة التوصيف. تظل حدود التطبيق مسؤولة عن التحقق من القيم الواردة من ملفات أو طلبات.
+يسعّر متجر التوصيل حسب المنطقة، ويسمح بتوصيل مجاني في بعض الأحياء. قيمة صفر تمثل سعراً قائماً. غياب السعر يعني أن الطلب يحتاج اختيار منطقة أخرى، ويجب أن يظل الفرق واضحاً في الاستجابة.
+أعلن النوع المرجع وأعد None عندما لا تجد المنطقة. استعمل is None قبل تطبيق قاعدة العمل. تحقق من الأنواع غير الموثوقة عند القراءة وافصل نتيجة البحث عن قرار أكمال الدفع.
+python3 example.py|0
+from typing import Optional
+
+def delivery_fee(zone: str, fees: dict[str, int]) -> Optional[int]:
+    return fees.get(zone)
+
+def checkout_fee(zone: str, fees: dict[str, int]) -> int:
+    fee = delivery_fee(zone, fees)
+    if fee is None:
+        raise LookupError("Delivery zone unavailable")
+    return fee
+
+fees = {"local": 0, "regional": 350}
+assert delivery_fee("missing", fees) is None
+assert checkout_fee("regional", fees) == 350
+print(checkout_fee("local", fees))
+---
+01|dataclasses|Python Engineering|Dataclasses & Domain Invariants|مثّل بند فاتورة ككائن ذي خصائص واضحة وقيد صلاحية مركزي.|https://docs.python.org/3/library/dataclasses.html
+Dataclass فئة تُشتق طرقها المعتادة مثل التهيئة والمقارنة من الحقول المعلنة. يحافظ __post_init__ على قيد المجال بعد تهيئة الحقول. الخيار frozen يمنع إعادة إسناد الحقول بالطريقة المعتادة. الحقول الداخلية القابلة للتعديل تحتاج اختياراً مستقلاً لتمثيلها.
+يقرأ برنامج الفواتير بنوداً من CLI وملفات CSV. يحتاج كلا المسارين قاعدة تمنع الكمية الصفرية والسعر السالب لبند بيع. عندما تتحقق الفئة من القاعدة، تحصل جميع أجزاء التطبيق التي تنشئ البند على الضمان نفسه.
+حدّد مقدار السعر بالسنت واسم الكمية. افصل تحويل النصوص الخارجية إلى أنواع Python عن إنشاء الكائن. استعمل كائن القيمة عندما يصبح البند جزءاً من عقود متعددة، ويكفي قاموس محلي لبيانات مؤقتة لا تحتاج سلوكاً خاصاً.
+python3 example.py|750
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class InvoiceItem:
+    quantity: int
+    unit_cents: int
+
+    def __post_init__(self) -> None:
+        if self.quantity < 1 or self.unit_cents < 0:
+            raise ValueError("Invalid invoice item")
+
+    @property
+    def total_cents(self) -> int:
+        return self.quantity * self.unit_cents
+
+assert InvoiceItem(1, 0).total_cents == 0
+try:
+    InvoiceItem(0, 100)
+except ValueError:
+    pass
+else:
+    raise AssertionError("Zero quantity accepted")
+print(InvoiceItem(3, 250).total_cents)
+---
 02|http-contract|FastAPI & Backend Engineering|HTTP Response Contracts|صمّم عقداً يميز المستند الموجود عن المعرف المفقود.|https://fastapi.tiangolo.com/tutorial/handling-errors/
 عقد HTTP يحدد أثر الطلب وشكل النتيجة ورمز الحالة. GET عملية قراءة، ويعبّر 404 عن غياب المورد ضمن نطاق الصلاحيات. يستطيع العميل معالجة الحالة قبل محاولة تفسير JSON.
 إذا بحث موظف عن ملف مفقود، يعرض التطبيق رسالة قابلة للفهم. أما أعطال قاعدة البيانات فتحتاج مسار فشل مختلفاً كي يتمكن المشغّل من رؤيتها. إعادة كل الحالات برمز نجاح تجعل المراقبة والعملاء أقل دقة.

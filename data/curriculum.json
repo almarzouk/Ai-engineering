@@ -272,6 +272,290 @@
       "answer": "عند تحويل عطل منخفض المستوى إلى استثناء مجال كي يستطيع التشخيص تحديد سبب البداية."
     },
     {
+      "id": "functions",
+      "stage": "01-python",
+      "url": "curriculum/01-python/functions.html",
+      "title": "Functions, Parameters & Return Values",
+      "objective": "استخرج حساب صافي فاتورة إلى دالة يمكن اختبارها مستقلة عن واجهة المستخدم.",
+      "concept": "يعلن def دالة قابلة للاستدعاء. Parameter اسم تعطيه الدالة لقيمة تدخل إليها، وArgument قيمة فعلية يمررها المستدعي. تنهي return الاستدعاء وتعيد قيمة يمكن تركيبها مع قيم أخرى. عند نهاية الدالة دون return صريحة تعيد Python القيمة None. تختبر الدالة بسهولة عندما يتحدد خرجها بمدخلاتها.",
+      "use": "يحتاج متجر إلى احتساب صافي كل فاتورة بعد خصم ثابت بالسنت، مرة من سطر الأوامر ومرة داخل API. وضع الحساب داخل دالة يتيح مشاركة نفس قاعدة العمل. إذا كانت العملية قصيرة لا يعاد استعمالها ويظل معناها واضحاً في موضعها، قد يكفي إبقاؤها فيه.",
+      "practice": "ابدأ بالمجموع والخصم كمدخلات صحيحة بالسنت. اختر اسماً يوضح وحدة القياس. ضع المبلغ والخصم في اختبارين عادي وحدّي. اجعل discount وسيطاً مسمّى فقط بأن تضعه بعد العلامة * لأن تبديل المبلغ والخصم قد يخفي خطأ في المراجعة.",
+      "reference": "https://docs.python.org/3/tutorial/controlflow.html#defining-functions",
+      "command": "python3 example.py",
+      "output": "725",
+      "code": "def net_cents(subtotal: int, *, discount: int = 0) -> int:\n    if subtotal < 0 or not 0 <= discount <= subtotal:\n        raise ValueError(\"Invalid invoice amounts\")\n    return subtotal - discount\n\nassert net_cents(1000) == 1000\nassert net_cents(1000, discount=1000) == 0\ntry:\n    net_cents(100, discount=101)\nexcept ValueError:\n    pass\nelse:\n    raise AssertionError(\"Oversized discount accepted\")\nprint(net_cents(1000, discount=275))\n",
+      "example": "examples/functions/example.py",
+      "prerequisites": [
+        "exceptions"
+      ],
+      "exercises": [
+        {
+          "id": "functions-1",
+          "prompt": "احسب صافي 500 سنت من دون خصم وتحقق من 500."
+        },
+        {
+          "id": "functions-2",
+          "prompt": "طبّق خصماً بقيمة 125 على مبلغ 500 وتحقق من 375."
+        },
+        {
+          "id": "functions-3",
+          "prompt": "اختبر رفض المبلغ السالب والخصم السالب والخصم الأكبر من المبلغ."
+        }
+      ],
+      "mistake": "TypeError عند تمرير الخصم كوسيط ثانٍ يعني أن التوقيع يفرض اسمه. افحص التوقيع واستعمل discount=125.",
+      "comparison": "الأسلوب الهش يطبع الناتج داخل دالة الحساب. فصل الحساب باستخدام return يجعله قابلاً لإعادة الاستخدام. تضبط النسخة المعروضة أيضاً مجال القيم وتحمي ترتيب الوسائط من الالتباس.",
+      "solutions": [
+        "استعمل assert net_cents(500) == 500. غياب المعامل يختار صفراً.",
+        "استعمل assert net_cents(500, discount=125) == 375. الاسم يوضح دور المعامل في الاستدعاء.",
+        "جرّب القيم (-1, 0) و(10, -1) و(10, 11) في حلقة. ارفع AssertionError في فرع else لكل استدعاء لم يرفع ValueError."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا تعيد الدالة التي تنتهي بلا return صريحة؟",
+          "good": "None",
+          "wrong": [
+            "آخر متغير محلي",
+            "النص الذي طبعته"
+          ],
+          "explanation": "قيمة الاستدعاء الافتراضية هي None. بقاء متغير محلي أو كتابة نص في الطرفية لا يغيّر قيمة الاستدعاء."
+        },
+        {
+          "label": "ما نتيجة net_cents(1000, discount=1000)؟",
+          "good": "0",
+          "wrong": [
+            "ValueError",
+            "1000"
+          ],
+          "explanation": "القيد يقبل خصماً يساوي المبلغ، والطرح يعطي صفراً. الاستثناء للحالات خارج المجال فقط ولا يُلغى الخصم هنا."
+        },
+        {
+          "label": "لماذا يفشل net_cents(100, 25)؟",
+          "good": "الخصم Keyword-only",
+          "wrong": [
+            "الخصم سالب",
+            "الوسيط الثاني يجب أن يكون نصاً"
+          ],
+          "explanation": "العلامة * تفرض كتابة اسم الخصم. القيمة 25 ضمن المجال ونوعها int كما هو متوقع."
+        }
+      ],
+      "solution": "اكتب استدعاء منفصلاً لكل حالة وتحقق من العقد.",
+      "question": "لماذا تستعمل return داخل دالة الحساب؟",
+      "answer": "حتى يستطيع المستدعي الاحتفاظ بالقيمة أو استخدامها في دالة أخرى أو فحصها في اختبار."
+    },
+    {
+      "id": "function-defaults",
+      "stage": "01-python",
+      "url": "curriculum/01-python/function-defaults.html",
+      "title": "Mutable Defaults & Scope",
+      "objective": "اختبر استقلال نتائج دالة تضيف سجلاً عند استدعائها أكثر من مرة.",
+      "concept": "تُحسب القيم الافتراضية عند تعريف الدالة. إذا كانت القيمة قائمة، تشترك الاستدعاءات التي تحذف الوسيط في نفس الكائن. الاسم المحلي داخل الدالة له نطاق مستقل، لكن الاسم قد يشير إلى كائن مشترك يمكن تعديله. يمكن استخدام None كعلامة على غياب الوسيط.",
+      "use": "في مهمة فحص الفواتير يتوقع كل ملف تقرير رفض يبدأ فارغاً. مشاركة القائمة عبر دفعات عمل مستقلة تخلط تقاريرها. عند تجميع نتائج دفعات متعددة عمداً، مرّر القائمة صراحة وحدّد هل تُعدَّل أم تُنسخ.",
+      "practice": "اختبر استدعاءين متتاليين حتى ترى أثر العمر الزمني للكائن. تنسخ العينة قائمة المدخلات حتى يحتفظ المستدعي بقيمته الأصلية. إذا كان عدد السجلات كبيراً، يمكن توثيق تعديل قائمة مررها المستدعي صراحة لتجنب النسخ.",
+      "reference": "https://docs.python.org/3/tutorial/controlflow.html#default-argument-values",
+      "command": "python3 example.py",
+      "output": "['line 4']",
+      "code": "from typing import Optional\n\ndef add_rejection(message: str, previous: Optional[list[str]] = None) -> list[str]:\n    result = [] if previous is None else list(previous)\n    result.append(message)\n    return result\n\nassert add_rejection(\"line 2\") == [\"line 2\"]\nassert add_rejection(\"line 3\") == [\"line 3\"]\ninitial = [\"line 1\"]\nassert add_rejection(\"line 4\", initial) == [\"line 1\", \"line 4\"]\nassert initial == [\"line 1\"]\nprint(add_rejection(\"line 4\"))\n",
+      "example": "examples/function-defaults/example.py",
+      "prerequisites": [
+        "functions"
+      ],
+      "exercises": [
+        {
+          "id": "function-defaults-1",
+          "prompt": "سجّل سببين عبر استدعاءين مستقلين وتأكد من وجود عنصر واحد في كل قائمة."
+        },
+        {
+          "id": "function-defaults-2",
+          "prompt": "مرر قائمة موجودة وتحقق من بقاء الأصل بعد الإضافة."
+        },
+        {
+          "id": "function-defaults-3",
+          "prompt": "أضف نوعاً يقبل tuple من الأسباب واختبر أن الأصل ثابت."
+        }
+      ],
+      "mistake": "إذا ظهر سبب رفض من دفعة سابقة، اطبع id للقائمة عبر استدعاءين للتحقق من مشاركة الكائن. استبدل القيمة الافتراضية القابلة للتعديل بـ None.",
+      "comparison": "القيمة الافتراضية [] تشارك الحالة. الحارس None ينشئ قائمة مستقلة عند الغياب. تضيف العينة نسخ القائمة المعطاة كذلك كي تتفادى مفاجأة المستدعي بتعديل قائمته.",
+      "solutions": [
+        "اكتب assert add_rejection(\"A\") == [\"A\"] ثم assert add_rejection(\"B\") == [\"B\"].",
+        "احفظ rows = [\"A\"]، واستعمل assert add_rejection(\"B\", rows) == [\"A\", \"B\"]، ثم تحقق من rows == [\"A\"].",
+        "استورد Sequence من typing وغيّر نوع previous إلى Optional[Sequence[str]]. جرّب (\"A\",) وتحقق من أن النتيجة قائمة وأن الأصل يظل tuple."
+      ],
+      "quiz": [
+        {
+          "label": "متى تُنشأ قائمة معرّفة مباشرة كقيمة افتراضية؟",
+          "good": "عند تعريف الدالة",
+          "wrong": [
+            "عند كل استدعاء",
+            "عند استدعاء append"
+          ],
+          "explanation": "تُقيّم القيم الافتراضية حين ينفّذ Python تعريف الدالة. الاستدعاء وappend يتعاملان مع الكائن الموجود."
+        },
+        {
+          "label": "ماذا يحدث للقائمة الأصلية في add_rejection؟",
+          "good": "تبقى بقيمها الأصلية",
+          "wrong": [
+            "تحذف جميع عناصرها",
+            "يضاف إليها السبب مباشرة"
+          ],
+          "explanation": "الدالة تضيف إلى النسخة الناتجة عن list(previous). الأصل لا يُمسح ولا يعدّل."
+        },
+        {
+          "label": "ما الاختبار الأسرع لكشف مشاركة القائمة الافتراضية؟",
+          "good": "استدعاءان متتاليان بلا وسيط سابق",
+          "wrong": [
+            "استدعاء واحد بلا وسيط سابق",
+            "قياس زمن بناء القائمة"
+          ],
+          "explanation": "الاستدعاء الثاني يكشف بقاء عنصر الأول. الاستدعاء الوحيد لا يختبر الاستقلال والزمن لا يثبت هوية الكائن."
+        }
+      ],
+      "solution": "انسخ القيم قبل الإضافة وقارن المدخل بالمخرج.",
+      "question": "متى تُقيَّم القيم الافتراضية للدوال؟",
+      "answer": "عند تعريف الدالة، لذلك يمكن مشاركة الكائن القابل للتعديل بين استدعاءات متعددة."
+    },
+    {
+      "id": "type-contracts",
+      "stage": "01-python",
+      "url": "curriculum/01-python/type-contracts.html",
+      "title": "Type Hints & Optional Values",
+      "objective": "عبّر عن وجود سعر أو غيابه واختبر الفرق بين السعر المجاني والحقل المفقود.",
+      "concept": "Type Hint توصيف لأنواع القيم المتوقعة يقرأه المحرر والمدقق الساكن. Optional[int] يعني int أو None. لا ينفذ Python فحص النوع لمجرد كتابة التوصيف. تظل حدود التطبيق مسؤولة عن التحقق من القيم الواردة من ملفات أو طلبات.",
+      "use": "يسعّر متجر التوصيل حسب المنطقة، ويسمح بتوصيل مجاني في بعض الأحياء. قيمة صفر تمثل سعراً قائماً. غياب السعر يعني أن الطلب يحتاج اختيار منطقة أخرى، ويجب أن يظل الفرق واضحاً في الاستجابة.",
+      "practice": "أعلن النوع المرجع وأعد None عندما لا تجد المنطقة. استعمل is None قبل تطبيق قاعدة العمل. تحقق من الأنواع غير الموثوقة عند القراءة وافصل نتيجة البحث عن قرار أكمال الدفع.",
+      "reference": "https://docs.python.org/3/library/typing.html",
+      "command": "python3 example.py",
+      "output": "0",
+      "code": "from typing import Optional\n\ndef delivery_fee(zone: str, fees: dict[str, int]) -> Optional[int]:\n    return fees.get(zone)\n\ndef checkout_fee(zone: str, fees: dict[str, int]) -> int:\n    fee = delivery_fee(zone, fees)\n    if fee is None:\n        raise LookupError(\"Delivery zone unavailable\")\n    return fee\n\nfees = {\"local\": 0, \"regional\": 350}\nassert delivery_fee(\"missing\", fees) is None\nassert checkout_fee(\"regional\", fees) == 350\nprint(checkout_fee(\"local\", fees))\n",
+      "example": "examples/type-contracts/example.py",
+      "prerequisites": [
+        "function-defaults"
+      ],
+      "exercises": [
+        {
+          "id": "type-contracts-1",
+          "prompt": "ابحث عن zone غائبة وتأكد من None."
+        },
+        {
+          "id": "type-contracts-2",
+          "prompt": "أضف منطقة remote بسعر 750 وتأكد من أن القيمة رقمية."
+        },
+        {
+          "id": "type-contracts-3",
+          "prompt": "اختبر الحالة المجانية والمفقودة عبر checkout_fee في اختبارين منفصلين."
+        }
+      ],
+      "mistake": "إذا رفض النظام سعر الصفر فابحث عن if not fee. هذه العبارة تعتبر 0 وNone قيمتين غير صادقتين. استعمل fee is None لفرع الغياب.",
+      "comparison": "الرجوع بقيمة 0 عند غياب السعر يخلط حالتين. إرجاع None يحافظ على المعنى. في عقد تطبيق أكبر أضف تحققاً لنوع البيانات عند قراءتها ثم تعامل مع الغياب في خدمة القرار.",
+      "solutions": [
+        "استخدم assert delivery_fee(\"unknown\", fees) is None.",
+        "أضف fees[\"remote\"] = 750 وتحقق بواسطة assert checkout_fee(\"remote\", fees) == 750.",
+        "اختبر assert checkout_fee(\"local\", fees) == 0، ثم تأكد من فشل checkout_fee(\"missing\", fees) بـ LookupError."
+      ],
+      "quiz": [
+        {
+          "label": "إلى ماذا يشير Optional[int]؟",
+          "good": "int أو None",
+          "wrong": [
+            "int أو str",
+            "int موجب دائماً"
+          ],
+          "explanation": "Optional يضيف None إلى النوع المحدد. لا يضيف str ولا يقيّد إشارة الأعداد."
+        },
+        {
+          "label": "كيف تفحص غياب السعر مع قبول الصفر؟",
+          "good": "fee is None",
+          "wrong": [
+            "not fee",
+            "fee == 0"
+          ],
+          "explanation": "is None يميّز قيمة الغياب، وnot fee يطابق الصفر أيضاً، وfee == 0 يطابق السعر المجاني."
+        },
+        {
+          "label": "متى يرفض Python قيمة str تلقائياً بسبب Type Hint من نوع int؟",
+          "good": "التوصيف وحده لا يفرض الرفض",
+          "wrong": [
+            "عند تعريف الدالة",
+            "قبل كل استدعاء تلقائياً"
+          ],
+          "explanation": "التوصيف معلومة للأدوات والبرامج. يلزم منطق تحقق فعلي قبل الاعتماد على النوع من مصدر خارجي."
+        }
+      ],
+      "solution": "ميّز الغياب بمقارنة الهوية مع None.",
+      "question": "كيف يختلف Type Hint عن التحقق من طلب HTTP؟",
+      "answer": "التوصيف يعلن العقد للقرّاء والأدوات الساكنة، والتحقق يختبر قيمة فعلية عند دخولها التطبيق."
+    },
+    {
+      "id": "dataclasses",
+      "stage": "01-python",
+      "url": "curriculum/01-python/dataclasses.html",
+      "title": "Dataclasses & Domain Invariants",
+      "objective": "مثّل بند فاتورة ككائن ذي خصائص واضحة وقيد صلاحية مركزي.",
+      "concept": "Dataclass فئة تُشتق طرقها المعتادة مثل التهيئة والمقارنة من الحقول المعلنة. يحافظ __post_init__ على قيد المجال بعد تهيئة الحقول. الخيار frozen يمنع إعادة إسناد الحقول بالطريقة المعتادة. الحقول الداخلية القابلة للتعديل تحتاج اختياراً مستقلاً لتمثيلها.",
+      "use": "يقرأ برنامج الفواتير بنوداً من CLI وملفات CSV. يحتاج كلا المسارين قاعدة تمنع الكمية الصفرية والسعر السالب لبند بيع. عندما تتحقق الفئة من القاعدة، تحصل جميع أجزاء التطبيق التي تنشئ البند على الضمان نفسه.",
+      "practice": "حدّد مقدار السعر بالسنت واسم الكمية. افصل تحويل النصوص الخارجية إلى أنواع Python عن إنشاء الكائن. استعمل كائن القيمة عندما يصبح البند جزءاً من عقود متعددة، ويكفي قاموس محلي لبيانات مؤقتة لا تحتاج سلوكاً خاصاً.",
+      "reference": "https://docs.python.org/3/library/dataclasses.html",
+      "command": "python3 example.py",
+      "output": "750",
+      "code": "from dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass InvoiceItem:\n    quantity: int\n    unit_cents: int\n\n    def __post_init__(self) -> None:\n        if self.quantity < 1 or self.unit_cents < 0:\n            raise ValueError(\"Invalid invoice item\")\n\n    @property\n    def total_cents(self) -> int:\n        return self.quantity * self.unit_cents\n\nassert InvoiceItem(1, 0).total_cents == 0\ntry:\n    InvoiceItem(0, 100)\nexcept ValueError:\n    pass\nelse:\n    raise AssertionError(\"Zero quantity accepted\")\nprint(InvoiceItem(3, 250).total_cents)\n",
+      "example": "examples/dataclasses/example.py",
+      "prerequisites": [
+        "type-contracts"
+      ],
+      "exercises": [
+        {
+          "id": "dataclasses-1",
+          "prompt": "أنشئ بندين بقيم متساوية وتأكد من مساواتهما."
+        },
+        {
+          "id": "dataclasses-2",
+          "prompt": "تحقق من أن إعادة إسناد unit_cents ترفع FrozenInstanceError."
+        },
+        {
+          "id": "dataclasses-3",
+          "prompt": "أضف SKU وتحقق من رفض القيمة الفارغة كجزء من قيد المجال."
+        }
+      ],
+      "mistake": "FrozenInstanceError عند تعديل الحقل يشير إلى أن الفئة مجمّدة. أنشئ قيمة بديلة عبر dataclasses.replace لتمريرها إلى الخطوة التالية.",
+      "comparison": "القاموس المرن يسمح بافتقاد حقل. Dataclass تضع الحقول في عقد مرئي. تحتاج قيمة الأعمال القابلة للمشاركة إلى قيد مركزي، وتجميد الحقول يحميها من إعادة الإسناد العرضية.",
+      "solutions": [
+        "اكتب assert InvoiceItem(2, 300) == InvoiceItem(2, 300). المقارنة المولّدة تنظر إلى الحقول.",
+        "استورد FrozenInstanceError، وجرّب تعديل unit_cents داخل try. يجب أن يصل التنفيذ إلى except، وأكّد بقاء القيمة الأصلية.",
+        "أضف الحقل sku: str واكتب if not self.sku.strip(): raise ValueError(\"Missing SKU\"). اختبر اسماً حقيقياً وقيمة من مسافات."
+      ],
+      "quiz": [
+        {
+          "label": "متى يعمل __post_init__ في العينة؟",
+          "good": "بعد تعيين الحقول في التهيئة",
+          "wrong": [
+            "قبل ظهور كمية البند",
+            "عند استدعاء total_cents فقط"
+          ],
+          "explanation": "تستدعيه التهيئة المولّدة بعد الحقول. الخاصية تقرأ قيماً سبق إنشاؤها والتحقق من مجالها."
+        },
+        {
+          "label": "ما نتيجة InvoiceItem(2, 0).total_cents؟",
+          "good": "0",
+          "wrong": [
+            "ValueError",
+            "2"
+          ],
+          "explanation": "السعر الصفري مسموح، والكمية مضروبة في صفر تعطي صفراً. الكمية ليست المجموع."
+        },
+        {
+          "label": "ما معنى frozen=True في العينة؟",
+          "good": "منع إعادة إسناد الحقول بالطريقة المعتادة",
+          "wrong": [
+            "تجميد كل العناصر المتداخلة تلقائياً",
+            "منع إنشاء مثيل ثانٍ"
+          ],
+          "explanation": "التجميد يقيّد إسناد حقول المثيل. لا يضمن ثبات القيم القابلة للتعديل داخله ولا يقيّد عدد المثيلات."
+        }
+      ],
+      "solution": "ضع القيود في __post_init__ واختبر الفروع على بيانات مصغّرة.",
+      "question": "لماذا تضع قيد الكمية داخل InvoiceItem؟",
+      "answer": "ليُطبّق على إنشاء الكائن من جميع الواجهات التي تستعمله."
+    },
+    {
       "id": "http-contract",
       "stage": "02-http-contract",
       "url": "curriculum/02-http-contract/http-contract.html",
@@ -286,7 +570,7 @@
       "code": "DOCUMENTS = {\"D-1\": {\"title\": \"Shipping terms\"}}\n\ndef get_document(document_id: str) -> tuple[int, dict]:\n    document = DOCUMENTS.get(document_id)\n    if document is None:\n        return 404, {\"detail\": \"Document not found\"}\n    return 200, document\n\nassert get_document(\"D-1\")[0] == 200\nprint(get_document(\"D-2\")[0])\n",
       "example": "examples/http-contract/example.py",
       "prerequisites": [
-        "exceptions"
+        "dataclasses"
       ],
       "exercises": [
         {

@@ -8,6 +8,27 @@ exercises = {
     for line in (chapters / 'exercises.txt').read_text().splitlines()
     if (fields := line.split('|'))
 }
+def read_depth(path):
+    records = {}
+    for line in path.read_text().splitlines():
+        slug, mistake, comparison, first, second, third, *questions = line.split('|')
+        if slug in records or len(questions) != 15:
+            raise ValueError(f'Expected unique detail record with three questions: {slug}')
+        quiz = []
+        for offset in range(0, len(questions), 5):
+            label, good, wrong_a, wrong_b, explanation = questions[offset:offset + 5]
+            quiz.append({
+                'label': label, 'good': good, 'wrong': [wrong_a, wrong_b],
+                'explanation': explanation,
+            })
+        records[slug] = {
+            'mistake': mistake, 'comparison': comparison,
+            'solutions': [first, second, third], 'quiz': quiz,
+        }
+    return records
+
+
+depth = read_depth(chapters / 'depth.txt')
 stages = {}
 lessons = []
 projects = [{
@@ -52,6 +73,7 @@ for block in (chapters / 'core.txt').read_text().strip().split('\n---\n'):
             {'id': f'{slug}-{number}', 'prompt': prompt}
             for number, prompt in enumerate((intro, middle, advanced), 1)
         ],
+        **depth.get(slug, {}),
         'solution': solution, 'question': question, 'answer': answer,
     })
 hub_tasks = [
