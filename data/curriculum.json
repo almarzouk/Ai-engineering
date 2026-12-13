@@ -1770,6 +1770,219 @@
       "answer": "لتمثيل الكسور العشرية بدقة ثم التحقق من وحدة القيد المالي."
     },
     {
+      "id": "source-lineage",
+      "stage": "04-invoice-csv",
+      "url": "curriculum/04-invoice-csv/source-lineage.html",
+      "title": "Field Provenance & CSV Line Spans",
+      "objective": "احتفظ باسم المستند ونطاق الأسطر الأصلية لكل سجل مستخرج.",
+      "concept": "Provenance يصف من أين جاءت القيمة وكيف وصلت إلى مرحلة الاستخراج. قد يمتد سجل CSV واحد على عدة أسطر فعلية إذا كانت الخانة مقتبسة، فيختلف رقم السجل المنطقي عن رقم السطر. يتيح line_num في قارئ CSV تحديد آخر سطر استهلكه القارئ.",
+      "use": "عند مراجعة فاتورة واردة من شركة شحن، يحتاج الموظف إلى فتح موضع الخطأ في الملف بدل البحث عنه من وصف مختصر. احتفظ بنطاق السطرين الأول والأخير لكل سجل، وباسم الملف مع هوية النسخة عند حفظ استخراج دائم.",
+      "practice": "اقرأ الرأس أولاً وتحقق من أسماء الحقول. قبل كل next احفظ رقم السطر التالي بوصفه بداية مرشحة، ثم خذ نهاية النطاق من القارئ بعد نجاحه. في هذا العقد تظل أسطر السجل الفارغة مرفوضة. حافظ على النص المصدر لإتاحة المراجعة.",
+      "reference": "https://docs.python.org/3/library/csv.html",
+      "command": "python3 example.py",
+      "output": "A-1 2-3",
+      "code": "import csv\nfrom io import StringIO\n\ndef sourced_rows(text: str, filename: str):\n    reader = csv.reader(StringIO(text, newline=\"\"), strict=True)\n    if next(reader, None) != [\"invoice\", \"description\"]:\n        raise ValueError(\"Invalid invoice header\")\n    while True:\n        start = reader.line_num + 1\n        row = next(reader, None)\n        if row is None:\n            return\n        if len(row) != 2 or not row[0]:\n            raise ValueError(f\"{filename}:{start}: invalid invoice row\")\n        end = reader.line_num\n        yield {\n            \"invoice\": row[0], \"description\": row[1],\n            \"source\": {\"file\": filename, \"start_line\": start, \"end_line\": end},\n        }\n\nif __name__ == \"__main__\":\n    text = 'invoice,description\\nA-1,\"Parts\\nand labour\"\\nA-2,Delivery\\n'\n    first, second = sourced_rows(text, \"export.csv\")\n    assert second[\"source\"][\"start_line\"] == 4\n    source = first[\"source\"]\n    print(first[\"invoice\"], f\"{source['start_line']}-{source['end_line']}\")\n",
+      "example": "examples/source-lineage/example.py",
+      "prerequisites": [
+        "invoice-csv"
+      ],
+      "exercises": [
+        {
+          "id": "source-lineage-1",
+          "prompt": "اقرأ ملفاً فيه الرأس وسجل واحد. تحقق من أن نطاقه 2–2."
+        },
+        {
+          "id": "source-lineage-2",
+          "prompt": "أضف سطراً داخل وصف مقتبس وتأكد من انتقال نهاية النطاق إلى 4."
+        },
+        {
+          "id": "source-lineage-3",
+          "prompt": "أرسل صفاً بعد الوصف متعدد الأسطر بلا معرف، وتأكد من ذكر موقع الصف المعيب في الرسالة."
+        }
+      ],
+      "mistake": "إذا طابق تقرير الخطأ عدد الصفوف لكنه لم يدل على السطر الصحيح، افحص وجود وصف مقتبس متعدد الأسطر. استخدم line_num قبل القراءة وبعدها بدلاً من enumerate على السجلات.",
+      "comparison": "تقسيم كل سطر بالفاصلة يعطّل الحقول المقتبسة. csv.reader يقرأ السجل كاملاً. حفظ نطاقه يضيف أثراً قابلاً للتدقيق عبر بقية مراحل المعالجة.",
+      "solutions": [
+        "استعمل invoice,description ثم A-1,Parts كسطر ثانٍ، وأكّد start_line وend_line يساويان 2.",
+        "اجعل الوصف المقتبس يبدأ في السطر 2 ويستمر في السطرين 3 و4. أكّد أن البداية 2 والنهاية 4.",
+        "أضف سطر ,Delivery بعد صف يمتد من 2 إلى 3. حوّل المولد إلى list داخل اختبار يتوقع وجود :4: في ValueError."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يمثل line_num بعد قراءة وصف يمتد على ثلاثة أسطر؟",
+          "good": "رقم آخر سطر فعلي مستهلك",
+          "wrong": [
+            "رقم سجل الفاتورة فقط",
+            "طول الوصف بالمحارف"
+          ],
+          "explanation": "القارئ يجمع الأسطر المقتبسة في سجل واحد بينما يعد الأسطر الفعلية، وليس طول الحقل أو ترتيبه المنطقي."
+        },
+        {
+          "label": "هل يحل تقسيم النص على السطر مشكلة CSV المقتبس؟",
+          "good": "نحتاج قارئ CSV يفهم حدود الاقتباس",
+          "wrong": [
+            "يكفي تقسيم النص على السطر فقط",
+            "تكفي إزالة علامات الاقتباس قبل التحليل"
+          ],
+          "explanation": "الفواصل والأسطر داخل الاقتباس قد تنتمي إلى قيمة الحقل. إزالتها أو فصلها يغير محتوى المصدر."
+        },
+        {
+          "label": "أين تحفظ نطاق المصدر عند نقل السجل؟",
+          "good": "ضمن بيانات الإسناد التابعة للسجل",
+          "wrong": [
+            "في اسم العملة",
+            "داخل الإجمالي المالي"
+          ],
+          "explanation": "يمثل النطاق أصل السجل ولا يغير الحقول المحاسبية. الاحتفاظ به بجانب القيمة يسهل عرض المراجعة."
+        }
+      ],
+      "solution": "افصل فحص المصدر عن فحص القيم، واختبر نطاق السطر المتوقع في كل حالة.",
+      "question": "لماذا تستعمل line_num بدلاً من رقم السجل؟",
+      "answer": "قد يستخدم السجل المنطقي أكثر من سطر مادي، وline_num يقيس الأسطر التي قرأها المحلّل فعلاً."
+    },
+    {
+      "id": "invoice-totals",
+      "stage": "04-invoice-csv",
+      "url": "curriculum/04-invoice-csv/invoice-totals.html",
+      "title": "Invoice Totals Reconciliation",
+      "objective": "طابق المجموع المعلن مع الصافي والضريبة بوحدة نقدية وسياسة تقريب صريحتين.",
+      "concept": "Reconciliation مقارنة الحقول المستخرجة مع علاقات يمكن التحقق منها داخل المستند. يتيح Decimal تمثيل الكسور العشرية دون التقريب الثنائي المعتاد في float. يجب توثيق موضع التقريب وقاعدته قبل اتخاذ قرار على الحساب. المختبر هنا يطابق مجموع الصافي والضريبة المحددين في المستند، وقد سبق تقريبهما إلى سنتات.",
+      "use": "إذا أعاد مستخرج الحقول 100.00 صافياً و19.00 ضريبة و199.00 إجمالياً، يعرف تطبيق الاستلام أن الملف يحتاج مراجعة. تحفظ المراجعة القيم الأصلية أو مواضعها، وتعرض الفرق بالمبلغ المتوقع دون إعادة كتابة الملف.",
+      "practice": "حدّد أن تنسيق الحقول بعد التطبيع يتكون من رقم عشري مع نقطتين من الدقة على الأكثر، وأن العملة مشتركة بين المقادير. ارفض الأرقام غير المنتهية أو القيم خارج عقد الدقة. العينة لا تفترض معدل ضريبة، واختبارها المالي يتعلق بجمع المبالغ المقروءة فقط.",
+      "reference": "https://docs.python.org/3/library/decimal.html",
+      "command": "python3 example.py",
+      "output": "119.00",
+      "code": "from decimal import Decimal\nimport re\n\ndef amount(text: str) -> Decimal:\n    if re.fullmatch(r\"[0-9]{1,12}(?:\\.[0-9]{1,2})?\", text) is None:\n        raise ValueError(\"Invalid currency amount\")\n    return Decimal(text)\n\ndef verify_total(net: str, tax: str, gross: str) -> Decimal:\n    expected = amount(net) + amount(tax)\n    if expected != amount(gross):\n        raise ValueError(f\"Gross amount differs from expected {expected:.2f}\")\n    return expected\n\nif __name__ == \"__main__\":\n    expected = verify_total(\"100\", \"19.00\", \"119.00\")\n    assert verify_total(\"0.10\", \"0.20\", \"0.30\") == Decimal(\"0.30\")\n    try:\n        verify_total(\"12.50\", \"2.38\", \"14.78\")\n    except ValueError:\n        pass\n    else:\n        raise AssertionError(\"Mismatched gross amount accepted\")\n    print(f\"{expected:.2f}\")\n",
+      "example": "examples/invoice-totals/example.py",
+      "prerequisites": [
+        "source-lineage"
+      ],
+      "exercises": [
+        {
+          "id": "invoice-totals-1",
+          "prompt": "تحقق من أن 100.00 زائد 19.00 يساوي 119.00."
+        },
+        {
+          "id": "invoice-totals-2",
+          "prompt": "بدّل الإجمالي إلى 118.99 وتحقق من طلب المراجعة."
+        },
+        {
+          "id": "invoice-totals-3",
+          "prompt": "اختبر NaN وقيمة مثل 0.001 وقيمة عادية 0.30، وأكّد رفض أول حالتين وقبول الأخيرة في parser."
+        }
+      ],
+      "mistake": "ظهور فشل بفارق صغير عند مقارنة 0.1 و0.2 غالباً يشير إلى استعمال أعداد ثنائية. افحص النوع عند قراءة الحقل، واجعل التحويل من نص ثابت إلى Decimal مباشرة.",
+      "comparison": "float مناسب لقياسات تقريبية. Decimal مع عقد دقة معلن يطابق مبالغ الفواتير. بعد فشل المطابقة احفظ القيم واتجه إلى المراجعة بدلاً من تصحيح الإجمالي بصمت.",
+      "solutions": [
+        "استعمل assert verify_total(\"100.00\",\"19.00\",\"119.00\") == Decimal(\"119.00\").",
+        "استعمل verify_total(\"100.00\",\"19.00\",\"118.99\") داخل اختبار يتوقع ValueError ورسالة تتضمن 119.00.",
+        "مرّر NaN و0.001 إلى amount وتوقع ValueError لكل منهما، ثم اختبر amount(\"0.30\") == Decimal(\"0.30\")."
+      ],
+      "quiz": [
+        {
+          "label": "أي مبلغ يقبل صيغة parser في المختبر؟",
+          "good": "19.50",
+          "wrong": [
+            "NaN",
+            "19.501"
+          ],
+          "explanation": "القاعدة تقبل كسراً عشرياً ذا منزلتين على الأكثر. NaN لا يمثل مبلغاً صالحاً، والمدخل الأخير يتجاوز الدقة."
+        },
+        {
+          "label": "ما القرار عند 100.00 و19.00 و118.99؟",
+          "good": "نتيجة تحتاج مراجعة",
+          "wrong": [
+            "قبول الإجمالي دائماً",
+            "استنتاج أن معدل الضريبة 18.99 بالمئة"
+          ],
+          "explanation": "المطابقة المباشرة تعطي 119.00. المختبر لا يتجاوز الفارق ولا يستنتج معدل الضريبة."
+        },
+        {
+          "label": "لماذا لا تستخدم تقريباً إضافياً في verify_total؟",
+          "good": "الصافي والضريبة في العقد مقربان مسبقاً إلى سنتات",
+          "wrong": [
+            "لأن Decimal لا يدعم التقريب",
+            "لأن المطابقة تعمل على رموز النص"
+          ],
+          "explanation": "تجمع الدالة مبالغ نهائية ذات دقة معلنة. Decimal يستطيع التقريب، لكن مرحلة هذا الفحص لا تعتمد عليه."
+        }
+      ],
+      "solution": "قسّم اختبارات العقد إلى صيغة الرقم وتطابق الإجمالي.",
+      "question": "لماذا لا تستنتج معدل الضريبة من هذا الفحص؟",
+      "answer": "العملية تطابق القيم المعلنة فقط، وقد يحتوي المستند على بنود تخضع لمعدلات متعددة."
+    },
+    {
+      "id": "multilingual-fields",
+      "stage": "04-invoice-csv",
+      "url": "curriculum/04-invoice-csv/multilingual-fields.html",
+      "title": "Multilingual Field Labels & Unicode Digits",
+      "objective": "تعرّف على عناوين الحقول العربية والألمانية مع إبقاء قيم الفاتورة الأصلية قابلة للمراجعة.",
+      "concept": "Unicode Normalization يوحّد تمثيلات نصية قد تبدو نفسها وتختلف في رموزها. يمكن استخدام NFKC وcasefold على اسم الحقل لبناء مفتاح ثابت للبحث. تُحوّل الأرقام العشرية في الحقول المعروفة باستخدام unicodedata.decimal؛ وتختلف معالجة المعرفات والنصوص الحرة عن معالجة المبالغ.",
+      "use": "قد تظهر Kennung تحت مسمى Rechnungsnummer في قالب الفوترة الألماني، أو تحت رقم الفاتورة في قالب عربي آخر. تعيين التسميات إلى مفاتيح داخلية يتيح لك تشغيل نفس خط المعالجة، مع الحفاظ على نص كل حقل وسطره عند عرض المراجعة.",
+      "practice": "افصل اسم الحقل عن قيمته عند أول نقطتين، ثم طبّع الاسم للبحث في قاموس التسميات. طبّع الأرقام في الحقل المخصص للمبلغ بعد نسخ الأصل. يرفض المثال ظهور حقل المبلغ مرتين مع تسميتين مختلفتين كي لا يجري اختيار قيمة خفية.",
+      "reference": "https://docs.python.org/3/library/unicodedata.html",
+      "command": "python3 example.py",
+      "output": "119,00",
+      "code": "import unicodedata\n\nLABELS = {\"bruttobetrag\": \"gross\", \"الإجمالي\": \"gross\"}\n\ndef read_gross(text: str) -> dict:\n    match = None\n    for line, row in enumerate(text.splitlines(), start=1):\n        label, separator, value = row.partition(\":\")\n        normalized = unicodedata.normalize(\"NFKC\", label).strip().casefold()\n        if not separator or LABELS.get(normalized) != \"gross\":\n            continue\n        if match is not None:\n            raise ValueError(\"Ambiguous gross amount\")\n        raw = value.strip()\n        digits = \"\".join(str(unicodedata.decimal(char)) if char.isdecimal() else char for char in raw)\n        match = {\"raw\": raw, \"normalized\": digits.replace(\"٫\", \",\"), \"line\": line}\n    if match is None:\n        raise ValueError(\"Gross amount is missing\")\n    return match\n\nif __name__ == \"__main__\":\n    result = read_gross(\"فاتورة تجريبية\\nالإجمالي: ١١٩٫٠٠\")\n    assert result == {\"raw\": \"١١٩٫٠٠\", \"normalized\": \"119,00\", \"line\": 2}\n    assert read_gross(\"BRUTTOBETRAG: 119,00\")[\"normalized\"] == \"119,00\"\n    print(result[\"normalized\"])\n",
+      "example": "examples/multilingual-fields/example.py",
+      "prerequisites": [
+        "invoice-totals"
+      ],
+      "exercises": [
+        {
+          "id": "multilingual-fields-1",
+          "prompt": "استخرج المبلغ من Bruttobetrag: 119,00."
+        },
+        {
+          "id": "multilingual-fields-2",
+          "prompt": "استعمل الإجمالي: ١١٩٫٠٠ وتحقق من value المطبّعة ومن قيمة raw."
+        },
+        {
+          "id": "multilingual-fields-3",
+          "prompt": "ضع تسميتي الإجمالي وBruttobetrag في مستند واحد وتحقق من رفض التضارب."
+        }
+      ],
+      "mistake": "إذا بقيت تسمية ألمانية بحروف كبيرة دون مطابقة فافحص تطبيع الاسم قبل البحث في القاموس. افحص أيضاً شكل الفاصل وقاعدة التطبيع المعتمدة للمبالغ.",
+      "comparison": "مقارنة الاسم الظاهر حرفياً تتأثر بحالة الأحرف. تطبيع مفاتيح الحقول يزيد ثبات القراءة. حفظ الأصل والسطر، مع رفض التكرار، يجعل قرار القراءة قابلاً للمراجعة.",
+      "solutions": [
+        "استعمل read_gross(\"Bruttobetrag: 119,00\") وأكّد normalized == \"119,00\".",
+        "استعمل read_gross(\"الإجمالي: ١١٩٫٠٠\") وقارن raw بـ \"١١٩٫٠٠\" وnormalized بـ \"119,00\".",
+        "ادمج السطرين في نص واحد وأكّد ظهور Ambiguous gross amount. يمكن للحل الميداني إرفاق موضعي الحقلين بتقرير الرفض."
+      ],
+      "quiz": [
+        {
+          "label": "ما التمثيل الذي يُستخدم في قاموس أسماء الحقول؟",
+          "good": "المفتاح المطبع",
+          "wrong": [
+            "كل نص الفاتورة",
+            "رقم السطر فقط"
+          ],
+          "explanation": "المفتاح المطبع يوحد صيغ التسمية. رقم السطر والنص الكامل يظلان بيانات إسناد أو مدخلات مستقلة."
+        },
+        {
+          "label": "لماذا نرفض الحقل المكرر؟",
+          "good": "قد يخفي اختيار آخر قيمة تضارباً في المستند",
+          "wrong": [
+            "لأن القاموس لا يدعم نصاً عربياً",
+            "لأن المستند لا يستطيع أن يحتوي على أكثر من سطر"
+          ],
+          "explanation": "المسألة تخص تعارض قرار الاستخراج. Python تدعم المفاتيح العربية والمستند قد يتكون من أسطر متعددة."
+        },
+        {
+          "label": "ماذا يمثّل ١١٩٫٠٠ في نتيجة read_gross؟",
+          "good": "القيمة الخام التي تبقى قابلة للمراجعة",
+          "wrong": [
+            "القيمة الرقمية التي تُستخدم للجمع مباشرة",
+            "عدد الأسطر المرفقة بالحقل"
+          ],
+          "explanation": "raw يحتفظ بتهجئة القيمة الأصلية، وnormalized نص تمهيدي للتحليل المالي. رقم السطر يخرج في حقل مستقل."
+        }
+      ],
+      "solution": "أكّد رقم السطر والنص الخام والقيمة الناتجة في اختبارات منفصلة.",
+      "question": "لماذا تحفظ النص الخام بجانب القيمة المطبّعة؟",
+      "answer": "ليستطيع المراجع الرجوع إلى ما ورد فعلاً في المصدر عند وجود خلاف أو فقد تفاصيل في التطبيع."
+    },
+    {
       "id": "vector-baseline",
       "stage": "05-vector-baseline",
       "url": "curriculum/05-vector-baseline/vector-baseline.html",
@@ -1784,7 +1997,7 @@
       "code": "def similarity(left: tuple, right: tuple) -> float:\n    if len(left) != len(right):\n        raise ValueError(\"Vector dimensions differ\")\n    return sum(a * b for a, b in zip(left, right))\n\nvectors = [\n    (\"D-1\", \"other\", (1.0, 0.0)),\n    (\"D-2\", \"office\", (0.8, 0.2)),\n    (\"D-3\", \"office\", (0.3, 0.7)),\n]\nquery = (1.0, 0.0)\nranked = sorted(\n    (row for row in vectors if row[1] == \"office\"),\n    key=lambda row: similarity(row[2], query),\n    reverse=True,\n)\nprint(ranked[0][0])\n",
       "example": "examples/vector-baseline/example.py",
       "prerequisites": [
-        "invoice-csv"
+        "multilingual-fields"
       ],
       "exercises": [
         {
@@ -2104,8 +2317,31 @@
           "command": "python3 projects/document-hub/classify.py datasets/documents/policy.txt"
         },
         {
-          "lesson": "invoice-csv",
-          "task": "استخرج حقول الفاتورة مع هوية الملف والصف. سجّل رفض الحقول غير الصالحة للمراجعة."
+          "lesson": "multilingual-fields",
+          "task": "استخرج حقولاً من فاتورتين اصطناعيتين بالعربية والألمانية. قارن النص الخام والقيم المطبّعة وسطر المصدر. بدّل الإجمالي وتأكد من رفض السجل مع موضع المراجعة.",
+          "files": [
+            {
+              "url": "projects/document-hub/extract.py",
+              "label": "مستخرج حقول الفاتورة"
+            },
+            {
+              "url": "projects/document-hub/test_extract.py",
+              "label": "اختبارات الاستخراج"
+            },
+            {
+              "url": "datasets/invoice-text/invoice-de.txt",
+              "label": "فاتورة ألمانية اصطناعية"
+            },
+            {
+              "url": "datasets/invoice-text/invoice-ar.txt",
+              "label": "فاتورة عربية اصطناعية"
+            },
+            {
+              "url": "projects/document-hub/README.md",
+              "label": "خطوات التشغيل"
+            }
+          ],
+          "command": "python3 projects/document-hub/extract.py datasets/invoice-text/invoice-ar.txt"
         },
         {
           "lesson": "vector-baseline",

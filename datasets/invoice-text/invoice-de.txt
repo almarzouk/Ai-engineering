@@ -1,0 +1,5 @@
+Beispielrechnung
+Rechnungsnummer: DE-001
+Nettobetrag: 100,00 EUR
+Umsatzsteuer: 19,00 EUR
+Bruttobetrag: 119,00 EUR

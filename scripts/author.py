@@ -115,6 +115,18 @@ projects[0]['milestones'][2].update({
     ],
     'command': 'python3 projects/document-hub/classify.py datasets/documents/policy.txt',
 })
+projects[0]['milestones'][3].update({
+    'lesson': 'multilingual-fields',
+    'task': 'استخرج حقولاً من فاتورتين اصطناعيتين بالعربية والألمانية. قارن النص الخام والقيم المطبّعة وسطر المصدر. بدّل الإجمالي وتأكد من رفض السجل مع موضع المراجعة.',
+    'files': [
+        {'url': 'projects/document-hub/extract.py', 'label': 'مستخرج حقول الفاتورة'},
+        {'url': 'projects/document-hub/test_extract.py', 'label': 'اختبارات الاستخراج'},
+        {'url': 'datasets/invoice-text/invoice-de.txt', 'label': 'فاتورة ألمانية اصطناعية'},
+        {'url': 'datasets/invoice-text/invoice-ar.txt', 'label': 'فاتورة عربية اصطناعية'},
+        {'url': 'projects/document-hub/README.md', 'label': 'خطوات التشغيل'},
+    ],
+    'command': 'python3 projects/document-hub/extract.py datasets/invoice-text/invoice-ar.txt',
+})
 projects.append({
     'id': 'business-data-processor', 'title': 'Business Data Processor',
     'url': 'projects/business-data-processor.html',

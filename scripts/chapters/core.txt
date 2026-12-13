@@ -814,6 +814,99 @@ if not cents.is_finite() or cents != cents.to_integral_value():
     raise ValueError("Expected whole cents")
 print(int(cents))
 ---
+04|source-lineage|Document Processing|Field Provenance & CSV Line Spans|احتفظ باسم المستند ونطاق الأسطر الأصلية لكل سجل مستخرج.|https://docs.python.org/3/library/csv.html
+Provenance يصف من أين جاءت القيمة وكيف وصلت إلى مرحلة الاستخراج. قد يمتد سجل CSV واحد على عدة أسطر فعلية إذا كانت الخانة مقتبسة، فيختلف رقم السجل المنطقي عن رقم السطر. يتيح line_num في قارئ CSV تحديد آخر سطر استهلكه القارئ.
+عند مراجعة فاتورة واردة من شركة شحن، يحتاج الموظف إلى فتح موضع الخطأ في الملف بدل البحث عنه من وصف مختصر. احتفظ بنطاق السطرين الأول والأخير لكل سجل، وباسم الملف مع هوية النسخة عند حفظ استخراج دائم.
+اقرأ الرأس أولاً وتحقق من أسماء الحقول. قبل كل next احفظ رقم السطر التالي بوصفه بداية مرشحة، ثم خذ نهاية النطاق من القارئ بعد نجاحه. في هذا العقد تظل أسطر السجل الفارغة مرفوضة. حافظ على النص المصدر لإتاحة المراجعة.
+python3 example.py|A-1 2-3
+import csv
+from io import StringIO
+
+def sourced_rows(text: str, filename: str):
+    reader = csv.reader(StringIO(text, newline=""), strict=True)
+    if next(reader, None) != ["invoice", "description"]:
+        raise ValueError("Invalid invoice header")
+    while True:
+        start = reader.line_num + 1
+        row = next(reader, None)
+        if row is None:
+            return
+        if len(row) != 2 or not row[0]:
+            raise ValueError(f"{filename}:{start}: invalid invoice row")
+        end = reader.line_num
+        yield {
+            "invoice": row[0], "description": row[1],
+            "source": {"file": filename, "start_line": start, "end_line": end},
+        }
+
+if __name__ == "__main__":
+    text = 'invoice,description\nA-1,"Parts\nand labour"\nA-2,Delivery\n'
+    first, second = sourced_rows(text, "export.csv")
+    assert second["source"]["start_line"] == 4
+    source = first["source"]
+    print(first["invoice"], f"{source['start_line']}-{source['end_line']}")
+---
+04|invoice-totals|Document Processing|Invoice Totals Reconciliation|طابق المجموع المعلن مع الصافي والضريبة بوحدة نقدية وسياسة تقريب صريحتين.|https://docs.python.org/3/library/decimal.html
+Reconciliation مقارنة الحقول المستخرجة مع علاقات يمكن التحقق منها داخل المستند. يتيح Decimal تمثيل الكسور العشرية دون التقريب الثنائي المعتاد في float. يجب توثيق موضع التقريب وقاعدته قبل اتخاذ قرار على الحساب. المختبر هنا يطابق مجموع الصافي والضريبة المحددين في المستند، وقد سبق تقريبهما إلى سنتات.
+إذا أعاد مستخرج الحقول 100.00 صافياً و19.00 ضريبة و199.00 إجمالياً، يعرف تطبيق الاستلام أن الملف يحتاج مراجعة. تحفظ المراجعة القيم الأصلية أو مواضعها، وتعرض الفرق بالمبلغ المتوقع دون إعادة كتابة الملف.
+حدّد أن تنسيق الحقول بعد التطبيع يتكون من رقم عشري مع نقطتين من الدقة على الأكثر، وأن العملة مشتركة بين المقادير. ارفض الأرقام غير المنتهية أو القيم خارج عقد الدقة. العينة لا تفترض معدل ضريبة، واختبارها المالي يتعلق بجمع المبالغ المقروءة فقط.
+python3 example.py|119.00
+from decimal import Decimal
+import re
+
+def amount(text: str) -> Decimal:
+    if re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,2})?", text) is None:
+        raise ValueError("Invalid currency amount")
+    return Decimal(text)
+
+def verify_total(net: str, tax: str, gross: str) -> Decimal:
+    expected = amount(net) + amount(tax)
+    if expected != amount(gross):
+        raise ValueError(f"Gross amount differs from expected {expected:.2f}")
+    return expected
+
+if __name__ == "__main__":
+    expected = verify_total("100", "19.00", "119.00")
+    assert verify_total("0.10", "0.20", "0.30") == Decimal("0.30")
+    try:
+        verify_total("12.50", "2.38", "14.78")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Mismatched gross amount accepted")
+    print(f"{expected:.2f}")
+---
+04|multilingual-fields|Document Processing|Multilingual Field Labels & Unicode Digits|تعرّف على عناوين الحقول العربية والألمانية مع إبقاء قيم الفاتورة الأصلية قابلة للمراجعة.|https://docs.python.org/3/library/unicodedata.html
+Unicode Normalization يوحّد تمثيلات نصية قد تبدو نفسها وتختلف في رموزها. يمكن استخدام NFKC وcasefold على اسم الحقل لبناء مفتاح ثابت للبحث. تُحوّل الأرقام العشرية في الحقول المعروفة باستخدام unicodedata.decimal؛ وتختلف معالجة المعرفات والنصوص الحرة عن معالجة المبالغ.
+قد تظهر Kennung تحت مسمى Rechnungsnummer في قالب الفوترة الألماني، أو تحت رقم الفاتورة في قالب عربي آخر. تعيين التسميات إلى مفاتيح داخلية يتيح لك تشغيل نفس خط المعالجة، مع الحفاظ على نص كل حقل وسطره عند عرض المراجعة.
+افصل اسم الحقل عن قيمته عند أول نقطتين، ثم طبّع الاسم للبحث في قاموس التسميات. طبّع الأرقام في الحقل المخصص للمبلغ بعد نسخ الأصل. يرفض المثال ظهور حقل المبلغ مرتين مع تسميتين مختلفتين كي لا يجري اختيار قيمة خفية.
+python3 example.py|119,00
+import unicodedata
+
+LABELS = {"bruttobetrag": "gross", "الإجمالي": "gross"}
+
+def read_gross(text: str) -> dict:
+    match = None
+    for line, row in enumerate(text.splitlines(), start=1):
+        label, separator, value = row.partition(":")
+        normalized = unicodedata.normalize("NFKC", label).strip().casefold()
+        if not separator or LABELS.get(normalized) != "gross":
+            continue
+        if match is not None:
+            raise ValueError("Ambiguous gross amount")
+        raw = value.strip()
+        digits = "".join(str(unicodedata.decimal(char)) if char.isdecimal() else char for char in raw)
+        match = {"raw": raw, "normalized": digits.replace("٫", ","), "line": line}
+    if match is None:
+        raise ValueError("Gross amount is missing")
+    return match
+
+if __name__ == "__main__":
+    result = read_gross("فاتورة تجريبية\nالإجمالي: ١١٩٫٠٠")
+    assert result == {"raw": "١١٩٫٠٠", "normalized": "119,00", "line": 2}
+    assert read_gross("BRUTTOBETRAG: 119,00")["normalized"] == "119,00"
+    print(result["normalized"])
+---
 05|vector-baseline|Embeddings & Vector Databases|Vector Search Baseline|رتّب مرشحين ثم اختبر أثر عزل بيانات كل عميل.|https://github.com/pgvector/pgvector
 Embedding قائمة أرقام يصدرها نموذج مدرّب حين يمثل نصاً. ترتيب المرشحين يعتمد على توافق تمثيل السؤال والمستند ومقياس القرب. الفهرس التقريبي يختصر وقت البحث على حساب احتمال تفويت بعض النتائج.
 في دليل سياسات مشترك قد تكون سياسة شركة أخرى أقرب إلى صياغة السؤال من سياسة العميل الحالي. طبّق حدود الوصول كجزء من الاسترجاع، واختبر غياب المرشح غير المصرح به من مجموعة النتائج.
