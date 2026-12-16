@@ -1,0 +1,48 @@
+=== meta
+id: tenancy
+title: Tenant-Scoped Repositories
+objective: اختبر عزل السجلات حتى عند تطابق معرف المستند بين عميلين.
+reference: https://docs.python.org/3/tutorial/datastructures.html
+
+=== concept
+Tenant نطاق عميل داخل خدمة مشتركة. قد يشترك العملاء في جداول وخوادم التنفيذ بينما تبقى صلاحياتهم وبياناتهم منفصلة. يتبع معرف النطاق جميع الطبقات التي تقرأ أو تحفظ أو تخزن نتيجة مؤقتة.
+
+=== use
+إذا احتفظ مزود SaaS بعرض أسعار لكل شركة، فمفتاح مخبأ يعتمد على رقم العرض فقط يعرض بيانات خاطئة عند تطابق الرقم. أضف هوية العميل الموثقة إلى عملية القراءة والمفتاح.
+
+=== code
+from __future__ import annotations
+
+documents = {
+    ("office", "D-1"): "Office terms",
+    ("warehouse", "D-1"): "Warehouse terms",
+}
+
+def read_document(tenant: str, document_id: str) -> str | None:
+    return documents.get((tenant, document_id))
+
+assert read_document("unknown", "D-1") is None
+print(read_document("office", "D-1"))
+
+=== output
+Office terms
+
+=== practice
+يستعمل المثال مفتاحاً مركباً في قاموس. في PostgreSQL ضع النطاق ضمن القيود والاستعلامات، واختبر كل طريق قراءة بما فيها الخلفية والمرفقات. استخرج النطاق من جلسة موثقة.
+
+=== exercise
+اقرأ D-1 لصالح warehouse.
+
+=== exercise
+أكد أن العميل unknown لا يستطيع قراءة D-1.
+
+=== exercise
+أضف مخبأ محلياً واختبر قراءتين متتاليتين بعميلين مختلفين.
+
+=== interview
+لماذا يجب أن يصل tenant إلى طبقة التخزين المؤقت؟
+--- answer
+لأن نتائج القراءة تملك نطاق صلاحية، والمفتاح المشترك بين العملاء يهدم حدود الوصول.
+
+=== hint
+اجعل مفتاح cache على صورة (tenant, document_id) واختبر اختلاف النص في القراءتين حتى عندما يتطابق المعرف.

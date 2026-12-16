@@ -1,0 +1,177 @@
+=== meta
+id: php-structured-output
+title: Validating Structured Output in PHP
+objective: حوّل رد النموذج JSON إلى كائن readonly عبر دالة مصنع ترفض المفاتيح الناقصة والزائدة والأنواع الخاطئة والقيم خارج enum.
+reference: https://developers.openai.com/api/docs/guides/structured-outputs
+minutes: 30
+language: php
+live_command: php example.php --live
+live_env: LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+
+=== concept
+النموذج يعيد نصاً. حتى عندما تطلب JSON يبقى الرد نصاً يجب فك ترميزه، ثم التحقق من أن كل مفتاح موجود بنوعه الصحيح. في PHP لا يتحقق أحد من ذلك نيابة عنك: `json_decode` يعيد مصفوفة بأي شكل، والمصفوفة تمر في الكود حتى أول سطر يفترض شكلاً آخر.
+
+الحل كائن نقل بيانات DTO من نوع `readonly class`، له دالة مصنع ثابتة `fromJson`. المصنع هو البوابة الوحيدة: يرفض المفتاح الناقص والمفتاح الزائد، ويتحقق من نوع كل قيمة، ويحوّل الفئة إلى backed enum بـ `tryFrom`. ما يخرج من المصنع كائن صالح لا يتغير بعد إنشائه، وكل فشل يرمي استثناء واحداً برسالة تذكر السبب.
+
+لتقليل الرفض اطلب من المزوّد Structured Outputs: أرسل `response_format` من نوع `json_schema` ومعه المخطط و`strict`. المزوّد الذي يدعمه يقيّد الرد المكتمل بالمخطط. هذا يضمن الشكل فقط. الرد المقطوع عند حد الرموز، أو الرفض في الحقل `refusal`، أو مزوّد لا يدعم الميزة، كلها تصل إلى كودك. والقيمة الصحيحة النوع قد تكون خاطئة المعنى. لذلك يبقى المصنع حتى مع المخطط.
+
+=== use
+نموذج يفرز تذاكر الدعم إلى `billing` و`shipping` و`other`، ويحدد هل التذكرة عاجلة. الكود بعده يوجّه التذكرة إلى طابور القسم. لو مرّت القيمة `"yes"` بدل `true` فإن `if ($data['urgent'])` يعاملها عاجلة بالصدفة، والقيمة `"no"` كذلك. ولو مرّت فئة `refund` غير معروفة لضاعت التذكرة بين الطوابير. المصنع يرد هذه الحالات عند الحدود، قبل أن تصل إلى قاعدة البيانات.
+
+=== code
+<?php
+
+declare(strict_types=1);
+
+enum Category: string
+{
+    case Billing = 'billing';
+    case Shipping = 'shipping';
+    case Other = 'other';
+}
+
+final class InvalidOutput extends RuntimeException {}
+
+final readonly class TicketTriage
+{
+    private const TYPES = ['category' => 'string', 'urgent' => 'bool', 'summary' => 'string'];
+    public function __construct(public Category $category, public bool $urgent, public string $summary) {}
+
+    public static function schema(): array
+    {
+        return ['type' => 'object', 'required' => array_keys(self::TYPES), 'additionalProperties' => false,
+            'properties' => ['category' => ['type' => 'string', 'enum' => array_column(Category::cases(), 'value')],
+                'urgent' => ['type' => 'boolean'], 'summary' => ['type' => 'string']]];
+    }
+
+    public static function fromJson(string $json): self
+    {
+        $data = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+        if (!is_array($data) || array_is_list($data)) {
+            throw new InvalidOutput('expected a JSON object');
+        }
+        if ($missing = array_diff_key(self::TYPES, $data)) {
+            throw new InvalidOutput('missing keys: ' . implode(', ', array_keys($missing)));
+        }
+        if ($extra = array_diff_key($data, self::TYPES)) {
+            throw new InvalidOutput('unexpected keys: ' . implode(', ', array_keys($extra)));
+        }
+        foreach (self::TYPES as $key => $type) {
+            if (get_debug_type($data[$key]) !== $type) {
+                throw new InvalidOutput("{$key} must be {$type}, got " . get_debug_type($data[$key]));
+            }
+        }
+        $category = Category::tryFrom($data['category']) ?? throw new InvalidOutput("unknown category: {$data['category']}");
+        return new self($category, $data['urgent'], $data['summary']);
+    }
+}
+
+// Recorded message contents from the model, before any parsing.
+const RECORDED = [
+    'valid' => '{"category": "billing", "urgent": true, "summary": "Charged twice for invoice A-17"}',
+    'wrong type' => '{"category": "billing", "urgent": "yes", "summary": "Charged twice"}',
+    'extra key' => '{"category": "shipping", "urgent": false, "summary": "Late parcel", "priority": 2}',
+];
+
+function askModel(string $message): string
+{
+    $format = ['type' => 'json_schema', 'json_schema' => ['name' => 'ticket_triage', 'strict' => true, 'schema' => TicketTriage::schema()]];
+    $body = ['model' => getenv('LLM_MODEL'), 'response_format' => $format, 'messages' => [
+        ['role' => 'system', 'content' => 'Triage the customer message. Reply with JSON only.'], ['role' => 'user', 'content' => $message]]];
+    $curl = curl_init(rtrim((string) getenv('LLM_BASE_URL'), '/') . '/chat/completions');
+    curl_setopt_array($curl, [CURLOPT_POSTFIELDS => json_encode($body, JSON_THROW_ON_ERROR), CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . getenv('LLM_API_KEY'), 'Content-Type: application/json'],
+        CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 60]);
+    $raw = curl_exec($curl);
+    if ($raw === false || curl_getinfo($curl, CURLINFO_RESPONSE_CODE) !== 200) {
+        fwrite(STDERR, 'Request failed: ' . ($raw === false ? curl_error($curl) : trim(substr($raw, 0, 300))) . PHP_EOL);
+        exit(1);
+    }
+    return json_decode($raw, true, flags: JSON_THROW_ON_ERROR)['choices'][0]['message']['content'];
+}
+
+$outputs = in_array('--live', $argv, true) ? ['live' => askModel('I was charged twice for invoice A-17. Fix it today.')] : RECORDED;
+foreach ($outputs as $label => $content) {
+    try {
+        $triage = TicketTriage::fromJson($content);
+        echo "{$label}: {$triage->category->value}, urgent=" . var_export($triage->urgent, true) . ", {$triage->summary}", PHP_EOL;
+    } catch (InvalidOutput | JsonException $error) {
+        echo "{$label}: rejected ({$error->getMessage()})", PHP_EOL;
+    }
+}
+
+=== output
+valid: billing, urgent=true, Charged twice for invoice A-17
+wrong type: rejected (urgent must be bool, got string)
+extra key: rejected (unexpected keys: priority)
+
+=== walkthrough
+- `Category` backed enum قيمه نصية. `Category::tryFrom` تعيد `null` للقيمة المجهولة بدل رمي خطأ، فيحوّلها `?? throw` إلى `InvalidOutput` برسالة تذكر القيمة.
+- `TicketTriage` صنف `final readonly`: خصائصه تُضبط مرة واحدة في المُنشئ ولا تتغير. أنواع الخصائص `Category` و`bool` و`string` هي العقد الذي يعتمد عليه بقية الكود.
+- `TYPES` مصدر واحد للمفاتيح وأنواعها. `array_diff_key` تحسب الناقص والزائد، و`get_debug_type` تعيد اسم النوع الفعلي مثل `bool` و`string` و`int` و`null`، فتصير رسالة الخطأ دقيقة.
+- `schema()` تبني مخطط JSON من الأصناف نفسها: `required` من `TYPES`، وقيم `enum` من `Category::cases()`. أضف فئة إلى enum فيتحدث المخطط المرسل وحده.
+- `askModel` ترسل `response_format` بالنوع `json_schema` مع `strict` و`additionalProperties: false`. الوضعان يمرّان بـ `fromJson` نفسها، والحلقة تلتقط `InvalidOutput` و`JsonException` معاً لأن النص التالف رفض أيضاً.
+
+=== practice
+اجعل كل رد من النموذج يمر بمصنع واحد قبل أي استعمال، ولا تمرّر المصفوفة الخام بين الدوال. ارفض المفاتيح الزائدة، فهي علامة على أن النموذج لم يتبع العقد. ابنِ المخطط من الأصناف نفسها حتى لا يختلف ما تطلبه عما تقبله. سجّل النص الخام لكل رد مرفوض مع رسالة الاستثناء، ثم قرر: إعادة المحاولة مرة واحدة، أو إحالة إلى مراجعة بشرية.
+
+=== mistake
+عَرَض شائع: يعمل الكود في التطوير ثم يظهر `TypeError` داخل المُنشئ في الإنتاج. السبب أن القيمة مُررت إلى `new TicketTriage(...)` دون فحص نوعها، و`strict_types` جعل PHP ترفضها في مكان بعيد عن مصدرها. والأسوأ أن الملف دون `strict_types` يحوّل `"1"` إلى `true` بصمت. للتحقق ابحث عن أي `new TicketTriage` خارج `fromJson`، وشغّل المثال على رد مسجَّل فيه قيمة خاطئة النوع.
+
+=== comparison
+الأسلوب الهش يقرأ `$data['category'] ?? 'other'` في كل مكان يحتاجه، فيتحول الخطأ إلى قيمة افتراضية صامتة، وتتكرر الفحوص في أماكن كثيرة. الأسلوب المعروض يفحص مرة واحدة عند الحدود، ويرفض بصوت عالٍ، ويعطي بقية الكود كائناً بأنواع مضمونة يفهمها المحرر وأدوات التحليل.
+
+=== bridge
+في المرحلة التالية يأخذ `Validator::make($data, ['category' => ['required', Rule::enum(Category::class)], 'urgent' => ['required', 'boolean']])` مكان أغلب هذه الفحوص. انتبه إلى أن القاعدة `boolean` تقبل `1` و`"0"`، وأن Validator لا يرفض المفاتيح الزائدة، و`validated()` يسقطها بصمت. المصنع اليدوي يريك أن صرامة النوع قرار تكتبه أنت.
+
+=== exercise
+أضف إلى `RECORDED` رداً رابعاً بعنوان `unknown category` فئته `refund`. ما سطر الخرج الجديد؟
+--- solution
+أضف `'unknown category' => '{"category": "refund", "urgent": true, "summary": "Wants money back"}'`. السطر الجديد `unknown category: rejected (unknown category: refund)`. فحص الأنواع ينجح لأن `refund` نص، ثم يفشل `Category::tryFrom`. المخطط مع `strict` يمنع هذه القيمة عند مزوّد يدعمه، والمصنع يمنعها عند كل مزوّد.
+
+=== exercise
+أضف إلى `Category` الحالة `case Returns = 'returns';` ثم اطبع قيم `enum` في المخطط بـ `json_encode(TicketTriage::schema()['properties']['category']['enum'])`.
+--- solution
+الخرج `["billing","shipping","other","returns"]`. لم تعدّل `schema()` لأنها تقرأ `array_column(Category::cases(), 'value')`. لو كتبت القائمة يدوياً في المخطط لقبل المصنع `returns` ورفضها المزوّد، أو العكس.
+
+=== exercise
+ارفض الملخص الفارغ: أضف فحصاً يرمي `InvalidOutput('summary is empty')` عندما يكون `summary` فراغاً بعد `trim`. اختبره بتغيير ملخص الرد الصالح إلى `" "`.
+--- solution
+قبل سطر `$category` أضف `if (trim($data['summary']) === '') { throw new InvalidOutput('summary is empty'); }`. السطر الأول يصبح `valid: rejected (summary is empty)`. المخطط يضمن أن `summary` نص، ولا يضمن أن فيه معنى، فهذا فحص قيمة لا فحص شكل.
+
+=== quiz
+q: أرسلت `response_format` من نوع `json_schema` مع `strict`. لماذا تبقي المصنع؟
+correct: لأن المخطط يضمن شكل الرد المكتمل فقط، والرد المقطوع والرفض والقيم الخاطئة المعنى تصل مع ذلك
+wrong: لأن المزوّد يتجاهل `strict` في كل الحالات
+wrong: لأن `json_decode` لا يقرأ ردود Structured Outputs
+why: Structured Outputs يقيّد الرد المكتمل بالمخطط. لا يمنع التوقف عند حد الرموز ولا الرفض ولا قيمة نوعها صحيح ومعناها خاطئ، وبعض المزوّدين لا يدعمونه أصلاً. الرد يبقى JSON عادياً يُفك بـ `json_decode`.
+
+=== quiz
+q: لماذا يستعمل المصنع `Category::tryFrom` بدل `Category::from`؟
+correct: ليحوّل القيمة المجهولة إلى `InvalidOutput` برسالة واضحة بدل `ValueError` عام
+wrong: لأن `from` لا تعمل مع enum نصي
+wrong: لأن `tryFrom` تقبل القيم القريبة مثل `Billing`
+why: `from` ترمي `ValueError` للقيمة المجهولة، وهو خطأ لا يميّزه الكود عن أخطاء أخرى. `tryFrom` تعيد `null` فيختار المصنع الاستثناء والرسالة. المقارنة حرفية في الاثنتين، فـ `Billing` مرفوضة.
+
+=== quiz
+q: ما فائدة رفض المفتاح الزائد `priority` وهو لا يضر الكائن؟
+correct: يكشف أن النموذج خرج عن العقد، فلا يُعتمد على بقية الرد بصمت
+wrong: يقلل عدد الرموز في الطلب التالي
+wrong: يمنع PHP من رمي خطأ عند إنشاء الكائن
+why: المفتاح الزائد يعني غالباً أن التعليمات أو المخطط لم يُتبعا، وقد يكون مكانه حقل ناقص أُعيدت تسميته. تجاهله يخفي هذا. الرموز والمُنشئ لا علاقة لهما بالفحص.
+
+=== interview
+كيف تتعامل مع مخرجات منظمة من نموذج لغوي في تطبيق PHP؟
+--- answer
+أطلب من المزوّد Structured Outputs بمخطط مبني من أنواع الكود نفسها حتى يقل الرفض. ثم أمرّر النص إلى مصنع واحد ينشئ DTO من نوع `readonly`، يفك الترميز مع `JSON_THROW_ON_ERROR` ويرفض المفتاح الناقص والزائد والنوع الخاطئ والقيمة خارج enum. كل رفض يُسجَّل مع النص الخام، ثم يُعاد الطلب مرة واحدة أو يُحال إلى مراجعة. بقية التطبيق لا ترى إلا كائنات صالحة.
+
+=== terms
+DTO | كائن نقل بيانات: صنف بخصائص محددة الأنواع ينقل البيانات بين أجزاء النظام دون منطق أعمال.
+readonly class | صنف كل خصائصه للقراءة فقط بعد المُنشئ، متاح منذ PHP 8.2.
+Backed enum | تعداد في PHP لكل حالة فيه قيمة نصية أو رقمية، يُنشأ من القيمة بـ `from` أو `tryFrom`.
+Structured Outputs | ميزة مزوّد تقيّد الرد المكتمل بمخطط JSON يُرسل في `response_format`.
+
+=== takeaways
+- رد النموذج نص يمر بمصنع واحد قبل أن يصبح كائناً في تطبيقك.
+- ارفض الناقص والزائد والنوع الخاطئ والقيمة المجهولة برسالة تذكر السبب.
+- المخطط يقلل الأخطاء ولا يلغي التحقق، فابنِه من الأصناف نفسها.

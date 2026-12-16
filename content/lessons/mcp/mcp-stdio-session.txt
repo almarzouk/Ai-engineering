@@ -1,0 +1,105 @@
+=== meta
+id: mcp-stdio-session
+title: MCP stdio Initialization and Tool Discovery
+objective: افتح جلسة MCP مع خادم محلي، واكتشف عقد الأداة قبل أول استدعاء.
+reference: https://modelcontextprotocol.io/specification/latest/basic/lifecycle
+
+=== concept
+تعمل جلسة MCP فوق ناقل مثل stdio في عملية محلية. عند التهيئة يتبادل العميل والخادم معلومات الإصدار والقدرات قبل استدعاء الوظائف. يستعمل العميل بعدها أدوات البروتوكول لاكتشاف ما يعرضه الخادم من وظائف ومخططات إدخال.
+
+=== use
+يمكن لفريق الفواتير تشغيل خادم منفصل يتيح قراءة حالة سجل. يفتح العميل الخادم المعروف من بيئة المشروع ويحدد الأداة من إعلانات الجلسة. بيانات تشخيص العملية تكتب في stderr لأن stdout يحمل رسائل البروتوكول.
+
+=== code
+import asyncio
+from pathlib import Path
+import sys
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from mcp.server.fastmcp import FastMCP
+
+server = FastMCP("invoice-classroom")
+
+@server.tool()
+def status_lookup(event_id: str) -> str:
+    """Return a synthetic invoice status."""
+    return "pending_review" if event_id == "E-1" else "unavailable"
+
+async def discover():
+    params = StdioServerParameters(
+        command=sys.executable, args=[str(Path(__file__).resolve()), "--server"],
+    )
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            tools = (await session.list_tools()).tools
+            assert len(tools) == 1
+            tool = tools[0]
+            print(tool.name, tool.inputSchema["required"][0])
+
+if __name__ == "__main__":
+    if "--server" in sys.argv:
+        server.run(transport="stdio")
+    else:
+        asyncio.run(discover())
+
+=== output
+status_lookup event_id
+
+=== practice
+يشغّل المثال ملفه كخادم فرعي عندما يستقبل --server. استعمل sys.executable لضمان اشتراك العميل والخادم في التبعيات. افتح stdio_client ثم ClientSession، وانتظر initialize قبل list_tools. تدير كتل السياق إغلاق الجلسة والعملية عند الخروج.
+
+=== mistake
+إذا انقطع stdio عند البدء فافحص المفسر الذي يشغّل الخادم وتأكد من أن أي سجلات تشخيصية تصل إلى stderr. نص عادي على stdout قد يفسد رسائل الجلسة.
+
+=== comparison
+إرسال استدعاء باسم مفترض يربط العميل بعقد غير مرئي. التهيئة ثم اكتشاف الأدوات يوضح القدرات. بعد الاكتشاف تحقّق من المدخلات وحدود التشغيل في التطبيق.
+
+=== exercise
+شغّل المثال وتحقق من ظهور status_lookup وevent_id.
+--- solution
+شغّل python3 example.py وتوقع status_lookup event_id دون تشغيل الخادم منفصلاً.
+
+=== exercise
+بعد التهيئة استدع الأداة بوسيط event_id=E-1 واطبع نص النتيجة.
+--- solution
+داخل ClientSession بعد initialize استدع await session.call_tool("status_lookup", {"event_id":"E-1"}) واقرأ text من عنصر المحتوى.
+
+=== exercise
+اختبر طلب أداة غير مسجلة وتحقق من أنه يفشل مع بقاء أسماء الأدوات المكتشفة ثابتة.
+--- solution
+استعمل اسماً غير مسجل، وافحص isError أو الاستثناء وفق عقد SDK. أعد list_tools وتحقق من بقاء القائمة على حالها إذا ظلت الجلسة متصلة.
+
+=== quiz
+q: ما أول خطوة على مستوى الجلسة؟
+correct: التهيئة
+wrong: تشغيل كل الأدوات
+wrong: قراءة ملف عشوائي
+why: التهيئة تتبادل قدرة الطرفين، واستدعاء الأدوات والموارد يأتي بعد فتح الجلسة.
+
+=== quiz
+q: لماذا تستعمل sys.executable؟
+correct: كي تشترك العملية الفرعية مع العميل في بيئة Python نفسها
+wrong: لاستخراج هوية العميل
+wrong: لتحويل الرسائل إلى JSON تلقائياً
+why: مسار المفسر يحدد أين تعمل العملية وتقرأ التبعيات. هوية المستخدم وترميز البروتوكول مسؤوليتان مستقلتان.
+
+=== quiz
+q: أين تكتب سجلات التشخيص للخادم العامل فوق stdio؟
+correct: stderr
+wrong: stdout مع رسائل MCP
+wrong: داخل معاملات الأداة
+why: stdout مخصص للنقل. وضع نص تشخيصي فيه قد يحطم شكل الرسائل.
+
+=== interview
+ما وظيفة initialize في MCP؟
+--- answer
+تبادل المعلومات والقدرات قبل استعمال وظائف الجلسة.
+
+=== hint
+استخدم نفس جلسة الاختبار وتحقق من مخطط المدخلات ونتيجة الاستدعاء.
+
+=== file requirements.txt
+mcp==1.30.0
+cryptography==48.0.1

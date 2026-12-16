@@ -1,0 +1,304 @@
+=== meta
+id: laravel-queued-llm-job
+title: Queued Model Jobs
+objective: انقل استدعاء النموذج من الطلب إلى Job في الطابور له محاولات وانتظار ومهلة وتفرّد، ولا ينشئ رداً ثانياً عند إعادة المحاولة.
+reference: https://laravel.com/docs/13.x/queues
+minutes: 35
+language: php
+runner: laravel
+filename: app/Ai/Support/DraftTicketReply.php
+command: php artisan test --no-ansi --filter=DraftTicketReplyTest
+match: contains
+
+=== concept
+استدعاء النموذج يستغرق ثواني، وقد يفشل بـ `429` أو انقطاع. داخل طلب HTTP ينتظر المستخدم كل ذلك، وإذا فشل الاستدعاء ضاع العمل. في Job داخل الطابور يعود الطلب فوراً، ويعيد العامل worker المحاولة بعد انتظار، ويبقى سجل لما فشل نهائياً. هذه سياسة إعادة المحاولة التي بنيتها في درس A Small LLM Client، لكن Laravel ينفذها لك.
+
+إعدادات الـ Job في توثيق Laravel 13 خصائص PHP attributes من `Illuminate\Queue\Attributes`: `#[Tries(10)]` لعدد المحاولات، و`#[MaxExceptions(3)]` لعدد الاستثناءات المسموح بها، و`#[Backoff([10, 60])]` للانتظار بين المحاولات بالثواني، و`#[Timeout(75)]` لأقصى زمن للمحاولة الواحدة. صيغة الخصائص القديمة `public $tries = 10;` ما زالت تعمل، والإطار يقرأ الخاصية عندما لا يجد الـ attribute.
+
+إعادة المحاولة تعني أن `handle()` قد يعمل أكثر من مرة للعمل نفسه. إذا حفظت المحاولة الأولى الرد ثم فشلت في خطوة بعده، فالمحاولة الثانية ستستدعي النموذج مجدداً وتحفظ رداً ثانياً. الحل مفتاح منع التكرار idempotency key: قيمة ثابتة لكل عمل، يُفحص وجودها قبل الاستدعاء، ويحميها قيد `unique` في الجدول. والتفرّد `ShouldBeUnique` مسألة أخرى: يمنع وضع Job ثانٍ للتذكرة نفسها في الطابور ما دام الأول لم ينتهِ.
+
+=== use
+عند فتح تذكرة دعم يكتب النموذج مسودة رد يراجعها الموظف. إذا ضغط العميل زر الإرسال مرتين، أو أعاد العامل المحاولة بعد انقطاع، فقد تظهر مسودتان وتُدفع تكلفة استدعاءين. وإذا تعطل المزوّد ساعة، فالتذكرة يجب ألا تبقى معلقة بلا علامة، بل تذهب إلى موظف. وعندما ترسل مئات التذاكر في دقيقة واحدة، يجب ألا يتجاوز التطبيق الحد الذي يسمح به المزوّد.
+
+=== code
+<?php
+
+namespace App\Ai\Support;
+
+use App\Ai\Agents\SupportAgent;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Attributes\Backoff;
+use Illuminate\Queue\Attributes\MaxExceptions;
+use Illuminate\Queue\Attributes\Timeout;
+use Illuminate\Queue\Attributes\Tries;
+use Illuminate\Queue\Attributes\UniqueFor;
+use Illuminate\Support\Facades\RateLimiter;
+use Throwable;
+
+#[Tries(10)] // every release by the rate limiter also counts as an attempt
+#[MaxExceptions(3)] // fail after the third exception
+#[Backoff([10, 60])]
+#[Timeout(75)]
+#[UniqueFor(600)]
+class DraftTicketReply implements ShouldBeUnique, ShouldQueue
+{
+    use Queueable;
+
+    public const CALLS_PER_MINUTE = 20; // example value: the provider limit you are allowed to use
+
+    public function __construct(public SupportTicket $ticket) {}
+
+    public function uniqueId(): string
+    {
+        return (string) $this->ticket->id;
+    }
+
+    public function handle(): void
+    {
+        $key = 'draft:'.$this->ticket->id;
+
+        if (TicketReply::where('idempotency_key', $key)->exists()) {
+            $this->ticket->update(['status' => 'draft_ready']); // an earlier attempt saved the draft: do not call the model again
+
+            return;
+        }
+
+        $limiter = 'ai-provider:'.(config('ai-lab.provider') ?? config('ai.default'));
+        if (RateLimiter::tooManyAttempts($limiter, self::CALLS_PER_MINUTE)) {
+            $this->release(RateLimiter::availableIn($limiter));
+
+            return;
+        }
+        RateLimiter::hit($limiter, 60);
+
+        $draft = (new SupportAgent)->prompt(
+            "Draft a reply to this support ticket.\nSubject: {$this->ticket->subject}\n\n{$this->ticket->body}"
+        );
+
+        $this->ticket->replies()->firstOrCreate(
+            ['idempotency_key' => $key],
+            ['source' => 'ai_draft', 'body' => $draft->text],
+        );
+        $this->ticket->update(['status' => 'draft_ready']);
+    }
+
+    public function failed(?Throwable $exception): void
+    {
+        $this->ticket->update(['status' => 'needs_human']);
+    }
+}
+
+=== output
+Tests:    3 passed (6 assertions)
+
+=== walkthrough
+- الـ attributes: حتى 10 محاولات يفشل الـ Job قبلها عند الاستثناء الثالث، وانتظار 10 ثم 60 ثانية بعد كل استثناء، ومهلة 75 ثانية للمحاولة، وقفل تفرّد يسقط بعد 600 ثانية إن لم ينتهِ الـ Job. كل `release()` يُحتسب محاولة كما ينبه التوثيق، ولذلك `Tries` أكبر من `MaxExceptions`. انتبه إلى أن `Timeout` هنا من `Illuminate\Queue\Attributes` لا من `Laravel\Ai\Attributes`. مهلة الـ Job أطول من مهلة HTTP للوكيل (30 ثانية)، وأقصر من `retry_after` في `config/queue.php` كما يشترط التوثيق.
+- `ShouldBeUnique` مع `uniqueId()` يأخذ قفلاً في الـ cache عند الإرسال. الإرسال الثاني للتذكرة نفسها يُتجاهل حتى ينتهي الأول أو تفشل محاولاته كلها.
+- `$key` هو مفتاح منع التكرار. إذا وُجد رد بهذا المفتاح فالعمل تم، فيعيد الـ Job الحالة فقط ولا يستدعي النموذج. `firstOrCreate` مع العمود `idempotency_key` الفريد في الترحيل يمنع الصف الثاني حتى لو تسابقت محاولتان.
+- المحدِّد `RateLimiter` بمفتاح لكل مزوّد يسمح بعشرين استدعاء في الدقيقة، والرقم مثال. عند التجاوز يعيد `release()` الـ Job إلى الطابور بعد الثواني الباقية. هذا يُحتسب محاولة لكنه ليس استثناء، فلا يقترب الـ Job من حد `MaxExceptions`.
+- `failed()` يعمل بعد استنفاد المحاولات على نسخة جديدة من الـ Job، فيعلّم التذكرة `needs_human`. لا تعتمد فيه على قيمة غيّرها `handle()`.
+- الاختبار الأول يستعمل `Queue::fake()` ويثبت أن إرسالين يضعان Job واحداً. الثاني يشغّل `handle()` مرتين على وكيل مزيف له ردان، ويثبت أن الرد الثاني لم يُطلب أصلاً. `withFakeQueueInteractions()` يسجّل `release()` و`fail()` بدل تنفيذهما.
+
+=== practice
+شغّل الطابور محلياً بـ `php artisan queue:work`، فإعداد التطبيق الجديد يستعمل `QUEUE_CONNECTION=database`. ملف `phpunit.xml` يجعله `sync` في الاختبارات، فالـ Job يعمل فوراً داخل الاختبار.
+
+اختر مفتاح منع التكرار من هوية العمل لا من الوقت أو رقم المحاولة: `draft:{ticket_id}` يبقى ثابتاً في كل إعادة. ضع القيد `unique` في قاعدة البيانات أيضاً، فالفحص في الكود وحده لا يمنع سباق عاملين.
+
+المحدِّد في `handle()` لا يحتاج تسجيلاً. البديل الموثّق هو middleware الـ Job باسم `RateLimited('ai-provider')` مع `RateLimiter::for()` في `AppServiceProvider`، وهو أنسب عندما تتشارك Jobs كثيرة الحد نفسه. التفرّد يحتاج cache يدعم الأقفال، والتفرّد والمحدِّد كلاهما يحتاج cache مشتركاً بين كل الخوادم، مثل `redis` أو `database`. إذا كان التأجيل يطول فاستعمل `#[RetryFor(minutes: 30)]` بدل عدد محاولات ثابت.
+
+للوكيل أيضاً `->queue($prompt)->then(...)->catch(...)`، وهو مختصر مفيد. استعمل Job خاصاً عندما تحتاج محاولات وانتظاراً ومنع تكرار و`failed()` تتحكم فيها.
+
+=== mistake
+عَرَض شائع: مسودتان للتذكرة نفسها في الإنتاج، والاختبارات تمر. السبب أن `handle()` يستدعي النموذج قبل أي فحص، والمحاولة الثانية بعد مهلة أو استثناء تكرر العمل. تحقق بالبحث في جدول `failed_jobs` وفي سجلات العامل عن أكثر من محاولة للـ Job نفسه، ثم شغّل `handle()` مرتين في اختبار كما في المثال. عَرَض آخر: الـ Job يُقتل قبل أن ينتهي ثم يعمل مرة ثانية. السبب مهلة أطول من `retry_after`، فيظن الطابور أن العامل مات.
+
+=== comparison
+الأسلوب الهش يستدعي النموذج داخل Controller، أو يضعه في Job بلا محاولات ولا مفتاح، ويحفظ الرد بـ `create()`. ينجح في التجربة، ثم ينتج ردوداً مكررة وتذاكر معلقة عند أول عطل. الأسلوب المعروض يفصل ثلاث حمايات: التفرّد يمنع Job مكرراً في الطابور، والمفتاح الفريد يمنع العمل المكرر عند الإعادة، و`failed()` يضمن أن لا تُنسى تذكرة.
+
+=== exercise
+اكتب اختباراً يستنفد المحدِّد بعشرين `RateLimiter::hit('ai-provider:openai', 60)` ثم يشغّل `handle()`. ماذا يحدث للـ Job، وهل يُستدعى النموذج؟
+--- solution
+المفتاح `ai-provider:openai` لأن `ai-lab.provider` فارغ في الاختبار، فيُستعمل `ai.default`. بعد `$job = (new DraftTicketReply($ticket))->withFakeQueueInteractions(); $job->handle();` ينجح `$job->assertReleased(delay: 60)`، وينجح `SupportAgent::assertNeverPrompted()`. الـ Job عاد إلى الطابور بعد الثواني الباقية دون استثناء، ولم يُدفع ثمن استدعاء.
+
+=== exercise
+استبدل الـ attributes الخمسة بصيغة الخصائص، ثم أثبت أن الطابور يرى القيم نفسها.
+--- solution
+احذف الأسطر الخمسة واكتب داخل الصنف `public $tries = 10;` و`public $maxExceptions = 3;` و`public $backoff = [10, 60];` و`public $timeout = 75;` و`public $uniqueFor = 600;`. للإثبات اجعل `config(['queue.default' => 'database'])` في اختبار، وأرسل الـ Job، ثم فك `DB::table('jobs')->first()->payload`. ستجد `maxTries` بقيمة `10` و`maxExceptions` بقيمة `3` و`backoff` بقيمة `"10,60"` و`timeout` بقيمة `75` في الصيغتين.
+
+=== exercise
+النموذج قد يعيد نصاً فارغاً. اجعل الـ Job يفشل فوراً دون حفظ مسودة فارغة ودون محاولات أخرى، واختبر ذلك.
+--- solution
+بعد الاستدعاء أضف `if (trim($draft->text) === '') { $this->fail(new RuntimeException('The model returned an empty draft.')); return; }`. `fail()` يُنهي الـ Job دون إعادة، ويستدعي العامل الحقيقي `failed()` فتصبح التذكرة `needs_human`. في الاختبار زيّف الوكيل بـ `[' ']`، ثم تحقق بـ `$job->assertFailed()` وأن عدد الردود `0`. مع `withFakeQueueInteractions()` لا يُستدعى `failed()`، فتبقى الحالة `open` داخل الاختبار.
+
+=== quiz
+q: أرسلت `DraftTicketReply` مرتين للتذكرة نفسها خلال ثوانٍ. ما الذي يمنع Job الثاني؟
+correct: قفل `ShouldBeUnique` الذي يأخذه الإرسال الأول بمفتاح `uniqueId()`
+wrong: العمود `idempotency_key` الفريد في جدول الردود
+wrong: الخاصية `#[Tries(10)]`
+why: التفرّد يعمل لحظة الإرسال، فلا يصل Job الثاني إلى الطابور أصلاً. المفتاح الفريد يحمي عند إعادة المحاولة بعد أن يبدأ العمل. `Tries` يحدد عدد المحاولات لا عدد الـ Jobs.
+
+=== quiz
+q: لماذا يفحص `handle()` وجود الرد قبل استدعاء النموذج بدل الاعتماد على `firstOrCreate` وحده؟
+correct: لأن `firstOrCreate` يمنع الصف المكرر لكنه لا يمنع تكلفة استدعاء النموذج مرة ثانية
+wrong: لأن `firstOrCreate` لا يعمل داخل Jobs الطابور
+wrong: لأن الفحص يجعل المحدِّد يعيد ضبط عدّاده
+why: إذا جاء الفحص بعد الاستدعاء دفعت ثمن رد ستتجاهله. الفحص أولاً يجعل الإعادة رخيصة، و`firstOrCreate` مع القيد الفريد يبقى حماية من السباق. المحدِّد لا علاقة له بالفحص.
+
+=== quiz
+q: ما الذي يحدث عندما يتجاوز التطبيق الحد في `RateLimiter`؟
+correct: يعود الـ Job إلى الطابور بعد الثواني الباقية دون استدعاء النموذج، وتُحتسب محاولة
+wrong: يفشل الـ Job نهائياً وتُعلَّم التذكرة `needs_human`
+wrong: ينتظر العامل داخل `handle()` حتى يسمح المحدِّد
+why: `release()` يؤجل الـ Job ويحرر العامل لأعمال أخرى، ولهذا `Tries` أكبر من `MaxExceptions`. الانتظار داخل `handle()` يحجز العامل ويقترب من المهلة، والفشل النهائي خطأ لأن التجاوز حالة متوقعة ومؤقتة.
+
+=== interview
+صمّم Job في Laravel يستدعي نموذجاً لغوياً ويحفظ النتيجة. ما الذي يجب أن يتحمله؟
+--- answer
+أحدد محاولات واستثناءات محدودة وانتظاراً متصاعداً بينها، ومهلة أطول من مهلة HTTP وأقصر من `retry_after`. أجعل العمل قابلاً للإعادة دون أثر جانبي مكرر: مفتاح ثابت مشتق من هوية العمل، أفحصه قبل الاستدعاء، ويحميه قيد فريد في الجدول. أمنع الـ Jobs المكررة بـ `ShouldBeUnique`، وأحترم حد المزوّد بمحدِّد يؤجل الـ Job بدل أن يفشله. وأكتب `failed()` ليضع العمل في مسار بشري بعد استنفاد المحاولات.
+
+=== terms
+Idempotency Key | قيمة ثابتة لكل عمل تسمح بتنفيذه أكثر من مرة بنتيجة واحدة.
+ShouldBeUnique | واجهة تمنع وضع Job في الطابور ما دام Job بالمفتاح نفسه لم ينتهِ.
+Backoff | مدة الانتظار قبل إعادة محاولة Job فشل.
+release | إعادة الـ Job إلى الطابور بعد مدة دون احتساب فشل.
+
+=== takeaways
+- استدعاء النموذج مكانه Job بمحاولات وانتظار ومهلة، لا طلب HTTP.
+- الإعادة تتطلب مفتاح منع تكرار يُفحص قبل الاستدعاء ويحميه قيد فريد.
+- `failed()` يضع العمل في مسار بشري، والمحدِّد يؤجل الـ Job ولا يفشله.
+
+=== file app/Ai/Support/SupportTicket.php
+<?php
+
+namespace App\Ai\Support;
+
+use App\Models\User;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class SupportTicket extends Model
+{
+    protected $guarded = ['id'];
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function replies(): HasMany
+    {
+        return $this->hasMany(TicketReply::class);
+    }
+}
+
+=== file app/Ai/Support/TicketReply.php
+<?php
+
+namespace App\Ai\Support;
+
+use Illuminate\Database\Eloquent\Model;
+
+class TicketReply extends Model
+{
+    protected $guarded = ['id'];
+}
+
+=== file database/migrations/2026_12_16_100100_create_support_tickets_table.php
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('support_tickets', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('user_id')->constrained()->cascadeOnDelete();
+            $table->string('subject');
+            $table->text('body');
+            $table->string('status')->default('open'); // open | draft_ready | needs_human
+            $table->timestamps();
+        });
+
+        Schema::create('ticket_replies', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('support_ticket_id')->constrained()->cascadeOnDelete();
+            $table->string('source'); // ai_draft | agent | customer
+            $table->text('body');
+            $table->string('idempotency_key')->nullable()->unique(); // one AI draft per ticket, even under retries
+            $table->timestamps();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('ticket_replies');
+        Schema::dropIfExists('support_tickets');
+    }
+};
+
+=== file tests/Feature/Ai/DraftTicketReplyTest.php
+<?php
+
+namespace Tests\Feature\Ai;
+
+use App\Ai\Agents\SupportAgent;
+use App\Ai\Support\DraftTicketReply;
+use App\Ai\Support\SupportTicket;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
+use RuntimeException;
+use Tests\TestCase;
+
+class DraftTicketReplyTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function ticket(): SupportTicket
+    {
+        return SupportTicket::create([
+            'user_id' => User::factory()->create()->id,
+            'subject' => 'Charged twice', 'body' => 'Invoice INV-2041 appears twice on my card.',
+        ]);
+    }
+
+    public function test_a_ticket_is_drafted_once_even_when_dispatched_twice(): void
+    {
+        Queue::fake();
+        $ticket = $this->ticket();
+
+        DraftTicketReply::dispatch($ticket);
+        DraftTicketReply::dispatch($ticket);
+
+        Queue::assertPushedTimes(DraftTicketReply::class, 1);
+    }
+
+    public function test_a_retry_does_not_call_the_model_or_save_a_second_draft(): void
+    {
+        SupportAgent::fake(['We are refunding the duplicate charge.', 'A second draft'])->preventStrayPrompts();
+        $ticket = $this->ticket();
+
+        (new DraftTicketReply($ticket))->withFakeQueueInteractions()->handle();
+        (new DraftTicketReply($ticket))->withFakeQueueInteractions()->handle(); // the retry
+
+        $this->assertSame(['We are refunding the duplicate charge.'], $ticket->replies()->pluck('body')->all());
+        $this->assertSame('draft_ready', $ticket->fresh()->status);
+        SupportAgent::assertPromptedTimes(1);
+    }
+
+    public function test_the_ticket_goes_to_a_human_when_all_attempts_fail(): void
+    {
+        $ticket = $this->ticket();
+
+        (new DraftTicketReply($ticket))->failed(new RuntimeException('Provider unavailable'));
+
+        $this->assertSame('needs_human', $ticket->fresh()->status);
+        $this->assertSame(0, $ticket->replies()->count());
+    }
+}

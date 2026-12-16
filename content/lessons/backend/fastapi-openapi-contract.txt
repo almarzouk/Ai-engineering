@@ -1,0 +1,113 @@
+=== meta
+id: fastapi-openapi-contract
+title: OpenAPI Contract and Stable Operation IDs
+objective: تحقق آلياً من اسم العملية ومدخلاتها ونموذج الاستجابة في OpenAPI.
+reference: https://fastapi.tiangolo.com/advanced/path-operation-advanced-configuration/
+minutes: 20
+
+=== concept
+عندما يستهلك برنامج آخر واجهتك، فهو يعتمد على وصف لها لا على قراءة كودها. هذا الوصف في FastAPI مخطط OpenAPI: مستند JSON يُولَّد تلقائياً ويحدد المسارات والطرق ومعاملات كل عملية وشكل ردودها. تقرؤه الأدوات التي تولّد عملاء بلغات أخرى، وتعرضه صفحة التوثيق التفاعلية.
+
+كل عملية في المخطط لها `operationId`، وهو الاسم الذي يعطيه مولّد العميل للدالة التي يكتبها، مثل `getDocument`. إذا لم تحدده اشتقه FastAPI من اسم دالة Python ومسارها، فإعادة تسمية دالة داخلية تغيّر اسماً يعتمد عليه عميل خارجي. تضبطه بالوسيط `operation_id`، والتوثيق يشترط أن يكون فريداً لكل عملية.
+
+الفكرة أن المخطط عقد contract يمكن اختباره. المثال يقرأ `app.openapi()` ويفحص ثلاثة أشياء: اسم العملية، ونوع معامل المسار `integer`، ووجود مخطط للرد `200`. في نظام ذكاء اصطناعي تستهلك الأدوات والوكلاء هذه الواجهات عبر مخططاتها، وأي تغيير صامت يكسرها. لكن المخطط لا يشغّل منطق القراءة، فيبقى اختبار الاستدعاء لازماً.
+
+=== use
+يستعمل مشروع الأرشفة عميلين، أحدهما مكتوب بـ TypeScript ومولَّد من المخطط. إذا أعاد مطور تسمية دالة Python لتوضيح الكود تغيّر اسم دالة العميل المولَّد، ويفشل بناء الواجهة الأمامية عند أول توليد. يعلن الفريق `operation_id` صراحة، ويضيف اختباراً يقرأ المخطط ويفشل عند أي تغيير في الاسم أو في نوع المعامل أو في مخطط الرد.
+
+=== code
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+class Document(BaseModel):
+    id: int
+    title: str
+
+app = FastAPI()
+
+@app.get("/documents/{identifier}", response_model=Document, operation_id="getDocument")
+def detail(identifier: int) -> Document:
+    return Document(id=identifier, title="Policy")
+
+if __name__ == "__main__":
+    operation = app.openapi()["paths"]["/documents/{identifier}"]["get"]
+    field, = operation["parameters"]
+    assert field["in"] == "path" and field["schema"]["type"] == "integer"
+    assert operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+    print(operation["operationId"], "200")
+
+=== output
+getDocument 200
+
+=== walkthrough
+- `Document` نموذج Pydantic بحقلين، وهو مصدر مخطط الرد في OpenAPI.
+- `@app.get(..., response_model=Document, operation_id="getDocument")` تعلن المسار ونموذج الرد والاسم الثابت. اسم الدالة `detail` لا يظهر في العقد.
+- `identifier: int` في توقيع `detail` يحوّل معامل المسار إلى نوع `integer` في المخطط، ويرفض FastAPI القيم التي ليست أعداداً.
+- `app.openapi()` تُرجع المخطط قاموساً، فيفحصه الاختبار دون تشغيل خادم.
+- `field, = operation["parameters"]` تفكك قائمة المعاملات إلى عنصر واحد، وتفشل إن زاد العدد، ثم يفحص `assert` الموضع `path` والنوع `integer`.
+- الفحص الأخير يتأكد من وجود `$ref` تحت `responses["200"]`، فالرد ناجح ومرتبط بنموذج. ويطبع المثال `getDocument 200`.
+
+=== practice
+اضبط `operation_id` صراحة لكل عملية يستهلكها عميل خارجي، وأبقِه فريداً. افحص في الاختبار الأجزاء التي يعتمد عليها المستهلك: الاسم ونوع معامل المسار ورمز النجاح ومخطط الرد. لا تقارن المخطط كله نصاً، فترتيب المفاتيح تفصيل لا يعتمد عليه أحد. واكتب اختبار استدعاء مستقلاً للسلوك.
+
+=== mistake
+العَرَض: يفشل توليد العميل أو يتغير اسم دالة فيه بعد إعادة تسمية دالة Python لا علاقة لها بالواجهة. السبب أن `operationId` كان مشتقاً من اسم الدالة، فمثلاً `detail_documents__identifier__get`. صدّر المخطط وابحث عن `operationId`، وقارنه بالنسخة السابقة. ثم ثبّته بـ `operation_id` واكتب اختباراً يفشل عند تغييره.
+
+=== comparison
+الأسلوب الهش يختبر الرد فقط ويترك اسم العملية للإطار، فيمر الاختبار وينكسر العميل المولَّد. الأسلوب المعروض يثبت الاسم ويقرأ المخطط ليفحص ما يستهلكه المولّد: الاسم والمعاملات والرد. ويبقى اختبار HTTP مستقل للتأكد من أن العملية تنفَّذ فعلاً.
+
+=== exercise
+أضف بعد بناء المخطط الفحص `assert operation["operationId"] == "getDocument"`. ماذا يحدث لو حذفت `operation_id` من الديكوريتر؟
+--- solution
+مع `operation_id="getDocument"` يمر الفحص. إذا حذفته صار الاسم المولَّد `detail_documents__identifier__get`، فيفشل `assert`، وهذا ما يحمي العميل من تغيير صامت.
+
+=== exercise
+غيّر اسم الدالة من `detail` إلى `show_document` وأبقِ `operation_id`. هل يتغير `operationId`؟
+--- solution
+شغّل المثال بعد التغيير فتحصل على `getDocument 200` كما كان، لأن الاسم المعلن لا يشتق من الدالة. أما بلا `operation_id` فيتغير الاسم المولَّد تبعاً لاسم الدالة.
+
+=== exercise
+غيّر `identifier: int` إلى `identifier: str` في نسخة محلية. ماذا يفشل في المثال، وماذا تفعل إن كان التغيير مقصوداً؟
+--- solution
+يصبح `field["schema"]["type"]` هو `string`، فيفشل `assert ... == "integer"` بخطأ `AssertionError`. إن كان التغيير مقصوداً فحدّث الفحص إلى `string` في الاختبار نفسه، وأبلغ مستهلكي العقد، لأن العميل المولَّد سيتغير نوع المعامل فيه.
+
+=== quiz
+q: أعاد مطور تسمية الدالة `detail` إلى `show_document`، فانكسر عميل TypeScript مولَّد. أين الخلل؟
+correct: لم يُضبط `operation_id`، فاشتُق الاسم من اسم الدالة
+wrong: غيّر الإطار شكل `response_model`
+wrong: فُقد معامل المسار من المخطط
+why: بلا `operation_id` يُبنى الاسم من اسم الدالة والمسار، فتغيّر مع إعادة التسمية. `response_model` ومعاملات المسار لم تتغير في هذا السيناريو.
+
+=== quiz
+q: أين يجد الاختبار نوع `identifier` في قاموس المخطط؟
+correct: في `parameters` للعملية، تحت `schema` وبحقل `in` يساوي `path`
+wrong: في `responses["200"]` فقط
+wrong: في اسم دالة Python
+why: معاملات الإدخال في `parameters`، والردود في `responses`. نوع Python ينعكس في `schema` لا في اسم الدالة.
+
+=== quiz
+q: نجح اختبار OpenAPI للعملية. هل يضمن ذلك أن الطلب يقرأ المستند من التخزين؟
+correct: لا، فالمخطط يصف العقد ولا ينفذ منطق القراءة، وهذا يحتاج اختبار HTTP
+wrong: نعم، لأن المخطط يُولَّد من الكود الفعلي كله
+wrong: نعم، إذا كان `operationId` ثابتاً
+why: المخطط يولَّد من التواقيع والنماذج لا من تنفيذ الدالة. قد يطابق العقد ويرجع المسار بيانات خاطئة.
+
+=== interview
+ما الذي قد ينكسر عند تغيير `operationId`، وكيف تحمي منه؟
+--- answer
+تعتمد أدوات توليد العملاء على `operationId` في تسمية الدوال التي تكتبها، فتغييره يغيّر الاسم في كل عميل مولَّد ويكسر الكود الذي يستدعيه. أضبط `operation_id` صراحة بدل الاسم المشتق من الدالة. وأكتب اختباراً يقرأ `app.openapi()` ويفحص الاسم ونوع المعاملات ومخطط الرد. وأي تغيير مقصود في العقد يمر بمراجعة وإبلاغ للمستهلكين.
+
+=== terms
+OpenAPI | مواصفة تصف واجهة HTTP في مستند JSON تقرؤه الأدوات.
+operationId | معرّف فريد لعملية في المخطط، تسمّي به أدوات التوليد الدوال.
+Contract | اتفاق على شكل الطلب والرد يعتمد عليه المستهلك ولا يتغير دون إبلاغ.
+Response model | نموذج يحدد شكل الرد، ويظهر مخططه في العقد.
+
+=== takeaways
+- المخطط عقد قابل للاختبار: اقرأ `app.openapi()` وافحص الاسم والمعاملات ومخطط الرد.
+- اضبط `operation_id` صراحة للعمليات التي يستهلكها عميل مولَّد، فلا يتغير بإعادة تسمية الدالة.
+- اختبار المخطط لا يغني عن اختبار استدعاء HTTP للسلوك.
+
+=== file requirements.txt
+fastapi==0.128.8
+httpx==0.28.1

@@ -1,0 +1,167 @@
+=== meta
+id: backend-job-queue
+title: Background Jobs, Leases & Retries
+objective: ابنِ طابور مهام في قاعدة بيانات بإيجار lease ومحاولات محدودة وحالة موت dead، واختبره بساعة محقونة.
+reference: https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE
+minutes: 35
+
+=== concept
+استدعاء نموذج لغوي بطيء ومتقلب ومحدود المعدل. إن نفّذته داخل طلب HTTP انتظر المستخدم وانهار الطلب عند أول عطل. الحل نقل العمل إلى مهمة خلفية job: الطلب يسجّل المهمة في طابور queue ويرد فوراً، وعامل worker منفصل يسحبها وينفذها ويعيد المحاولة عند الفشل.
+
+الطوابير تسلّم المهمة مرة واحدة على الأقل at-least-once، لا مرة واحدة بالضبط. عامل يموت بعد أن أنجز العمل وقبل أن يسجّل النجاح يترك المهمة معلّقة، فتُنفَّذ ثانية. لذلك يجب أن يكون المعالج idempotent، أي أن تنفيذه مرتين يعطي أثر تنفيذه مرة. الوسيلة المعتادة مفتاح فريد لنتيجة كل مهمة، مثل `INSERT OR IGNORE` على معرّف المهمة.
+
+كيف يعرف الطابور أن العامل مات؟ بالإيجار lease، ويسمى أيضاً visibility timeout. عند السحب تُوسم المهمة بأنها تعمل وتُعطى مهلة `lease_until`. إن أنهى العامل عمله قبلها سجّل النجاح. وإن لم يفعل ولم تُجدَّد المهلة، عادت المهمة متاحة للسحب بواسطة عامل آخر. عند الفشل المعلن تُسجَّل المحاولة attempts ويؤجَّل التنفيذ بانتظار متزايد backoff، فإذا استُنفدت المحاولات انتقلت المهمة إلى حالة نهائية `dead`، وهي ما يسمى dead-letter، حتى يراجعها إنسان بدل أن تدور إلى الأبد.
+
+في PostgreSQL يسحب عدة عمال من الجدول نفسه دون أن يأخذوا المهمة نفسها بالاستعلام `SELECT ... FOR UPDATE SKIP LOCKED`: يقفل الصف الذي اختاره، ويتجاوز الآخرون الصفوف المقفلة بدل أن ينتظروها. SQLite لا يدعم هذه الصيغة، فيستعمل المثال `BEGIN IMMEDIATE` الذي يحجز حق الكتابة فيتسلسل السحب. المبدأ واحد: الاختيار والوسم في معاملة واحدة. وفي Python أدوات جاهزة لهذا كله مثل Celery وRQ وArq وDramatiq، ويُفضّل فهم الآلية أولاً.
+
+=== use
+تلخّص خدمة الفواتير كل مستند بنموذج لغوي. المزوّد يعيد 429 أحياناً، وعاملك قد يُعاد تشغيله أثناء النشر. بلا إيجار تبقى مهمة سحبها عامل ميت معلّقة إلى الأبد. وبلا حد للمحاولات يعيد العامل مهمة فاسدة آلاف المرات ويستنزف حصتك. وبلا معالج idempotent يُنشأ الملخص مرتين فيدفع العميل مرتين.
+
+=== code
+import sqlite3
+
+SCHEMA = """CREATE TABLE jobs (
+    id INTEGER PRIMARY KEY, payload TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued',
+    attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL,
+    available_at INTEGER NOT NULL, lease_until INTEGER, last_error TEXT)"""
+
+
+def enqueue(db, payload: str, now: int, max_attempts: int = 2) -> int:
+    cursor = db.execute(
+        "INSERT INTO jobs (payload, max_attempts, available_at) VALUES (?, ?, ?)",
+        (payload, max_attempts, now),
+    )
+    return cursor.lastrowid
+
+
+def claim(db, now: int, lease: int = 30):
+    db.execute("BEGIN IMMEDIATE")
+    db.execute(
+        "UPDATE jobs SET state='dead', last_error='lease expired' "
+        "WHERE state='running' AND lease_until <= ? AND attempts >= max_attempts", (now,))
+    row = db.execute(
+        "SELECT id, payload, attempts FROM jobs WHERE "
+        "(state='queued' AND available_at <= ?) OR (state='running' AND lease_until <= ?) "
+        "ORDER BY id LIMIT 1", (now, now)).fetchone()
+    if row:
+        db.execute("UPDATE jobs SET state='running', attempts=attempts+1, lease_until=? WHERE id=?",
+                   (now + lease, row[0]))
+    db.execute("COMMIT")
+    return (row[0], row[1], row[2] + 1) if row else None
+
+
+def complete(db, job_id: int) -> None:
+    db.execute("UPDATE jobs SET state='done', lease_until=NULL WHERE id=?", (job_id,))
+
+
+def fail(db, job_id: int, now: int, error: str, backoff: int = 5) -> None:
+    attempts, limit = db.execute("SELECT attempts, max_attempts FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if attempts >= limit:
+        db.execute("UPDATE jobs SET state='dead', last_error=? WHERE id=?", (error, job_id))
+    else:
+        delay = backoff * 2 ** (attempts - 1)
+        db.execute("UPDATE jobs SET state='queued', available_at=?, lease_until=NULL, last_error=? WHERE id=?",
+                   (now + delay, error, job_id))
+
+
+def states(db) -> list:
+    return db.execute("SELECT id, state, attempts FROM jobs ORDER BY id").fetchall()
+
+
+if __name__ == "__main__":
+    db = sqlite3.connect(":memory:", isolation_level=None)
+    db.execute(SCHEMA)
+    enqueue(db, "summarize invoice A-7", now=0)
+    enqueue(db, "summarize invoice B-2", now=0)
+    first = claim(db, now=0)
+    fail(db, first[0], now=0, error="provider 429")
+    print("t=1 claim:", claim(db, now=1))
+    print("t=3 claim:", claim(db, now=3))
+    second = claim(db, now=10)
+    print("t=10 claim:", second)
+    fail(db, second[0], now=10, error="provider 429")
+    print("t=20 claim:", claim(db, now=20))
+    again = claim(db, now=31)
+    print("t=31 claim:", again)
+    complete(db, again[0])
+    print(states(db))
+
+=== output
+t=1 claim: (2, 'summarize invoice B-2', 1)
+t=3 claim: None
+t=10 claim: (1, 'summarize invoice A-7', 2)
+t=20 claim: None
+t=31 claim: (2, 'summarize invoice B-2', 2)
+[(1, 'dead', 2), (2, 'done', 2)]
+
+=== walkthrough
+- الجدول `jobs` يحمل الحالة `state`، وعدد المحاولات `attempts` وحدّها `max_attempts`، والوقت الذي تصير فيه المهمة متاحة `available_at`، ونهاية الإيجار `lease_until`. الوقت أعداد صحيحة تُمرَّر كوسيط `now`، فلا تظهر ساعة النظام ويبقى الخرج حتمياً.
+- `claim` تفتح معاملة بـ `BEGIN IMMEDIATE`. تُميت أولاً المهام التي انتهى إيجارها وقد استنفدت محاولاتها. ثم تختار أول مهمة جاهزة: إما `queued` وصل وقتها، وإما `running` انتهى إيجارها. وتزيد `attempts` وتضع إيجاراً جديداً قبل أن تُغلق المعاملة.
+- `fail` تقارن المحاولات بالحد. فإن بلغته صارت المهمة `dead` وسُجّل الخطأ. وإلا عادت `queued` بتأخير `backoff * 2 ** (attempts - 1)`، فيتضاعف الانتظار.
+- المشهد: المهمة 1 تفشل عند الزمن 0 فتؤجَّل إلى 5. عند الزمن 1 تُسحب المهمة 2 فقط، ثم لا يكملها العامل ولا يفشلها، أي أنه مات. عند الزمن 3 لا شيء متاح: الأولى مؤجلة والثانية مؤجَّرة.
+- عند الزمن 10 تُسحب المهمة 1 للمرة الثانية وتفشل فتصير `dead`. عند الزمن 20 لا يزال إيجار المهمة 2 ساري المفعول.
+- عند الزمن 31 ينتهي إيجار المهمة 2 فتعود إلى السحب بمحاولة ثانية وتنجح. الحالة النهائية: واحدة `dead` وواحدة `done`.
+
+=== practice
+اجعل التنفيذ idempotent قبل أي شيء آخر، فالتسليم مرتين مضمون الحدوث يوماً ما. سحب المهمة ووسمها بالإيجار يجب أن يتما في معاملة واحدة. اضبط الإيجار أطول من أقصى زمن معقول للمعالج، وإلا نفّذ عاملان العمل نفسه. حدّد عدد المحاولات، وضاعف الانتظار، وأضف عشوائية صغيرة حتى لا تعود مهام كثيرة في اللحظة نفسها. احتفظ بالمهام الميتة مع آخر خطأ، وراقب عددها. فرّق بين خطأ يستحق إعادة المحاولة كـ 429 وخطأ لن يُصلحه التكرار كطلب غير صالح، وانقل الثاني إلى `dead` فوراً.
+
+=== mistake
+تُنفَّذ المهمة نفسها بالتوازي على عاملين. السبب غالباً أن الإيجار أقصر من زمن المعالج، فانتهى والمعالج الأول لا يزال يعمل. قارن `lease` بأطول زمن لاستدعاء النموذج، وجدّد الإيجار في المهام الطويلة. عَرَض آخر: مهمة لا تنتهي أبداً من حالة `running`. السبب أن عاملاً مات ولم يكن في الطابور مسح للإيجارات المنتهية. افحص `lease_until` في الجدول.
+
+=== comparison
+الأسلوب الهش ينفّذ استدعاء النموذج داخل طلب HTTP، أو يستعمل حلقة `while True` بمحاولات بلا حد. الأسلوب المعروض يسجّل المهمة أولاً، ويسحبها بإيجار، ويعدّ المحاولات، ويؤجّلها بانتظار متزايد، وينقلها إلى حالة نهائية، ويفترض أن التسليم قد يتكرر.
+
+=== bridge
+طوابير Laravel تقابل هذا مباشرة. الخاصية `$tries` هي `max_attempts`، والخاصية `$backoff` هي تأخير الإعادة، والإعداد `retry_after` في اتصال الطابور هو الإيجار. والمهمة التي تستنفد محاولاتها تقابل الحالة `dead`، وتستدعي Laravel دالتها `failed()`. الفرق المهم أن Laravel يخفي الآلية داخل `queue:work` ومشغّل مثل Redis أو قاعدة بيانات، أما هنا فالجدول والاستعلام ظاهران. وتوثّق Laravel أن `timeout` المهمة يجب أن يكون أقصر من `retry_after`، وهي القاعدة نفسها: الإيجار أطول من زمن المعالج.
+
+=== exercise
+لا تُكمل المهمة 2 في المثال بعد سحبها عند الزمن 31، ثم اسحب عند الزمن 62. ما حالتها وما سبب `last_error`؟
+--- solution
+احذف `complete(db, again[0])` واستدع `claim(db, now=62)`. تعيد `None` وتصبح المهمة `dead` بـ `last_error = 'lease expired'`. انتهى إيجارها عند 61 وقد استنفدت محاولتيها، فيُميتها الاستعلام الأول في `claim`.
+
+=== exercise
+أنشئ مهمة بـ `max_attempts=3` وافشلها عند الأزمنة 0 و5 و15 بعد سحبها كل مرة. ما قيم `available_at` وما الحالة النهائية؟
+--- solution
+بعد الفشل الأول `available_at = 5` وبعد الثاني `15`، لأن التأخير `5 * 2 ** (attempts - 1)` يساوي 5 بعد المحاولة الأولى و10 بعد الثانية، ويُضاف إلى زمن الفشل (5 ثم 5 + 10). الفشل الثالث يبلغ الحد فتصير الحالة `[(1, 'dead', 3)]`.
+
+=== exercise
+أنشئ جدول `results(job_id INTEGER PRIMARY KEY, summary TEXT)` ونفّذ `INSERT OR IGNORE INTO results VALUES (1, 's')` مرتين. كم صفاً؟ وماذا يعني ذلك لمعالج يُنفَّذ مرتين؟
+--- solution
+`SELECT count(*) FROM results` تعيد 1. المفتاح الأساسي يتجاهل الإدخال الثاني، فيكون أثر التنفيذ المكرر مساوياً لأثر التنفيذ مرة واحدة، وهذا هو التعريف العملي للمعالج idempotent.
+
+=== quiz
+q: لماذا يجب أن يكون معالج المهمة idempotent؟
+correct: لأن الطابور قد يسلّم المهمة نفسها أكثر من مرة، كما لو مات العامل قبل تسجيل النجاح
+wrong: لأن قاعدة البيانات تمنع تنفيذ مهمتين معاً
+wrong: لتسريع تنفيذ المهمة
+why: التسليم مرة واحدة على الأقل يعني تكراراً محتملاً. المنع الذي تتوهمه لا يغطي العامل الذي مات بعد إنجاز العمل وقبل التسجيل.
+
+=== quiz
+q: ماذا يحدث لمهمة سحبها عامل ثم مات؟
+correct: ينتهي إيجارها فتصبح متاحة لعامل آخر
+wrong: تبقى `running` إلى أن يعيد أحد تشغيلها يدوياً
+wrong: تُحذف من الجدول
+why: بلا إيجار تبقى المهمة معلّقة، وهذا ما يحلّه الإيجار. حذفها يضيع العمل.
+
+=== quiz
+q: ما دور `FOR UPDATE SKIP LOCKED` في PostgreSQL؟
+correct: يقفل الصف المختار ويتخطى الآخرون الصفوف المقفلة، فلا يأخذ عاملان المهمة نفسها
+wrong: يجعل المهمة تنفَّذ مرة واحدة بالضبط
+wrong: يؤجل المهمة حتى ينتهي الإيجار
+why: الصيغة تمنع تنازع العمال على الصف عند السحب فقط. التنفيذ المكرر بعد موت العامل يبقى ممكناً، فيلزم معالج idempotent.
+
+=== interview
+كيف تنقل استدعاء نموذج لغوي من طلب HTTP إلى مهمة خلفية بأمان؟
+--- answer
+أسجّل المهمة في جدول وأرد برقمها فوراً، وعامل منفصل يسحبها. يتم السحب في معاملة واحدة مع إيجار، وفي PostgreSQL أستعمل `FOR UPDATE SKIP LOCKED`. أفترض تسليماً مكرراً فأجعل المعالج idempotent بمفتاح فريد للنتيجة. أحدّد المحاولات وأؤجل بانتظار متزايد، وأنقل ما يستنفدها إلى حالة `dead` ليراجعها إنسان.
+
+=== terms
+Lease | مهلة تحجز فيها المهمة لعامل واحد، وبعد انتهائها دون إنجاز تعود متاحة لغيره.
+At-least-once | ضمان تسليم يعني أن المهمة تصل مرة أو أكثر، فقد تتكرر ولا تضيع.
+Dead letter | حالة نهائية لمهمة استنفدت محاولاتها، تبقى للمراجعة بدل إعادة تشغيلها.
+Idempotent | عملية يعطي تنفيذها مرتين الأثر نفسه الذي يعطيه تنفيذها مرة.
+
+=== takeaways
+- انقل الاستدعاءات البطيئة والمتقلبة إلى مهام خلفية، وافترض أن التسليم قد يتكرر.
+- السحب والوسم بالإيجار في معاملة واحدة، والإيجار أطول من زمن المعالج.
+- حدّ المحاولات والانتظار المتزايد والحالة `dead` تمنع الدوران بلا نهاية.

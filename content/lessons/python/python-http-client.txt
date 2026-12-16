@@ -1,0 +1,165 @@
+=== meta
+id: python-http-client
+title: HTTP Clients, JSON & Timeouts
+objective: استدعِ خدمة HTTP بـ JSON ومهلة صريحة، واقرأ جسم الخطأ، وأعد المحاولة عند الأعطال الآمنة فقط.
+reference: https://docs.python.org/3/library/urllib.request.html
+minutes: 30
+
+=== concept
+طلب HTTP رسالة نصية من أربعة أجزاء: الطريقة method (`GET` أو `POST`)، والعنوان، والترويسات headers، والجسم body. الرد يحمل رمز حالة status code وترويسات وجسماً. الرمز يخبرك بالنتيجة قبل أن تقرأ الجسم: 2xx نجاح، و4xx خطأ في طلبك لن تصلحه إعادة الإرسال، و5xx عطل عند الخادم قد يزول. عند إرسال JSON رمّزه بـ `json.dumps` إلى bytes، وأضف الترويسة `Content-Type: application/json`، وأضف `Accept: application/json` لتطلب JSON في الرد.
+
+المكتبة القياسية تقدم `urllib.request`. هي أبسط أداة مثبّتة دائماً، وفيها فخّان. الأول أن `urlopen` بلا `timeout` قد ينتظر إلى ما لا نهاية، فمرّر مهلة في كل استدعاء. الثاني أن كل رمز 4xx أو 5xx يظهر كاستثناء `HTTPError`، وهذا الاستثناء نفسه ملف قابل للقراءة: `error.read()` يعيد جسم الرد، وفيه عادة سبب الخطأ. تجاهل الجسم يضيع عليك الرسالة التي تشرح ما حدث.
+
+إعادة المحاولة retry تُصلح الأعطال العابرة وتضر في غيرها. أعد المحاولة عند 5xx وانقطاع الاتصال والمهلة في الطلبات التي لا تغيّر شيئاً مثل `GET`. لا تعدها عند 4xx، فالطلب نفسه خاطئ. ولا تعد `POST` الذي ينشئ شيئاً ما لم يحمل مفتاح تكرار idempotency key، وإلا أنشأ الخادم السجل مرتين. اجعل عدد المحاولات محدوداً، وضاعف الانتظار بينها backoff حتى لا تُغرق خادماً متعثراً. الدرس السابق `python-timeouts-cancellation` يعالج مهلة المهام غير المتزامنة داخل برنامجك، وهنا المهلة على اتصال شبكي.
+
+=== use
+تستدعي خدمة دعم تذاكر خارجية لفتح تذكرة وقراءة حالتها. الخادم يعيد 500 مرتين عند ضغط ثم ينجح. بلا مهلة يعلق عاملك عند أول انقطاع صامت. وبلا إعادة محاولة محدودة يفشل العميل لعطل عابر. وبإعادة محاولة بلا حد تضاعف الحمل على خادم متعثر. وإذا قرأت `HTTPError` دون جسمه فسيصلك `404` بلا سبب.
+
+=== code
+import json
+import threading
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+FLAKY_CALLS = {"count": 0}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send_json(self, status, body):
+        data = json.dumps(body).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path == "/tickets/1":
+            self.send_json(200, {"id": 1, "status": "open"})
+        elif self.path == "/flaky":
+            FLAKY_CALLS["count"] += 1
+            if FLAKY_CALLS["count"] < 3:
+                self.send_json(500, {"error": "temporary failure"})
+            else:
+                self.send_json(200, {"ok": True})
+        else:
+            self.send_json(404, {"error": "ticket not found"})
+
+    def do_POST(self):
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.send_json(201, {"id": 2, "subject": payload["subject"]})
+
+    def log_message(self, *args):
+        pass
+
+
+def call(method, url, payload=None, timeout=5):
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(url, data=data, method=method)
+    request.add_header("Accept", "application/json")
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())
+
+
+def get_with_retry(url, attempts=3, sleep=None):
+    for attempt in range(1, attempts + 1):
+        status, body = call("GET", url)
+        if status < 500 or attempt == attempts:
+            return status, body
+        sleep(0.5 * 2 ** (attempt - 1))
+
+
+if __name__ == "__main__":
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = "http://127.0.0.1:%d" % server.server_port
+    print(call("GET", base + "/tickets/1"))
+    print(call("POST", base + "/tickets", {"subject": "Refund"}))
+    print(call("GET", base + "/tickets/99"))
+    delays = []
+    print(get_with_retry(base + "/flaky", sleep=delays.append), delays)
+    server.shutdown()
+
+=== output
+(200, {'id': 1, 'status': 'open'})
+(201, {'id': 2, 'subject': 'Refund'})
+(404, {'error': 'ticket not found'})
+(200, {'ok': True}) [0.5, 1.0]
+
+=== walkthrough
+- الصنف `Handler` يقوم مقام الخدمة الخارجية. يعيد 404 لأي مسار مجهول، ويعيد 500 في أول نداءين لـ `/flaky` ثم ينجح. بهذا يعمل المثال كله على `127.0.0.1` دون شبكة خارجية، ويظل حتمياً.
+- `call` ترمّز الحمولة إلى JSON bytes وتضيف الترويسات، وتمرر `timeout` إلى `urlopen`. عند نجاح الطلب تعيد الرمز والجسم المفكوك.
+- `except urllib.error.HTTPError` تحوّل 4xx و5xx إلى القيمة نفسها: رمز وجسم مقروء بـ `error.read()`. الاستثناء الذي يبقى للأخطاء الحقيقية هو انقطاع الاتصال أو المهلة.
+- `get_with_retry` تعيد المحاولة عندما يكون الرمز 500 أو أكثر، وتتوقف عند 3 محاولات. الرمز 404 يخرج من أول محاولة لأن إعادة سؤال عن تذكرة غير موجودة لن تغيّر الجواب.
+- الوسيط `sleep` يُحقن من الخارج. المثال يمرر `delays.append` فيسجّل الانتظار `[0.5, 1.0]` دون أن ينتظر فعلاً، وفي الإنتاج تمرر `time.sleep`.
+- `server.shutdown()` في النهاية توقف الخيط الخلفي، والمنفذ `0` يجعل النظام يختار منفذاً حراً فلا يتعارض المثال مع شيء.
+
+=== practice
+مرّر `timeout` صريحاً في كل استدعاء، وقرّر قيمته من حاجتك لا من الافتراضي. افصل أخطاء الشبكة عن أخطاء الرد: الأولى استثناءات، والثانية رمز وجسم. اقرأ جسم الخطأ وسجّله بعد تقنيع الأسرار. حدّد عدد المحاولات وضاعف الانتظار، وأضف عشوائية صغيرة jitter عندما يوجد عملاء كثيرون حتى لا يعيدوا الطلب في اللحظة نفسها. أعد المحاولة في الطلبات التي لا تغيّر حالة الخادم أو التي تحمل مفتاح تكرار، ولا تعدها عند 4xx باستثناء 429، وهو طلب تمهّل قد يحمل ترويسة `Retry-After`.
+
+=== mistake
+يعلق البرنامج بلا خطأ عندما يتوقف الخادم عن الرد. السبب أن `urlopen` استُدعيت بلا `timeout`. مرّر المهلة وتحقق بنفسك: افتح مقبساً يستمع ولا يرد، واستدعه بمهلة `0.2`. يظهر استثناء مهلة (`socket.timeout`، وهو اسم آخر لـ `TimeoutError` في Python 3.10 فأحدث) بعد جزء من الثانية. عَرَض آخر: ينهار `json.loads` على جسم الخطأ لأن وسيطاً بين العميل والخادم أعاد صفحة HTML برمز 502. لا تفترض أن جسم الخطأ JSON دائماً.
+
+=== comparison
+الأسلوب الهش يستدعي `urlopen(url)` بلا مهلة، ويلتقط `Exception` عامة، ويعيد المحاولة في حلقة بلا حد ولا انتظار. الأسلوب المعروض يمرر مهلة، ويحوّل رمز الخطأ وجسمه إلى قيمة يعالجها الكود، ويحدّ المحاولات، ويضاعف الانتظار، ولا يعيد محاولة ما لا يُصلحه التكرار.
+
+=== bridge
+المقابل في Laravel هو واجهة `Http`: `Http::timeout(5)->retry(3, 100)->get($url)`. الاستدعاء نفسه تقريباً، والفرق في الافتراضيات. مهلة `Http` الافتراضية في Laravel 30 ثانية، أما `urlopen` فلا مهلة افتراضية له. والاستدعاء `->throw()` على الرد يرفع `RequestException` عند الفشل، بينما `urllib` يرفع `HTTPError` من تلقاء نفسه. وفي `retry` تحدد متى تعيد المحاولة بوسيط ثالث هو دالة تستقبل الاستثناء والطلب، وهو ما تفعله هنا بالشرط على الرمز. المكتبة الشائعة في Python لهذه الواجهة هي `httpx`، وتظهر في دروس لاحقة.
+
+=== exercise
+استدعِ `get_with_retry` على `/flaky` بـ `attempts=2` بعد إعادة العداد `FLAKY_CALLS["count"] = 0`. ماذا تعيد الدالة وما قائمة الانتظار؟
+--- solution
+مرّر `attempts=2` و`sleep=delays.append`. المحاولة الثانية هي الأخيرة، فتعيد الدالة `(500, {'error': 'temporary failure'})`، وتحتوي `delays` القيمة `[0.5]` فقط. عدد المحاولات المحدود يعني أن الفشل قد يصل إلى المستدعي، وعليه أن يعالجه.
+
+=== exercise
+استدعِ `get_with_retry` على `/tickets/99` وتحقق أن قائمة الانتظار فارغة. لماذا لم تُعَد المحاولة؟
+--- solution
+النتيجة `(404, {'error': 'ticket not found'})` و`delays == []`. الشرط `status < 500` يخرج من أول محاولة. 404 خطأ في الطلب لا في الخادم، وتكراره يعيد الجواب نفسه.
+
+=== exercise
+اجعل `call` تتحمل جسماً ليس JSON: إذا فشل `json.loads` فأعد `{"raw": ...}` بالنص المقروء مقصوصاً إلى 200 حرف.
+--- solution
+اقرأ الجسم في متغير `raw = response.read()` ثم لفّ التفكيك في دالة `try: return json.loads(raw)` و`except ValueError: return {"raw": raw.decode("utf-8", "replace")[:200]}`، واستعملها في مسار النجاح ومسار `HTTPError`. إدخال `b"<html>Bad Gateway</html>"` يعيد `{'raw': '<html>Bad Gateway</html>'}`.
+
+=== quiz
+q: أعاد الخادم 422 مع جسم يشرح الحقل الخاطئ. ما التصرف الصحيح؟
+correct: لا تعد المحاولة، واقرأ الجسم وأصلح الطلب
+wrong: أعد المحاولة ثلاث مرات مع backoff
+wrong: أعد المحاولة بمهلة أطول
+why: 4xx يعني أن الطلب نفسه مرفوض، فتكراره يعطي الرد نفسه. المهلة الأطول والتكرار يصلحان الأعطال العابرة لا الأخطاء في الطلب.
+
+=== quiz
+q: لماذا يخفق `POST` ينشئ تذكرة إن أعدته تلقائياً بعد انقطاع الاتصال؟
+correct: قد يكون الخادم أنشأ التذكرة فعلاً قبل الانقطاع، فتنشأ مرتين
+wrong: لأن `POST` لا يقبل المهلة
+wrong: لأن الخادم يرفض أي طلب مكرر
+why: انقطاع الاتصال لا يخبرك هل نُفّذ الطلب أم لا. التكرار آمن مع `GET` أو مع مفتاح تكرار يجعل الخادم يتجاهل الطلب الثاني.
+
+=== quiz
+q: ماذا يحدث لو استدعيت `urlopen` بلا `timeout` والخادم لا يرد؟
+correct: قد ينتظر البرنامج بلا حد
+wrong: يرفع `HTTPError` بعد 30 ثانية
+wrong: يعيد `None`
+why: `urlopen` لا يضع مهلة افتراضية للمقبس. الاستثناء `HTTPError` يعني أن الخادم ردّ برمز خطأ، وهذا غير حالة الصمت.
+
+=== interview
+كيف تصمم عميل HTTP لخدمة خارجية متقلبة؟
+--- answer
+أمرّر مهلة في كل طلب، وأحوّل رمز الخطأ وجسمه إلى قيمة أعالجها بدل أن أترك الاستثناء يتسرب. أعيد المحاولة عدداً محدوداً مع backoff وjitter، وفقط عند الأعطال العابرة مثل 5xx والمهلة وفي طلبات آمنة أو تحمل مفتاح تكرار. لا أعيد عند 4xx. وأحقن دالة الانتظار والعميل نفسه حتى أختبر هذا كله دون شبكة.
+
+=== terms
+Status code | رقم من ثلاثة أرقام في الرد يلخص النتيجة: نجاح أو خطأ في الطلب أو عطل في الخادم.
+Timeout | أقصى زمن ينتظره العميل لإتمام الاتصال أو وصول الرد قبل أن يفشل الطلب.
+Backoff | زيادة الانتظار بين محاولات الإعادة، غالباً بمضاعفته، لتخفيف الضغط على خادم متعثر.
+Idempotency key | معرّف يرسله العميل ليتجاهل الخادم التنفيذ المكرر للطلب نفسه.
+
+=== takeaways
+- مرّر مهلة في كل طلب، فالقيمة الافتراضية في `urllib` لا حد لها.
+- 4xx خطأ في طلبك، و5xx عطل قد يزول. اقرأ جسم الخطأ في الحالتين.
+- أعد المحاولة بعدد محدود وانتظار متزايد، وللطلبات الآمنة فقط.

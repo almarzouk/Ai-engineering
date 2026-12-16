@@ -3,3 +3,13 @@ __pycache__/
 .venv/
 .env
 node_modules/
+/hub.db
+/hub.db-journal
+/hub.db-wal
+/hub.db-shm
+/workflow.db
+/workflow.db-journal
+/workflow.db-wal
+/workflow.db-shm
+/hub-members.local.json
+/.claude/

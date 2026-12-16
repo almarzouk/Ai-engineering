@@ -1,0 +1,183 @@
+=== meta
+id: llm-provider-adapter
+title: Provider Adapters & Failover
+objective: حوّل ردود مزوّدين مختلفين إلى نوع نتيجة واحد، وانتقل إلى المزوّد التالي عند المهلة و429 و5xx فقط مع تسجيل كل محاولة.
+reference: https://platform.claude.com/docs/en/api/errors
+minutes: 30
+
+=== concept
+بقية تطبيقك لا يجب أن تعرف أي مزوّد أجاب. عرّف واجهة داخلية واحدة: دالة تأخذ التعليمات والرسالة وتعيد نوع نتيجة واحداً، هنا `ChatResult` فيه النص وهل اكتمل الرد وعدد الرموز واسم المزوّد. كل ما يخص مزوّداً بعينه، من أسماء الحقول إلى قيم سبب التوقف، يبقى داخل محوّل adapter صغير لذلك المزوّد.
+
+الانتقال إلى مزوّد آخر failover مفيد فقط للأعطال المؤقتة عند المزوّد: المهلة، و429 عند تجاوز الحد، و5xx عند خطأ الخادم أو ضغطه. أما أخطاء 400 فمعناها أن طلبك خاطئ أو أن بيانات الدخول ناقصة، والمزوّد التالي سيرفضه غالباً أيضاً، أو سيخفي خطأً يجب أن تراه وتصلحه. درس عقد أعطال المزوّد فصل العطل عن غياب الدليل. هذا الدرس يقرر ماذا تفعل بالعطل.
+
+الانتقال يغيّر النموذج، فيغيّر السلوك: طول الرد، وأسلوبه، وطريقة الرفض، وجودة المخرجات المهيكلة. لذلك يحتاج كل مزوّد في السلسلة تقييمه الخاص على مجموعة التقييم نفسها قبل أن يخدم المستخدمين. توجد مكتبات وبوابات تفعل هذا التحويل والانتقال، ولا بأس باستعمالها، لكن واجهتك الرقيقة تبقى مفيدة لأنها تجعل الاختبارات بمزوّدين وهميين بسيطة.
+
+=== use
+مساعد الدعم يعتمد على مزوّد واحد. في ساعة ذروة يعيد المزوّد 503 لعشر دقائق فتتوقف خدمة العملاء. يضيف الفريق مزوّداً ثانياً، لكنه يكتب الانتقال عند أي استثناء. بعد أسبوع ينشر خطأً يجعل كل طلب يعيد 400، فينتقل كل شيء بصمت إلى المزوّد الثاني الأغلى، ولا يلاحظ أحد إلا عند الفاتورة.
+
+=== code
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ChatResult:
+    provider: str
+    text: str
+    complete: bool
+    input_tokens: int
+    output_tokens: int
+
+
+class ProviderError(Exception):
+    def __init__(self, status: int):
+        super().__init__(f"HTTP {status}")
+        self.status = status
+
+
+def from_chat_completions(name: str, raw: dict) -> ChatResult:
+    choice = raw["choices"][0]
+    usage = raw["usage"]
+    return ChatResult(name, choice["message"]["content"] or "", choice["finish_reason"] == "stop",
+                      usage["prompt_tokens"], usage["completion_tokens"])
+
+
+def from_messages(name: str, raw: dict) -> ChatResult:
+    text = "".join(block["text"] for block in raw["content"] if block["type"] == "text")
+    usage = raw["usage"]
+    return ChatResult(name, text, raw["stop_reason"] == "end_turn", usage["input_tokens"], usage["output_tokens"])
+
+
+class ScriptedProvider:
+    """A fake provider: each call takes the next scripted item, a raw response or an error."""
+
+    def __init__(self, name: str, adapter, script: list):
+        self.name, self.adapter, self.script = name, adapter, list(script)
+
+    def complete(self, system: str, user: str) -> ChatResult:
+        item = self.script.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return self.adapter(self.name, item)
+
+
+def worth_failover(error: Exception) -> bool:
+    if isinstance(error, TimeoutError):
+        return True
+    return isinstance(error, ProviderError) and (error.status == 429 or error.status >= 500)
+
+
+def complete_with_failover(providers: list, system: str, user: str):
+    attempts = []
+    for provider in providers:
+        try:
+            result = provider.complete(system, user)
+        except Exception as error:
+            attempts.append(f"{provider.name}:{type(error).__name__}({error})")
+            if not worth_failover(error):
+                return None, attempts
+            continue
+        attempts.append(f"{provider.name}:ok")
+        return result, attempts
+    return None, attempts
+
+
+CHAT = {"choices": [{"message": {"content": "Replace the cracked screen."}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 40, "completion_tokens": 6}}
+MESSAGES = {"content": [{"type": "text", "text": "Send a replacement for the cracked screen."}],
+            "stop_reason": "end_turn", "usage": {"input_tokens": 44, "output_tokens": 9}}
+SCENARIOS = {
+    "primary ok": ([CHAT], [MESSAGES]),
+    "primary 503": ([ProviderError(503)], [MESSAGES]),
+    "primary timeout": ([TimeoutError("read timed out")], [MESSAGES]),
+    "primary 400": ([ProviderError(400)], [MESSAGES]),
+    "both 429": ([ProviderError(429)], [ProviderError(429)]),
+}
+
+if __name__ == "__main__":
+    for scenario, (first, second) in SCENARIOS.items():
+        providers = [ScriptedProvider("primary", from_chat_completions, first),
+                     ScriptedProvider("secondary", from_messages, second)]
+        result, attempts = complete_with_failover(providers, "Summarize the ticket.", "Order 5521: cracked screen.")
+        served = f"{result.provider} -> {result.text!r}" if result else "no result"
+        print(f"{scenario:<16} {served}\n{'':<16} attempts: {' | '.join(attempts)}")
+
+=== output
+primary ok       primary -> 'Replace the cracked screen.'
+                 attempts: primary:ok
+primary 503      secondary -> 'Send a replacement for the cracked screen.'
+                 attempts: primary:ProviderError(HTTP 503) | secondary:ok
+primary timeout  secondary -> 'Send a replacement for the cracked screen.'
+                 attempts: primary:TimeoutError(read timed out) | secondary:ok
+primary 400      no result
+                 attempts: primary:ProviderError(HTTP 400)
+both 429         no result
+                 attempts: primary:ProviderError(HTTP 429) | secondary:ProviderError(HTTP 429)
+
+=== walkthrough
+- `ChatResult` نوع النتيجة الداخلي الوحيد. `complete` قيمة منطقية واحدة بدل `stop` عند مزوّد و`end_turn` عند آخر.
+- `from_chat_completions` و`from_messages` محوّلان: كل منهما يعرف شكل مزوّد واحد ويعيد `ChatResult`. لا يظهر اسم حقل خاص بمزوّد خارجهما.
+- `ScriptedProvider` مزوّد وهمي يعيد في كل استدعاء العنصر التالي من نصه: رد خام أو استثناء. به تختبر كل مسار عطل دون شبكة.
+- `worth_failover` تحدد الأعطال التي تستحق الانتقال: `TimeoutError` و429 و5xx. أي شيء آخر يوقف السلسلة فوراً.
+- `complete_with_failover` تجرب المزوّدين بالترتيب وتسجل كل محاولة. في الخرج لاحظ أن 400 توقف عند المزوّد الأول، وأن نص المزوّد الثاني يختلف عن نص الأول للتذكرة نفسها.
+
+=== practice
+اجعل الواجهة الداخلية أصغر ما يمكن: ما يحتاجه تطبيقك فقط، لا اتحاد كل ميزات المزوّدين. انتقل عند المهلة و429 و5xx فقط، واجعل 400 و401 و403 أخطاءً ظاهرة في المراقبة. عطّل إعادة المحاولة الداخلية في مكتبة المزوّد أو قلّلها عندما تملك سلسلة انتقال، حتى لا تتضاعف المهلات. سجّل كل محاولة باسم المزوّد ونتيجتها، وراقب نسبة الطلبات التي خدمها البديل. قيّم كل مزوّد في السلسلة على مجموعة التقييم نفسها قبل تفعيله.
+
+=== mistake
+العَرَض: فاتورة المزوّد البديل ترتفع فجأة بينما لا يُسجَّل أي عطل عند الأساسي. السبب الشائع انتقال عند كل استثناء، فخطأ 400 دائم في الطلب صار يُعالج بصمت عند البديل. للتحقق اجمع المحاولات المسجلة حسب نوع الخطأ: أي 400 أو 401 في السجل قبل نجاح البديل علامة خطأ في الكود أو في بيانات الدخول، لا عطل عند المزوّد.
+
+=== comparison
+الأسلوب الهش يكتب `try: openai(...) except Exception: anthropic(...)` في كل مكان يستدعي النموذج، ويقرأ حقول كل مزوّد مباشرة في منطق العمل. تغيير مزوّد يلمس عشرات الملفات، والانتقال يخفي أخطاء الطلب. الأسلوب المعروض يحصر الفروق في المحوّلات، ويحصر قرار الانتقال في دالة واحدة لها قائمة صريحة، ويترك أثراً لكل محاولة.
+
+=== bridge
+في Laravel تعرّف واجهة مثل `PaymentGateway` وتربطها في Service Container بتنفيذ Stripe أو PayPal، ويحقن الكود الواجهة لا التنفيذ. المحوّل هنا الفكرة نفسها. الفرق المهم أن بوابتي الدفع تنفذان العملية نفسها، أما نموذجان مختلفان فيعطيان نصين مختلفين للمدخل نفسه، فالتبديل بينهما قرار يحتاج تقييماً لا مجرد ربط في الحاوية.
+
+=== exercise
+أضف سيناريو `primary 401` يرفع فيه الأساسي `ProviderError(401)`. ماذا يحدث، ولماذا هذا صحيح؟
+--- solution
+أضف `"primary 401": ([ProviderError(401)], [MESSAGES])` إلى `SCENARIOS`. النتيجة `no result` والمحاولات `primary:ProviderError(HTTP 401)` فقط. 401 خطأ في بيانات الدخول عندك، والانتقال كان سيخفيه حتى يتعطل البديل أيضاً.
+
+=== exercise
+أضف مزوّداً ثالثاً باسم `backup` يستعمل `from_chat_completions`، وجرّب سلسلة: الأساسي 503، والثاني مهلة، والثالث ناجح.
+--- solution
+مرّر قائمة ثلاثية: `ScriptedProvider("backup", from_chat_completions, [CHAT])` بعد الاثنين، مع `[ProviderError(503)]` للأول و`[TimeoutError("read timed out")]` للثاني. النتيجة من `backup` والمحاولات `primary:ProviderError(HTTP 503) | secondary:TimeoutError(read timed out) | backup:ok`. الدالة لا تتغير لأنها تمر على أي قائمة.
+
+=== exercise
+اكتب اختباراً يثبت أن خطأ 400 عند الأساسي لا يستدعي المزوّد الثاني أبداً.
+--- solution
+أنشئ `secondary = ScriptedProvider("secondary", from_messages, [MESSAGES])` ومرّره بعد أساسي نصه `[ProviderError(400)]`. بعد الاستدعاء تحقق من `assert len(secondary.script) == 1`. العنصر لم يُسحب، أي أن `complete` لم تُستدعَ.
+
+=== quiz
+q: أي عطل يبرر الانتقال إلى المزوّد التالي؟
+correct: 503 من المزوّد الأساسي
+wrong: 400 لأن المزوّد رفض معاملاً في الطلب
+wrong: 401 لأن المفتاح انتهت صلاحيته
+why: 503 عطل مؤقت عند المزوّد. 400 و401 مشكلتان في طلبك أو بيانات دخولك، والانتقال يخفيهما ولا يصلحهما.
+
+=== quiz
+q: لماذا يحتاج كل مزوّد في السلسلة تقييماً منفصلاً؟
+correct: لأن نموذجاً آخر يعطي مخرجات مختلفة للطلب نفسه
+wrong: لأن المحوّل قد يغيّر نص الرد
+wrong: لأن المزوّد البديل لا يدعم التعليمات
+why: الواجهة الموحدة توحّد الشكل لا السلوك. المحوّل ينقل النص كما هو، والاختلاف يأتي من النموذج نفسه.
+
+=== quiz
+q: ما فائدة `ScriptedProvider` في هذا التصميم؟
+correct: اختبار كل مسار عطل وانتقال دون شبكة وبنتيجة ثابتة
+wrong: تسريع المزوّد الحقيقي
+wrong: الاستغناء عن المحوّلات
+why: المزوّد الوهمي يعيد ما تكتبه له بالترتيب، فتختبر 503 والمهلة و400 متى شئت. المحوّلات تبقى، فهو يستعملها نفسها.
+
+=== interview
+كيف تصمم طبقة تستدعي أكثر من مزوّد نماذج؟
+--- answer
+أعرّف واجهة داخلية صغيرة ونوع نتيجة واحداً، وأضع لكل مزوّد محوّلاً يحول طلبه ورده. أنتقل إلى المزوّد التالي عند المهلة و429 و5xx فقط، وأترك أخطاء 400 تظهر لأنها أخطاء عندي. أسجل كل محاولة وأراقب نسبة ما يخدمه البديل. وأقيّم كل مزوّد على مجموعة التقييم نفسها، لأن الانتقال يغيّر سلوك النموذج لا عنوانه فقط.
+
+=== terms
+Adapter | كود صغير يحول طلب مزوّد ورده إلى الواجهة الداخلية ونوع النتيجة الموحد.
+Failover | الانتقال التلقائي إلى مزوّد بديل عندما يفشل الأساسي فشلاً مؤقتاً.
+
+=== takeaways
+- واجهة داخلية واحدة ونوع نتيجة واحد، والفروق كلها داخل المحوّلات.
+- انتقل عند المهلة و429 و5xx فقط، وسجّل كل محاولة.
+- البديل نموذج آخر بسلوك آخر، فقيّمه قبل أن يخدم المستخدمين.

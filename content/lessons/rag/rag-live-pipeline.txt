@@ -1,0 +1,169 @@
+=== meta
+id: rag-live-pipeline
+title: End-to-End RAG with a Live Model
+objective: ابنِ مساراً كاملاً من السؤال إلى الإجابة المسندة: استرجع، ورقّم المصادر، واطلب الاستشهاد، وافحص في الكود أن كل معرّف مستشهَد به استُرجع فعلاً.
+reference: https://platform.openai.com/docs/api-reference/chat/create
+minutes: 30
+live_command: python3 example.py --live
+live_env: LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+
+=== concept
+مسار RAG له أربع خطوات: استرجاع مقتطفات من مصدر معرفتك، وتجميعها في رسالة مرقّمة، وطلب إجابة منها فقط، وفحص الإجابة قبل أن تصل إلى المستخدم. النموذج لا يرى إلا ما تضعه في الطلب. لذلك تُكتب التعليمات على أن المصادر هي المرجع الوحيد، وتُعطى كل مقتطف معرّفاً مثل `[R-1]`.
+
+التعليمات وحدها لا تضمن الالتزام. النموذج قد يستشهد بمعرّف لم تُرسله، أو يجيب دون استشهاد، أو يضيف جملة من عنده. لذلك يبقى للكود الكلمة الأخيرة: يستخرج المعرّفات من الإجابة ويقارنها بالمعرّفات التي استُرجعت في هذا الطلب نفسه. هذا الفحص يثبت أن المعرّف موجود في السياق المرسل. يثبت وجود المصدر فقط. أما أن الجملة مدعومة فعلاً بنصه فمسألة اقتباس حرفي وتقييم، وقد عالجها درس `rag-citation-contract`.
+
+عندما لا يكفي الدليل تُعطي النموذج مخرجاً صريحاً: رمز ثابت `INSUFFICIENT_EVIDENCE` يعيده بدل التخمين. الرمز الثابت يسهل فحصه بمقارنة نصية، ولا يعتمد على فهم عبارة اعتذار تتغير من رد إلى آخر. وعندما لا يسترجع الكود شيئاً أصلاً فلا داعي لاستدعاء النموذج، فتوفر الطلب وتمنع إجابة من الذاكرة.
+
+=== use
+متجر إلكتروني يضع مساعداً على صفحة الدعم. سأل عميل: هل يستطيع استرداد ثمن طلبه بعد التسليم؟ إن أجاب النموذج من تدريبه العام فقد يعد بمدة لا تعرفها سياسة المتجر، ويصبح الوعد التزاماً على الشركة. المسار الكامل يربط كل جملة بمقتطف من السياسة، ويرفض الرد الذي يستشهد بمصدر لم يُعرض عليه. هذا ما يجعل الخطأ قابلاً للاكتشاف في الكود لا عند شكوى العميل.
+
+=== code
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+
+CHUNKS = {
+    "R-1": "Refunds are available within 30 days of delivery.",
+    "R-2": "Refunds are paid to the original payment method within 5 business days.",
+    "S-1": "Standard shipping takes 3 to 5 business days inside the country.",
+    "S-2": "International orders ship with tracking and take 7 to 14 business days.",
+    "W-1": "Electronics carry a one year warranty against manufacturing defects.",
+    "A-1": "Reset your password from the sign in page using your email address.",
+}
+STOP = {"can", "i", "get", "a", "the", "to", "of", "do", "is", "my", "after", "how", "are", "with", "from", "and", "for", "an"}
+ABSTAIN = "INSUFFICIENT_EVIDENCE"
+RECORDED = "Refunds are available within 30 days of delivery. [R-1]"
+
+
+def words(text: str) -> set:
+    found = re.findall(r"[a-z0-9]+", text.casefold())
+    return {w[:-1] if w.endswith("s") and len(w) > 3 else w for w in found} - STOP
+
+
+def retrieve(question: str, k: int = 2) -> list:
+    scored = [(len(words(question) & words(text)), cid) for cid, text in CHUNKS.items()]
+    return [cid for score, cid in sorted(scored, key=lambda s: (-s[0], s[1])) if score > 0][:k]
+
+
+def build_messages(question: str, ids: list) -> list:
+    sources = "\n".join(f"[{cid}] {CHUNKS[cid]}" for cid in ids)
+    rules = ("Answer only from the numbered sources. Cite every claim as [id]. "
+             f"If the sources do not answer the question, reply exactly {ABSTAIN}.")
+    return [{"role": "system", "content": rules},
+            {"role": "user", "content": f"Sources:\n{sources}\n\nQuestion: {question}"}]
+
+
+def check(answer: str, ids: list) -> str:
+    text = answer.strip()
+    if text == ABSTAIN:
+        return "abstained"
+    cited = re.findall(r"\[([A-Z]+-\d+)\]", text)
+    return "answered" if cited and all(c in ids for c in cited) else "rejected"
+
+
+def env(name: str) -> str:
+    return os.environ.get(name) or sys.exit(f"set {name} to use --live")
+
+
+def ask(messages: list) -> str:
+    url = env("LLM_BASE_URL").rstrip("/") + "/chat/completions"
+    body = {"model": env("LLM_MODEL"), "messages": messages, "temperature": 0}
+    headers = {"Authorization": "Bearer " + env("LLM_API_KEY"), "Content-Type": "application/json"}
+    try:
+        request = urllib.request.Request(url, json.dumps(body).encode(), headers)
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.load(response)["choices"][0]["message"]["content"]
+    except (urllib.error.URLError, KeyError) as error:
+        sys.exit(f"model call failed: {error}")
+
+
+if __name__ == "__main__":
+    question = "Can I get a refund after delivery?"
+    ids = retrieve(question)
+    answer = ask(build_messages(question, ids)) if "--live" in sys.argv else RECORDED
+    print("retrieved:", ", ".join(ids))
+    print("answer:", answer.strip())
+    print("check:", check(answer, ids))
+    print("forged:", check("Refunds last 90 days. [R-9]", ids))
+
+=== output
+retrieved: R-1, R-2
+answer: Refunds are available within 30 days of delivery. [R-1]
+check: answered
+forged: rejected
+
+=== walkthrough
+- `CHUNKS` قاموس صغير لسياسات المتجر، المفتاح معرّف المقتطف والقيمة نصه. ستراه في الدروس التالية من المرحلة نفسها.
+- `retrieve` تحسب لكل مقتطف عدد الكلمات المشتركة مع السؤال بعد حذف كلمات الوصل في `STOP`، وتبقي الأعلى درجة فقط. المقتطف الذي درجته صفر لا يُرجع، والتعادل يُحسم بترتيب المعرّف حتى يبقى الخرج ثابتاً. هذا بديل مبسط يغني عن خدمة تضمين، وفي مشروع حقيقي تضع مكانه البحث المتجهي.
+- `build_messages` تبني رسالة `system` فيها القاعدتان: أجب من المصادر فقط واستشهد بالمعرّف، أو أعد `INSUFFICIENT_EVIDENCE` حرفياً. ثم تضع المصادر مرقّمة في رسالة `user` قبل السؤال.
+- `check` تفحص الإجابة. الرمز الثابت وحده يعني `abstained`. وإلا يجب أن يوجد استشهاد واحد على الأقل وأن يكون كل معرّف مستشهَد به ضمن `ids` وإلا كانت النتيجة `rejected`.
+- `ask` ترسل الرسائل إلى مسار `/chat/completions` وتقرأ النص من `choices[0].message.content`. `temperature` صفر لتقليل التباين بين التشغيلات. أي خطأ شبكة أو شكل رد غير متوقع ينتهي بسطر واحد لا بتتبع طويل.
+- `RECORDED` إجابة مسجَّلة بالشكل الذي يطلبه المثال. بدون `--live` لا يخرج أي طلب، والسطر الأخير يريك رفض استشهاد بمعرّف لم يُسترجع.
+
+=== practice
+شغّل الوضع الحي بتعريف المتغيرات الثلاثة ثم `--live`. ستلاحظ أن النموذج الصغير قد يكتب المعرّف في مكان آخر أو يضيف كلاماً، وأن `check` لا تتأثر بذلك ما دام كل معرّف مسترجعاً.
+
+ضع التعليمات في رسالة `system` والمصادر في رسالة `user`، ودائماً في الترتيب نفسه. لا تثق بإجابة قبل `check`. سجّل المعرّفات المسترجعة مع كل إجابة لتعرف عند الخطأ هل المشكلة في الاسترجاع أم في التوليد، وهذا موضوع آخر درس في المرحلة. وإذا رجع الاسترجاع قائمة فارغة فأعد رمز الامتناع دون استدعاء النموذج.
+
+=== mistake
+العَرَض: المساعد يجيب بثقة، والاستشهاد يشير إلى معرّف لا تعرفه. السبب: قارن المعرّفات بقائمة المقتطفات في الكتالوج كله بدل المعرّفات التي أُرسلت في هذا الطلب، أو لم تفحص شيئاً. التحقق: قارن دائماً بالقائمة التي أرسلتها فعلاً، واطبعها في السجل مع الإجابة.
+
+=== comparison
+الأسلوب الهش: تُرسل السؤال إلى النموذج وتعرض ما يعود. الإجابة تأتي من ذاكرة النموذج ولا يمكن فحصها. الأسلوب المعروض: السياق من مصادرك، والإجابة تحمل معرّفات، والكود يرفض ما لا يثبت. تدفع في المقابل طلب استرجاع وسطوراً إضافية في الطلب، وهو ثمن صغير أمام إجابة يمكن تتبعها.
+
+=== bridge
+المقابل في Laravel هو استدعاء `Http::timeout(60)->post($url, $body)` داخل class خدمة تغلّف الخطوات الأربع. الاختبار في Laravel يستعمل `Http::fake` لتزييف رد النموذج، وهذا يقابل `RECORDED` هنا. الفرق: لا يكفي أن ينجح الطلب بحالة 200، فالنص نفسه يحتاج فحصاً في الكود قبل أن تعرضه.
+
+=== exercise
+اجعل المثال لا يستدعي النموذج عندما لا يسترجع `retrieve` شيئاً، وجرّب السؤال `Do you sell gift cards?`.
+--- solution
+بعد `ids = retrieve(question)` اجعل `answer = ABSTAIN` عندما تكون `ids` فارغة، واستدع `ask` فقط عند وجود مقتطفات. `retrieve("Do you sell gift cards?")` تعيد `[]`، فتطبع `check` القيمة `abstained` دون أي طلب.
+
+=== exercise
+أصلح `check` حتى لا تقبل الإجابة `INSUFFICIENT_EVIDENCE [R-1]`، فهي تجمع بين الامتناع والاستشهاد.
+--- solution
+أضف قبل استخراج الاستشهادات `if ABSTAIN in text: return "rejected"` واترك سطر المقارنة التامة قبله. النتيجة لهذا الرد تصبح `rejected` بدل `answered`، لأن الرمز يجب أن يكون الرد كله.
+
+=== exercise
+استدع `retrieve` بـ `k=1` ثم مرّر إلى `check` الإجابة `Paid in 5 days. [R-2]`. فسّر النتيجة.
+--- solution
+`retrieve(question, 1)` تعيد `["R-1"]` فقط، و`check("Paid in 5 days. [R-2]", ["R-1"])` تعيد `rejected`. المعرّف `R-2` موجود في الكتالوج لكنه لم يُرسل في هذا الطلب، والفحص يقارن بالمعرّفات المرسلة لا بالكتالوج.
+
+=== quiz
+q: لماذا تقارن المعرّفات المستشهَد بها بالمعرّفات المسترجعة في الطلب لا بكل الكتالوج؟
+correct: لأن النموذج لم يرَ إلا المقتطفات المرسلة، واستشهاد بغيرها يعني أنه اخترع أو خمّن
+wrong: لأن الكتالوج الكامل أبطأ في البحث
+wrong: لأن النموذج لا يقبل أكثر من معرّف واحد
+why: السؤال عن مصدر الإجابة في هذا الطلب. معرّف موجود في الكتالوج لكنه لم يُرسل لا يمكن أن تكون الإجابة قد بُنيت عليه. السرعة لا علاقة لها بالفحص.
+
+=== quiz
+q: ما فائدة الرمز الثابت `INSUFFICIENT_EVIDENCE` مقارنةً بعبارة اعتذار حرة؟
+correct: يُفحص بمقارنة نصية بسيطة فيعرف الكود أن الإجابة امتناع
+wrong: يجعل النموذج أدق في الإجابة
+wrong: يوفر عدد رموز الدخل
+why: الرمز لا يحسّن الدقة ولا يغيّر تكلفة الدخل. قيمته أن الكود يميز الامتناع من الإجابة دون محاولة فهم جملة تتغير صياغتها.
+
+=== quiz
+q: أجاب النموذج بجملة سليمة المعنى لكن دون أي استشهاد. ماذا تفعل `check`؟
+correct: ترفضها `rejected` لأن الشرط وجود استشهاد واحد على الأقل
+wrong: تقبلها لأن المعنى سليم
+wrong: تعتبرها امتناعاً
+why: الفحص يخص الإسناد. إجابة بلا معرّف لا يمكن ربطها بمصدر، فتُرفض حتى لو كانت صحيحة. القبول يعتمد على المعرّف لا على قناعتك بالمعنى.
+
+=== interview
+كيف تمنع مساعد RAG من الاستشهاد بمصدر لم يطلع عليه؟
+--- answer
+أرقّم المصادر المرسلة في الطلب، وأطلب من النموذج الاستشهاد بالمعرّف. بعد الرد أستخرج كل معرّف بتعبير نمطي وأقارنه بمجموعة المعرّفات المرسلة في هذا الطلب، وأرفض الإجابة إن وُجد معرّف خارجها. أضيف رمزاً ثابتاً للامتناع، وأتجاوز استدعاء النموذج عندما يكون الاسترجاع فارغاً. هذا الفحص يثبت وجود المصدر فقط، فأكمله باقتباس حرفي وتقييم دعم الادعاء.
+
+=== terms
+Source id | معرّف مرقّم مثل `R-1` يُلصق بكل مقتطف في الطلب ويستشهد به النموذج.
+Abstain token | رمز ثابت يعيده النموذج عند غياب الدليل ليميزه الكود بمقارنة نصية.
+Stop words | كلمات وصل كثيرة الورود تُحذف من الاستعلام حتى لا تصنع تطابقاً زائفاً.
+
+=== takeaways
+- أرسل المقتطفات مرقّمة، واطلب الإجابة منها فقط مع الاستشهاد بالمعرّف.
+- فحص الكود هو الضمان: كل معرّف مستشهَد به يجب أن يكون ضمن ما أُرسل في الطلب نفسه.
+- عند غياب الدليل استعمل رمز امتناع ثابتاً، وعند استرجاع فارغ لا تستدعِ النموذج.

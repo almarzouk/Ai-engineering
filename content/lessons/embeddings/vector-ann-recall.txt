@@ -1,0 +1,152 @@
+=== meta
+id: vector-ann-recall
+title: Approximate Nearest Neighbours & Recall
+objective: ابنِ فهرس IVF بسيطاً، وقِس recall@k ونسبة المتجهات المفحوصة عند 1 و2 و4 probes مقارنةً بالبحث الدقيق.
+reference: https://github.com/pgvector/pgvector
+minutes: 30
+
+=== concept
+البحث الدقيق exact search يقارن متجه السؤال بكل متجه مخزن ثم يرتب. نتيجته صحيحة دائماً، لكن زمنه يتناسب مع عدد المتجهات. مع آلاف المتجهات لا تلاحظ ذلك، ومع ملايين منها يصبح كل استعلام بطيئاً. الفهرس التقريبي approximate nearest neighbour، ويُختصر ANN، لا يقارن إلا بجزء من المتجهات، فيكون أسرع، وقد يفوّته بعض الجيران الحقيقيين.
+
+ما يضيع يُقاس بـ recall@k: من أفضل k نتيجة دقيقة، كم نتيجة وجدها الفهرس. قيمة 0.9 تعني أن 9 من كل 10 نتائج صحيحة وواحدة غائبة، وهذه النتيجة الغائبة لا يظهر أنها غابت. المتوسط يخفي أيضاً استعلامات سيئة، فاطبع الأسوأ لا المتوسط وحده.
+
+الفهرس IVF يقسم المتجهات إلى قوائم lists حول مراكز تُحسب بخوارزمية تجميع. عند الاستعلام يختار أقرب مراكز عددها `probes` ويفحص متجهات قوائمها فقط. زيادة `probes` ترفع recall وتزيد المفحوص، وإذا فحصت كل القوائم عاد البحث دقيقاً. الفهرس HNSW بنية مختلفة: رسم بياني متعدد الطبقات، كل متجه فيه موصول بعدد محدود من جيرانه، ويبدأ البحث من الطبقة العليا ويقترب خطوة خطوة. له معاملان عند البناء هما `m` وهو أقصى عدد وصلات لكل متجه في الطبقة، و`ef_construction` وهو حجم قائمة المرشحين أثناء البناء، ومعامل عند البحث هو `ef_search` وهو حجم قائمة المرشحين أثناء البحث. رفع أيٍّ منها يحسّن recall على حساب الزمن، ورفع الأولين يبطئ البناء أيضاً.
+
+لا توجد قيمة تناسب كل البيانات. توزيع متجهاتك وأسئلتك هو ما يحدد recall، فقِسه دائماً بمقارنة نتائج الفهرس بنتائج البحث الدقيق على أسئلة تمثل استعمالك. المثال يستعمل بيانات اصطناعية بذرة ثابتة وفهرساً مبسطاً، لا فهرساً من مكتبة حقيقية.
+
+=== use
+عندك مليونا مقتطف وبحثك الدقيق يأخذ ثانية، والمطلوب 100 ميلي ثانية. تضيف فهرساً تقريبياً فيصبح الاستعلام سريعاً، وبعد أسبوع يشكو الدعم أن المساعد "لم يجد" سياسة موجودة. كان الفهرس يفوّت أحد أهم المقتطفات في عُشر الاستعلامات، ولم يقس أحد recall قبل التفعيل. القياس على عينة أسئلة كان سيكشف ذلك ويحدد قيمة `probes` أو `ef_search` المناسبة.
+
+=== code
+import random
+
+DIM, CLUSTERS, LISTS, K = 8, 8, 8, 10
+
+
+def make_data(rng: random.Random, count: int = 400) -> list:
+    centers = [[rng.uniform(-3, 3) for _ in range(DIM)] for _ in range(CLUSTERS)]
+    return [[x + rng.gauss(0, 1.3) for x in rng.choice(centers)] for _ in range(count)]
+
+
+def dist(a: list, b: list) -> float:
+    return sum((x - y) ** 2 for x, y in zip(a, b))
+
+
+def exact_top_k(vectors: list, query: list, k: int) -> list:
+    return sorted(range(len(vectors)), key=lambda i: (dist(vectors[i], query), i))[:k]
+
+
+def build_ivf(vectors: list, rng: random.Random, rounds: int = 10) -> tuple:
+    centroids = [list(vectors[i]) for i in rng.sample(range(len(vectors)), LISTS)]
+    for _ in range(rounds):
+        members = assign(vectors, centroids)
+        for c, ids in enumerate(members):
+            if ids:
+                centroids[c] = [sum(vectors[i][d] for i in ids) / len(ids) for d in range(DIM)]
+    return centroids, assign(vectors, centroids)
+
+
+def assign(vectors: list, centroids: list) -> list:
+    members = [[] for _ in centroids]
+    for i, vector in enumerate(vectors):
+        members[min(range(len(centroids)), key=lambda c: dist(vector, centroids[c]))].append(i)
+    return members
+
+
+def ivf_top_k(vectors: list, index: tuple, query: list, k: int, probes: int) -> tuple:
+    centroids, members = index
+    nearest = sorted(range(len(centroids)), key=lambda c: dist(query, centroids[c]))[:probes]
+    candidates = [i for c in nearest for i in members[c]]
+    ranked = sorted(candidates, key=lambda i: (dist(vectors[i], query), i))
+    return ranked[:k], len(candidates)
+
+
+if __name__ == "__main__":
+    rng = random.Random(42)
+    vectors = make_data(rng)
+    index = build_ivf(vectors, rng)
+    queries = [[x + rng.gauss(0, 0.5) for x in rng.choice(vectors)] for _ in range(40)]
+    truth = [exact_top_k(vectors, q, K) for q in queries]
+    print(f"vectors {len(vectors)}, lists {LISTS}, exact search scans 100% of them")
+    for probes in (1, 2, 4):
+        hits = scanned = 0
+        for q, expected in zip(queries, truth):
+            found, count = ivf_top_k(vectors, index, q, K, probes)
+            hits += len(set(found) & set(expected))
+            scanned += count
+        print(f"probes {probes}: recall@{K} {hits / (K * len(queries)):.2f}, scanned {scanned / (len(vectors) * len(queries)):.0%}")
+
+=== output
+vectors 400, lists 8, exact search scans 100% of them
+probes 1: recall@10 0.84, scanned 13%
+probes 2: recall@10 0.96, scanned 26%
+probes 4: recall@10 0.99, scanned 49%
+
+=== walkthrough
+- `make_data` تولّد 400 متجهاً من 8 أبعاد حول 8 مراكز عشوائية بضجيج غاوسي، فتبدو كبيانات لها تجمعات. البذرة 42 تجعل الخرج ثابتاً. الأرقام اصطناعية.
+- `exact_top_k` هي البحث الدقيق: ترتب كل المتجهات بالمسافة وتأخذ أول k، وتكسر التعادل بالمعرّف. هي المرجع الذي يُقاس عليه الفهرس.
+- `build_ivf` تختار `LISTS` متجهات مراكز أولية، ثم تكرر عشر مرات: تسند كل متجه إلى أقرب مركز بـ `assign`، وتنقل كل مركز إلى متوسط أعضائه. هذه خوارزمية k-means مبسطة، وهي ما تفعله مكتبات IVF عند التدريب.
+- `ivf_top_k` تختار أقرب `probes` مراكز للسؤال، وتجمع متجهات قوائمها مرشحين، وترتبهم وتأخذ أول k. تعيد أيضاً عدد المرشحين المفحوصين.
+- الحلقة الرئيسية تبني 40 سؤالاً قريباً من البيانات وتحسب الحقيقة الدقيقة لكل منها، ثم تقيس لكل قيمة `probes`: recall@10 ونسبة المفحوص من كل المتجهات. النسبة لا تشمل مقارنة السؤال بالمراكز الثمانية، وهي كلفة صغيرة هنا.
+- الخرج: probe واحد يفحص 13% من المتجهات ويجد 84% من الجيران الصحيحين، وprobes 2 يفحص 26% ويجد 96%، وprobes 4 يفحص 49% ويجد 99%. كل زيادة في الجودة تُدفع من المفحوص، وتتناقص الفائدة كلما اقتربت من 1.
+
+=== practice
+قِس قبل أن تفعّل الفهرس وبعده. جهّز عينة أسئلة حقيقية، واحسب النتائج الدقيقة مرة واحدة، ثم غيّر معاملات الفهرس واحسب recall@k لكل ضبط. اطبع أسوأ استعلام لا المتوسط فقط. اختر أقل ضبط يعطي recall مقبولاً لمنتجك، ثم أعد القياس عندما تتضاعف البيانات أو يتغير نموذج التضمين. لا تقارن فهرسين إلا بالأسئلة نفسها والمقياس نفسه.
+
+=== mistake
+بعد إضافة الفهرس تغيّرت نتائج بعض الأسئلة ولا يعرف أحد السبب. هذا متوقع، فالفهرس التقريبي يعطي نتائج مختلفة عن الدقيقة. قارن نتيجة سؤال محدد بنتيجة البحث الدقيق: إن غاب منها مقتطف مهم فارفع `probes` أو `ef_search`، وإن بقيت الغيابات فراجع كيف بُني الفهرس. لا تحكم بالمتوسط وحده، فمتوسط 0.84 هنا يخفي استعلامات لم تجد إلا خُمس جيرانها.
+
+=== comparison
+الأسلوب الهش يفعّل الفهرس لأن الاستعلام أسرع، ويعتبر أن النتائج هي نفسها. الأسلوب المعروض يحتفظ بالبحث الدقيق مرجعاً، ويقيس recall والمفحوص معاً لكل ضبط، ويختار نقطة على المنحنى بقرار صريح. البحث الدقيق نفسه خيار جيد حين تكون البيانات صغيرة أو حين تُصفّى إلى مئات الصفوف قبل الترتيب.
+
+=== exercise
+غيّر `probes` إلى 8 وهو عدد القوائم كلها. ما recall وما نسبة المفحوص؟ وماذا يعني ذلك؟
+--- solution
+غيّر الحلقة إلى `for probes in (1, 2, 4, 8)`. يطبع `probes 8: recall@10 1.00, scanned 100%`. فحص كل القوائم يعيد البحث الدقيق، ولا فائدة سرعة منه. هذا ما يقوله pgvector أيضاً عن ضبط `probes` على عدد القوائم.
+
+=== exercise
+اجعل `LISTS = 16` وأعد التشغيل مع `probes` في `(1, 2, 4, 8)`. قارن مع 8 قوائم عند recall قريب من 0.96.
+--- solution
+مع 16 قائمة يظهر `probes 1: 0.73 / 9%` و`probes 2: 0.89 / 14%` و`probes 4: 0.97 / 24%` و`probes 8: 1.00 / 47%`. مع 8 قوائم يبلغ 0.96 عند probes 2 وفحص 26%، ومع 16 قائمة يبلغ 0.97 عند probes 4 وفحص 24%. القوائم الأكثر أصغر حجماً فتحتاج probes أكثر لبلوغ الجودة نفسها، والمفحوص عندها متقارب هنا. أثر عدد القوائم يتبع بياناتك، فقِسه.
+
+=== exercise
+احسب recall لكل سؤال على حدة عند `probes` يساوي 1 ثم 2، واطبع أقل قيمة وعدد الأسئلة التي لم تبلغ 1.0.
+--- solution
+بعد بناء `queries` و`truth` احسب `scores = [len(set(ivf_top_k(vectors, index, q, K, probes)[0]) & set(t)) / K for q, t in zip(queries, truth)]` ثم اطبع `min(scores)` و`sum(s < 1 for s in scores)`. عند probe واحد أقل قيمة 0.2 و20 سؤالاً من 40 لم تبلغ 1.0. عند probes 2 أقل قيمة 0.5 و9 أسئلة. المتوسط 0.84 يخفي سؤالاً لم يجد إلا نتيجتين من عشر.
+
+=== quiz
+q: ماذا يقيس recall@10 لفهرس تقريبي؟
+correct: كم من أفضل 10 نتائج دقيقة وجدها الفهرس
+wrong: كم ثانية يوفرها الفهرس مقارنة بالبحث الدقيق
+wrong: كم من النتائج العشر المعادة تتعلق بالسؤال
+why: recall مقارنة بالحقيقة الدقيقة، ولا يقيس السرعة ولا صلة النتيجة بسؤال المستخدم. صلة النتائج تقيسها مقاييس مثل hit rate على أسئلة موسومة.
+
+=== quiz
+q: رفعت `probes` من 2 إلى 4 فارتفع recall من 0.96 إلى 0.99. ما الثمن؟
+correct: يفحص الفهرس عدداً أكبر من القوائم، فيزيد زمن كل استعلام
+wrong: يزداد زمن بناء الفهرس لأن المراكز تُعاد حسابها
+wrong: لا ثمن، فكل زيادة في probes مجانية
+why: `probes` معامل بحث لا بناء. يزيد عدد المتجهات المفحوصة فيزيد الزمن. المراكز تُحسب مرة واحدة عند بناء الفهرس.
+
+=== quiz
+q: لماذا لا يكفي متوسط recall لقبول فهرس؟
+correct: لأن المتوسط يخفي استعلامات سيئة لا تجد إلا جزءاً من جيرانها
+wrong: لأن المتوسط يتغير مع كل تشغيل بلا بذرة
+wrong: لأن recall يقاس لسؤال واحد فقط
+why: المستخدم يرى استعلامه هو لا المتوسط، وفي المثال سؤال لم يجد إلا خُمس جيرانه. التغير بين التشغيلات والقياس لسؤال واحد ليسا سبب المشكلة.
+
+=== interview
+مدير يسأل لماذا تغيّرت بعض نتائج البحث بعد أن أضفنا فهرساً. كيف تشرح وكيف تتصرف؟
+--- answer
+الفهرس التقريبي يبدل بعض الدقة بالسرعة، فيفوّت أحياناً جاراً حقيقياً. أقيس recall@k بمقارنة نتائجه بالبحث الدقيق على أسئلة تمثل الاستعمال، وأنظر إلى الأسوأ لا المتوسط فقط. أرفع معامل البحث، وهو `probes` في IVF و`ef_search` في HNSW، حتى يبلغ recall ما يحتاجه المنتج، وأقبل الزمن الناتج أو أعيد النظر في الفهرس. وأعيد القياس عند نمو البيانات.
+
+=== terms
+ANN | بحث تقريبي عن أقرب الجيران، يفحص جزءاً من المتجهات فيسرع ويقبل أن يفوّت بعض الجيران.
+Recall | نسبة النتائج الدقيقة الصحيحة التي وجدها الفهرس من أفضل k.
+IVF | فهرس يقسم المتجهات إلى قوائم حول مراكز ويفحص أقرب القوائم للسؤال.
+HNSW | فهرس رسم بياني متعدد الطبقات يتنقل فيه البحث بين الجيران المتصلين.
+
+=== takeaways
+- الفهرس التقريبي أسرع لأنه يفحص جزءاً من المتجهات، وثمنه recall أقل من 1.
+- في IVF ترفع `probes` فيرتفع recall ويزيد المفحوص. وفي HNSW ترفع `ef_search`.
+- قِس recall@k ونسبة المفحوص على أسئلتك بمقارنة البحث الدقيق، وانظر إلى أسوأ استعلام.

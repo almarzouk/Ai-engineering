@@ -1,0 +1,186 @@
+=== meta
+id: embedding-api-batching
+title: Calling an Embeddings API in Batches
+objective: أرسل نصوصاً إلى واجهة التضمين على دفعات، وأعد ترتيب المتجهات بالحقل `index`، وتحقق من أبعادها، وتجاوز ما سبق تضمينه بتجزئة المحتوى.
+reference: https://developers.openai.com/api/reference/resources/embeddings/methods/create
+minutes: 30
+live_command: python3 example.py --live
+live_env: LLM_BASE_URL, LLM_API_KEY, LLM_EMBEDDING_MODEL
+
+=== concept
+واجهة التضمين طلب `POST` إلى `{base}/embeddings` جسمه JSON فيه `model` و`input`. الحقل `input` يقبل نصاً واحداً أو قائمة نصوص، وإرسال القائمة هو ما نسميه الدفعة batch. دفعة واحدة من 50 نصاً أرخص في الزمن من 50 طلباً، لأن كل طلب يدفع كلفة الشبكة والمصادقة من جديد.
+
+الرد قائمة `data`، وكل عنصر فيه `embedding` وهو المتجه، و`index` وهو موضع النص في القائمة التي أرسلتها. لا تفترض أن ترتيب العناصر في الرد هو ترتيب الإرسال. رتّبها بـ `index` ثم تحقق أن الفهارس هي `0` إلى `n-1` دون نقص أو تكرار. وتحقق أن كل المتجهات لها الطول نفسه، فمتجه أقصر يعني رداً معطوباً أو نموذجاً مختلفاً دخل الفهرس بالخطأ.
+
+لكل مزوّد حدود على الطلب: عدد النصوص في الدفعة، وعدد رموز كل نص، ومجموع الرموز في الطلب. اقرأ حدود مزوّدك ولا تنقل أرقام غيره، وقسّم القائمة إلى دفعات أصغر منها. الحقل `usage` يحمل `prompt_tokens` و`total_tokens` فقط، لأن النموذج لا يولّد نصاً. فالتكلفة تُحسب على رموز الدخل، وتتحقق من تسعيرها في صفحة مزوّدك.
+
+أرخص طلب هو الذي لا يُرسل. جزّئ كل نص بدالة hash، واحفظ المتجه تحت مفتاح مشتق من النموذج والنص. عند التشغيل التالي لا ترسل إلا النصوص التي لا مفتاح لها. النص المكرر داخل القائمة يُرسل مرة واحدة أيضاً.
+
+=== use
+تفهرس مستندات دعم العملاء كل ليلة، وأغلبها لم يتغير منذ البارحة. الكود الساذج يرسل 5000 نص كل ليلة ويدفع ثمنها كلها، ثم يخلط في الفهرس متجهات ضاعت رتبتها لأن الرد لم يُرتَّب. بدفعات مرتبة بـ `index` وتجزئة محتوى، يُرسل ما تغيّر فقط، وكل متجه يعود إلى نصه الصحيح.
+
+=== code
+import hashlib
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+TEXTS = [
+    "Refunds are issued within 14 days.",
+    "Shipping is free above 50 dollars.",
+    "Refunds are issued within 14 days.",
+    "Reset your password from the account page.",
+    "Invoices are emailed on the first of the month.",
+]
+
+
+def text_key(model: str, text: str) -> str:
+    return hashlib.sha256(f"{model}\n{text}".encode("utf-8")).hexdigest()[:12]
+
+
+def batches(items: list, size: int):
+    for start in range(0, len(items), size):
+        yield items[start:start + size]
+
+
+def parse(response: dict, count: int) -> tuple:
+    data = sorted(response["data"], key=lambda item: item["index"])
+    if [item["index"] for item in data] != list(range(count)):
+        raise ValueError("Missing or duplicate index in response")
+    vectors = [item["embedding"] for item in data]
+    if len({len(vector) for vector in vectors}) != 1:
+        raise ValueError("Vectors in one response differ in dimension")
+    return vectors, response["usage"]["prompt_tokens"]
+
+
+def embed_all(texts: list, cache: dict, send, model: str, batch_size: int) -> tuple:
+    missing = list(dict.fromkeys(t for t in texts if text_key(model, t) not in cache))
+    calls = tokens = 0
+    for batch in batches(missing, batch_size):
+        vectors, used = parse(send({"model": model, "input": batch}), len(batch))
+        for text, vector in zip(batch, vectors):
+            cache[text_key(model, text)] = vector
+        calls, tokens = calls + 1, tokens + used
+    if len({len(vector) for vector in cache.values()}) > 1:
+        raise ValueError("Cache mixes dimensions")
+    return [cache[text_key(model, t)] for t in texts], calls, tokens
+
+
+def simulated_send(body: dict) -> dict:
+    data = []
+    for index, text in enumerate(body["input"]):
+        digest = hashlib.sha256(text.encode("utf-8")).digest()
+        data.append({"object": "embedding", "index": index, "embedding": [round(b / 255, 3) for b in digest[:4]]})
+    data.reverse()  # real servers may not return items in input order
+    words = sum(len(text.split()) for text in body["input"])
+    return {"object": "list", "data": data, "model": body["model"], "usage": {"prompt_tokens": words, "total_tokens": words}}
+
+
+def live_send(body: dict) -> dict:
+    request = urllib.request.Request(
+        os.environ["LLM_BASE_URL"].rstrip("/") + "/embeddings",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Authorization": "Bearer " + os.environ["LLM_API_KEY"], "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        sys.exit(f"HTTP {error.code}: {error.read().decode('utf-8')[:300]}")
+    except urllib.error.URLError as error:
+        sys.exit(f"Connection failed: {error.reason}")
+
+
+if __name__ == "__main__":
+    live = "--live" in sys.argv
+    model = os.environ["LLM_EMBEDDING_MODEL"] if live else "demo-embedding"
+    send = live_send if live else simulated_send
+    cache = {text_key(model, TEXTS[1]): [0.1, 0.2, 0.3, 0.4]}  # already embedded earlier
+    vectors, calls, tokens = embed_all(TEXTS, cache, send, model, batch_size=2)
+    print(f"texts: {len(TEXTS)}, requests: {calls}, input tokens: {tokens}, dimension: {len(vectors[0])}")
+    print("duplicate text shares one vector:", vectors[0] == vectors[2])
+    print("order kept:", vectors[3] == parse(send({"model": model, "input": [TEXTS[3]]}), 1)[0][0])
+    _, calls, tokens = embed_all(TEXTS, cache, send, model, batch_size=2)
+    print(f"second run: requests {calls}, input tokens {tokens}")
+
+=== output
+texts: 5, requests: 2, input tokens: 22, dimension: 4
+duplicate text shares one vector: True
+order kept: True
+second run: requests 0, input tokens 0
+
+=== walkthrough
+- `text_key` تبني مفتاح التخزين من اسم النموذج والنص معاً. تغيير النموذج يغيّر كل المفاتيح، فلا يُخلط متجه نموذج قديم بنموذج جديد. هذا امتداد لفكرة فضاء التمثيل من درس العقد.
+- `batches` تقطع القائمة إلى دفعات بحجم ثابت. حجم الدفعة هنا 2 ليظهر التقطيع، وفي الإنتاج يحدده حد مزوّدك.
+- `parse` ترتّب `data` بـ `index`، وترفض الرد إن لم تكن الفهارس `0` إلى `n-1`، وترفض اختلاف أطوال المتجهات، وتعيد المتجهات مع `prompt_tokens`.
+- `embed_all` تحذف النصوص المخزنة والمكررة بـ `dict.fromkeys` مع حفظ الترتيب، وترسل الباقي دفعات، وتخزن كل متجه تحت مفتاحه. ثم تفحص أن المخزن كله بطول واحد، وتعيد المتجهات بترتيب النصوص الأصلي.
+- `simulated_send` ترد بشكل الرد الحقيقي دون شبكة: متجهات من 4 أبعاد مشتقة من تجزئة النص، وعناصر `data` معكوسة عمداً لتختبر ترتيب `index`. الأرقام الأربعة وهمية، ونموذج حقيقي يعطي مئات الأبعاد.
+- التشغيل الأول يرسل طلبين فقط: النصوص الخمسة فيها نص مخزن ونص مكرر، فيبقى ثلاثة نصوص فريدة في دفعتين. التشغيل الثاني لا يرسل شيئاً. `live_send` هو المسار الحي ويمر بـ `parse` نفسها.
+
+=== practice
+شغّل الوضع الحي بتعريف `LLM_BASE_URL` و`LLM_API_KEY` و`LLM_EMBEDDING_MODEL` ثم أضف `--live`. اسم نموذج التضمين غير اسم نموذج المحادثة، فاقرأه من قائمة نماذج مزوّدك. الخادم المحلي المستعمل لتأليف هذا الدرس لا يدعم التضمين، فيرد بـ HTTP 501 ويطبع المثال سطر خطأ واحداً. لم يُجرَّب المسار الحي هنا على خدمة تضمين حقيقية.
+
+اضبط حجم الدفعة على حد مزوّدك. تحقق من الفهارس والأبعاد عند كل رد، وخزّن المتجهات مع اسم النموذج. عند خطأ مؤقت مثل 429 أو 5xx أعد المحاولة بتأخير متزايد، ولا تعد إرسال الدفعات التي نجحت.
+
+=== mistake
+بعد الفهرسة تعيد الاستعلامات نتائج غير مترابطة، وتجد أن متجه نص يطابق نصاً آخر. السبب غالباً ربط المتجهات بالنصوص حسب موضعها في الرد دون النظر إلى `index`. افحص بإرسال دفعة من نصين مختلفين تماماً وقارن كل متجه بنتيجة طلب لنص واحد. وإن ظهر خطأ أبعاد عند الإدراج في قاعدة البيانات فاطبع `len(vector)` لكل دفعة، فالسبب غالباً أن نموذجاً أو قيمة `dimensions` تغيّرت بين تشغيلين.
+
+=== comparison
+الأسلوب الهش يرسل نصاً في كل طلب، ويفترض أن الرد بترتيب الإرسال، ويعيد تضمين كل شيء في كل تشغيل. الأسلوب المعروض يجمع النصوص في دفعات، ويربط كل متجه بنصه عبر `index`، ويفحص الأبعاد قبل التخزين، ويرسل ما تغير فقط، فتقل الطلبات والتكلفة ويُكشف الرد المعطوب مبكراً.
+
+=== bridge
+في Laravel توفر حزمة `laravel/ai` الدالة `Embeddings::for([...])->generate()` التي تقبل قائمة نصوص وتعيد المتجهات في `embeddings`، ولها `->cache()` لتخزين النتائج. الفرق المهم أن تخزين المتجه في الحزمة تخزين مؤقت بمدة، بينما فهرسك يحتاج مفتاحاً دائماً مبنياً من النموذج والمحتوى، حتى تعرف ما تغيّر وتعيد تضمينه فقط. التحقق من الفهارس والأبعاد يبقى عليك في الحالتين.
+
+=== exercise
+اجعل حجم الدفعة 1 ثم 3 وشغّل المثال. كم طلباً يُرسل في كل حالة وكم رمزاً؟
+--- solution
+غيّر `batch_size=2` في الاستدعاء الأول إلى `1` ثم إلى `3`. مع `1` يطبع `requests: 3`، ومع `3` يطبع `requests: 1`، وعدد رموز الدخل يبقى `22` في الحالتين. حجم الدفعة يغيّر عدد الطلبات لا عدد الرموز المدفوعة.
+
+=== exercise
+غيّر اسم النموذج من `demo-embedding` إلى `other-model` مع إبقاء المخزن كما هو. ما الذي يتغير ولماذا؟
+--- solution
+في الكتلة الرئيسية اجعل `model = "other-model"` ثم شغّل. المخزن الأولي بُني بمفتاح النموذج القديم، فلا يُعدّ النص الثاني مخزناً، ويدخل ضمن أربعة نصوص فريدة. تصبح الطلبات `2` ورموز الدخل `28` بدل `22`. هذا السلوك مطلوب: متجهات نموذجين لا تُخلط.
+
+=== exercise
+اكتب اختباراً يمرر إلى `embed_all` دالة إرسال تعيد متجهاً من 3 أبعاد في عنصر واحد من الرد، وتحقق أن الدالة ترفع `ValueError`. ثم اختبر `parse` برد فيه `index` مكرر.
+--- solution
+عرّف `def bad(body): r = simulated_send(body); r["data"][0]["embedding"] = r["data"][0]["embedding"][:3]; return r` ثم نفّذ `embed_all(TEXTS, {}, bad, "m", 2)` داخل `try`. يُرفع الخطأ `Vectors in one response differ in dimension`. للفهرس المكرر ابنِ ردّاً بـ `simulated_send` ثم اجعل `index` في عنصرين `0`، فيرفع `parse` الخطأ `Missing or duplicate index in response`. الرد المعطوب لا يدخل المخزن.
+
+=== quiz
+q: لماذا ترتّب عناصر `data` بالحقل `index` ولا تعتمد على ترتيب ظهورها؟
+correct: لأن `index` هو ما يربط المتجه بنصه في القائمة المرسلة، وترتيب الظهور لا يضمنه العقد
+wrong: لأن `index` يحمل درجة التشابه بين النصوص
+wrong: لأن الرد يرتّب النصوص تلقائياً من الأقصر إلى الأطول
+why: `index` موضع النص في `input`. ترتيب عناصر القائمة في الرد لا يُبنى عليه ربط. ولا علاقة لـ `index` بالتشابه أو بطول النص.
+
+=== quiz
+q: لماذا يدخل اسم النموذج في مفتاح التخزين مع النص؟
+correct: لأن النص نفسه يعطي متجهاً مختلفاً في نموذج مختلف، فلا يجوز أن يُعاد متجه نموذج آخر
+wrong: لأن اسم النموذج يقصّر المفتاح
+wrong: لأن التجزئة تتطلب نصين دائماً
+why: لكل نموذج فضاء تمثيل خاص. مفتاح بالنص وحده يعيد متجهاً قديماً بعد تغيير النموذج فتختلط الفضاءات. الأمر لا يتعلق بطول المفتاح ولا بمتطلبات دالة التجزئة.
+
+=== quiz
+q: ما الذي يظهر في `usage` ردّ التضمين، وماذا يعني ذلك للتكلفة؟
+correct: رموز الدخل فقط، فالتكلفة تتناسب مع طول النصوص المرسلة
+wrong: رموز الدخل والخرج، والخرج هو الأغلى
+wrong: لا يظهر شيء، والتكلفة تتناسب مع عدد الطلبات
+why: النموذج يقرأ نصاً ويعيد أرقاماً ولا يولّد نصاً، فلا رموز خرج. الدفعة الأكبر لا تقلل الرموز المدفوعة، لكنها تقلل عدد الطلبات والزمن.
+
+=== interview
+تفهرس 200 ألف مستند ويتغير منها كل يوم نحو واحد في المئة. كيف تصمم خطوة التضمين؟
+--- answer
+أحسب لكل مستند تجزئة من النموذج والمحتوى، وأقارنها بما هو مخزن، فأضمّن الجديد والمتغير فقط. أقسمها إلى دفعات بحجم أصغر من حدود المزوّد، وأرتّب كل رد بـ `index` وأتحقق من الأبعاد قبل الكتابة. أعيد المحاولة بتأخير عند 429 دون إعادة الدفعات الناجحة. وأسجل رموز كل تشغيل لأعرف التكلفة، وأعيد التضمين كاملاً عند تغيير النموذج فقط.
+
+=== terms
+Batch | قائمة نصوص ترسل في طلب تضمين واحد بدل طلب لكل نص.
+Content hash | بصمة قصيرة مشتقة من محتوى النص تتغير إذا تغير المحتوى، وتُستعمل لمعرفة ما تغيّر.
+Cache key | المفتاح الذي يُخزن تحته المتجه، ويُبنى هنا من اسم النموذج وتجزئة النص.
+Rate limit | حد يفرضه المزوّد على عدد الطلبات أو الرموز في فترة زمنية، ويرد عند تجاوزه بالحالة 429.
+
+=== takeaways
+- أرسل النصوص دفعات، ورتّب الرد بـ `index`، وتحقق من الفهارس ومن تساوي الأبعاد قبل التخزين.
+- ابنِ مفتاح التخزين من النموذج والنص، فلا تُرسل إلا ما لم يُضمَّن.
+- الدفعة تقلل الطلبات لا الرموز، والتكلفة على رموز الدخل.

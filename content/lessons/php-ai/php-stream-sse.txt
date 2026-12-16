@@ -1,0 +1,180 @@
+=== meta
+id: php-stream-sse
+title: Streaming Responses in PHP
+objective: حلّل بث Server-Sent Events من نموذج في PHP وهو يصل قطعاً مقطوعة عشوائياً، واجمع النص حتى `[DONE]`.
+reference: https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream
+minutes: 30
+language: php
+live_command: php example.php --live
+live_env: LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+
+=== concept
+مع `"stream": true` لا ينتظر الخادم اكتمال الرد. يرسل أحداث Server-Sent Events، وهي نص بسيط: كل حدث سطر أو أكثر، والحدث ينتهي بسطر فارغ. السطر الذي يبدأ بـ `data:` يحمل JSON فيه `choices[0].delta.content`، أي القطعة الجديدة من النص. السطر الذي يبدأ بنقطتين `:` تعليق، ويستعمله بعض الخوادم لإبقاء الاتصال حياً. في Chat Completions ينتهي البث بالسطر `data: [DONE]`.
+
+الشبكة لا تعرف حدود الأحداث. curl يسلّمك البايتات كما وصلت، فقد تحمل القطعة الواحدة نصف حدث، أو حدثين ونصفاً، أو نصف حرف عربي في UTF-8. لذلك لا تحلل القطعة مباشرة. أضفها إلى مخزن buffer، واقتطع منه كل حدث اكتمل بسطر فارغ، واترك الباقي للقطعة التالية.
+
+في PHP يستقبل curl القطع عبر `CURLOPT_WRITEFUNCTION`: دالة تُستدعى مع كل قطعة، ويجب أن تعيد عدد البايتات التي عالجتها. إعادة رقم مختلف توقف النقل.
+
+=== use
+واجهة دعم العملاء تعرض رد النموذج وهو يُكتب، بدل أن ينتظر العميل ثواني أمام شاشة فارغة. محلل يفترض أن كل قطعة حدث كامل يعمل على جهازك لأن الخادم المحلي سريع، ثم يرمي `JsonException` في الإنتاج عندما تصل قطعة مقطوعة عبر الشبكة. والمحلل الذي ينتظر انقطاع الاتصال بدل `[DONE]` لا يميّز رداً اكتمل من رد انقطع.
+
+=== code
+<?php
+
+declare(strict_types=1);
+
+final class SseParser
+{
+    private string $buffer = '';
+    public int $events = 0;
+    public bool $done = false;
+    public ?string $finishReason = null;
+
+    public function feed(string $bytes): string
+    {
+        $this->buffer .= $bytes;
+        $text = '';
+        while (($end = strpos($this->buffer, "\n\n")) !== false) {
+            $text .= $this->event(substr($this->buffer, 0, $end));
+            $this->buffer = substr($this->buffer, $end + 2);
+        }
+        return $text;
+    }
+
+    private function event(string $block): string
+    {
+        $lines = array_filter(explode("\n", $block), fn (string $line): bool => str_starts_with($line, 'data:'));
+        $data = implode("\n", array_map(fn (string $line): string => ltrim(substr($line, 5), ' '), $lines));
+        if ($data === '') {
+            return ''; // a comment such as ": keep-alive" carries no data
+        }
+        if ($data === '[DONE]') {
+            $this->done = true;
+            return '';
+        }
+        $this->events++;
+        $choice = json_decode($data, true, flags: JSON_THROW_ON_ERROR)['choices'][0];
+        $this->finishReason = $choice['finish_reason'] ?? $this->finishReason;
+        return $choice['delta']['content'] ?? '';
+    }
+}
+
+function chunk(string $content, ?string $finish = null): string
+{
+    $delta = $content === '' ? [] : ['content' => $content];
+    return 'data: ' . json_encode(['choices' => [['index' => 0, 'delta' => $delta, 'finish_reason' => $finish]]]) . "\n\n";
+}
+
+function stream(SseParser $parser): void
+{
+    $error = '';
+    $body = ['model' => getenv('LLM_MODEL'), 'stream' => true,
+        'messages' => [['role' => 'user', 'content' => 'In one sentence: when will my refund arrive?']]];
+    $curl = curl_init(rtrim((string) getenv('LLM_BASE_URL'), '/') . '/chat/completions');
+    curl_setopt_array($curl, [CURLOPT_POSTFIELDS => json_encode($body, JSON_THROW_ON_ERROR), CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . getenv('LLM_API_KEY'), 'Content-Type: application/json'],
+        CURLOPT_LOW_SPEED_LIMIT => 1, CURLOPT_LOW_SPEED_TIME => 30, // abort when idle, not after a fixed total
+        CURLOPT_WRITEFUNCTION => function ($curl, string $bytes) use ($parser, &$error): int {
+            if (curl_getinfo($curl, CURLINFO_RESPONSE_CODE) !== 200) {
+                $error .= $bytes;
+            } else {
+                echo $parser->feed($bytes);
+            }
+            return strlen($bytes);
+        }]);
+    if (!curl_exec($curl) || $error !== '') {
+        fwrite(STDERR, 'Stream failed: ' . ($error !== '' ? trim(substr($error, 0, 300)) : curl_error($curl)) . PHP_EOL);
+        exit(1);
+    }
+    echo PHP_EOL;
+}
+
+$parser = new SseParser();
+if (in_array('--live', $argv, true)) {
+    stream($parser);
+} else {
+    // A recorded stream, cut into 7-byte pieces the way a network may deliver it.
+    $recorded = ": keep-alive\n\n" . chunk('Your refund ') . chunk('for invoice A-17 ') . chunk('was sent today.')
+        . chunk('', 'stop') . "data: [DONE]\n\n";
+    $pieces = str_split($recorded, 7);
+    echo 'pieces: ' . count($pieces) . PHP_EOL . 'text: ' . implode('', array_map($parser->feed(...), $pieces)) . PHP_EOL;
+}
+echo "events: {$parser->events}, finish_reason: {$parser->finishReason}, done: " . var_export($parser->done, true) . PHP_EOL;
+
+=== output
+pieces: 53
+text: Your refund for invoice A-17 was sent today.
+events: 4, finish_reason: stop, done: true
+
+=== walkthrough
+- `feed` تضيف البايتات إلى `$buffer` ثم تبحث عن `"\n\n"`، أي نهاية حدث. كل حدث مكتمل يُقتطع ويُحلل، وما بعده يبقى في المخزن حتى تصل بقيته.
+- `event` تجمع أسطر `data:` وتحذف مسافة واحدة بعد النقطتين كما تنص المواصفة. الحدث بلا بيانات، مثل `: keep-alive`، يُتجاهل. القيمة `[DONE]` ليست JSON، فتُفحص قبل `json_decode`.
+- كل حدث آخر JSON كامل، فيفك بأمان. `delta.content` قد يغيب، كما في الحدث الأخير الذي يحمل `finish_reason` فقط، ولذلك `?? ''`.
+- الوضع المسجَّل يقطع البث بـ `str_split($recorded, 7)` إلى 53 قطعة طول كل منها 7 بايتات عدا الأخيرة، أي في منتصف الكلمات وأسطر JSON. النص يخرج كاملاً لأن المحلل لا يعتمد على حجم القطعة.
+- `stream` تمرّر كل قطعة إلى المحلل داخل `CURLOPT_WRITEFUNCTION` وتطبع النص فور اكتماله. رد الخطأ ليس SSE، فإذا لم يكن رمز الحالة `200` تُجمع البايتات رسالة خطأ. `CURLOPT_LOW_SPEED_TIME` يقطع الاتصال الخامل بدل مهلة كلية قد تقطع رداً طويلاً سليماً.
+
+=== practice
+اختبر المحلل بقطع من بايت واحد ومن الرد كله، فالنتيجة يجب أن تكون واحدة. اعتبر البث مكتملاً عند `[DONE]` فقط، واعتبر انتهاء الاتصال قبله فشلاً. البث لا يعيد `usage` افتراضياً في Chat Completions، فإن احتجته أرسل `stream_options` مع `include_usage`.
+
+عند تمرير البث إلى المتصفح أرسل كل قطعة فوراً: `flush()` بعد كل `echo`، و`ob_flush()` إن كان `output_buffering` مفعلاً. الخادم الوسيط قد يجمع الرد كله قبل إرساله، فأرسل الترويسة `X-Accel-Buffering: no` مع Nginx، وتأكد أن ضغط الرد لا يجمعه.
+
+=== mistake
+عَرَض شائع: `JsonException: Syntax error` يظهر أحياناً فقط، ويختفي عند إعادة المحاولة. السبب `json_decode` على القطعة كما وصلت من curl، وهي أحياناً نصف حدث. للتحقق اطبع `strlen($bytes)` وآخر حرفين من كل قطعة: إن لم تنته كل قطعة بـ `"\n\n"` فالتحليل المباشر خطأ. عَرَض آخر: النص يظهر في المتصفح دفعة واحدة في النهاية. السبب مخزن مخرجات في PHP أو في Nginx، لا في المحلل.
+
+=== comparison
+الأسلوب الهش يقسم كل قطعة بـ `explode("\n", $bytes)` ويفك كل سطر يبدأ بـ `data:`، فينجح محلياً ويفشل عندما تنقسم القطع بطريقة أخرى. الأسلوب المعروض يفصل استقبال البايتات عن تحديد الأحداث، فلا يعتمد على حجم القطع ولا توقيتها، ويُختبر بلا شبكة بأي تقطيع تريده.
+
+=== bridge
+في المرحلة التالية يقرأ `Http::withOptions(['stream' => true])` البث من المزوّد، ويرسله `response()->eventStream()` إلى المتصفح بأحداث SSE. أما `response()->stream()` مع Generator فيفرّغ المخرجات بين القطع ويعطل تخزين Nginx. ما يبقى عليك هو ما رأيته هنا: تجميع القطع حتى يكتمل الحدث، وعدم اعتبار البث مكتملاً قبل `[DONE]`.
+
+=== exercise
+غيّر حجم القطعة في `str_split($recorded, 7)` إلى 1 ثم إلى 1000. ماذا يتغير في الخرج؟
+--- solution
+مع 1 يصبح السطر الأول `pieces: 370`، ومع 1000 يصبح `pieces: 1`. النص وعدد الأحداث و`done` لا تتغير. هذا هو الاختبار الذي يثبت أن المحلل لا يعتمد على طريقة تقطيع الشبكة.
+
+=== exercise
+احذف `"data: [DONE]\n\n"` من البث المسجَّل، ثم اجعل البرنامج يرمي `RuntimeException('Stream ended without [DONE]')` في هذه الحالة.
+--- solution
+بعد الحذف يطبع البرنامج النص كاملاً مع `done: false`، وهذا خطير لأن النص يبدو سليماً. أضف بعد كتلة `if` السطر `if (!$parser->done) { throw new RuntimeException('Stream ended without [DONE]'); }` قبل طباعة `events`. في الوضع الحي يكشف هذا الاتصال الذي انقطع في منتصف الرد.
+
+=== exercise
+بعض الخوادم تنهي الأسطر بـ `"\r\n"`. أضف قبل `str_split` السطر `$recorded = str_replace("\n", "\r\n", $recorded);` وشغّل. ثم أصلح `feed`.
+--- solution
+دون إصلاح يطبع البرنامج `text:` فارغاً و`events: 0` لأن `"\n\n"` لا يظهر أبداً. الإصلاح في أول `feed`: `$this->buffer = str_replace("\r\n", "\n", $this->buffer . $bytes);`. الاستبدال يجري على المخزن كله لا على القطعة، فإذا انقسم `"\r\n"` بين قطعتين اجتمع في الاستدعاء التالي. المواصفة تسمح أيضاً بـ `"\r"` وحده، ومحلل الإنتاج يعالجه.
+
+=== quiz
+q: لماذا يحفظ المحلل البايتات في `$buffer` بدل تحليل كل قطعة فور وصولها؟
+correct: لأن حدود القطع لا تطابق حدود الأحداث، فقد تحمل القطعة نصف حدث
+wrong: لأن `json_decode` أسرع مع النصوص الطويلة
+wrong: لأن الخادم يرسل الأحداث كلها في قطعة واحدة في النهاية
+why: الشبكة وcurl يقطعان البايتات دون معرفة بالأحداث. المخزن ينتظر السطر الفارغ الذي يكمل الحدث. السرعة ليست السبب، والخادم في البث يرسل الأحداث تباعاً لا في النهاية.
+
+=== quiz
+q: ماذا يجب أن تعيد الدالة المسجلة في `CURLOPT_WRITEFUNCTION`؟
+correct: عدد البايتات التي استقبلتها، وأي رقم آخر يوقف النقل
+wrong: النص الذي استخرجته من القطعة
+wrong: `true` للاستمرار و`false` للإيقاف
+why: curl يقارن القيمة المعادة بطول القطعة. المساواة تعني الاستمرار، والاختلاف يعني خطأ كتابة فيتوقف الطلب. لذلك تعيد `stream` القيمة `strlen($bytes)` دائماً.
+
+=== quiz
+q: البث انتهى دون سطر `data: [DONE]`، والنص المجمّع يبدو جملة كاملة. ما التصرف الصحيح؟
+correct: اعتبار الرد ناقصاً لأن الاتصال ربما انقطع قبل نهاية التوليد
+wrong: قبول النص لأنه جملة مفهومة
+wrong: إعادة تحليل المخزن لأن `[DONE]` بقي فيه
+why: `[DONE]` هو إشارة الخادم إلى اكتمال البث. غيابه يعني أن الاتصال انتهى مبكراً، والجملة قد تكون مبتورة بالصدفة في مكان يبدو طبيعياً. والمحلل يعالج كل حدث فور اكتماله، فلا يبقى `[DONE]` مكتمل في المخزن.
+
+=== interview
+تريد عرض رد النموذج على المستخدم وهو يُكتب في تطبيق PHP. ما النقاط التي تتحقق منها؟
+--- answer
+أطلب البث بـ `"stream": true` وأحلل SSE بمخزن يقتطع الأحداث عند السطر الفارغ، لأن القطع تصل بحدود عشوائية. أعتبر الرد مكتملاً عند `[DONE]` فقط، وأفحص رمز الحالة قبل التحليل لأن رد الخطأ ليس SSE. أضبط مهلة خمول لا مهلة كلية. ثم أتأكد أن كل طبقة بيني وبين المتصفح لا تخزن الرد: `flush()` في PHP، و`X-Accel-Buffering: no` في Nginx، وبلا ضغط يجمع الرد.
+
+=== terms
+Server-Sent Events | بروتوكول نصي يرسل فيه الخادم أحداثاً متتالية عبر اتصال HTTP واحد، وينتهي كل حدث بسطر فارغ.
+Buffer | مخزن مؤقت يجمع البايتات حتى تكتمل وحدة يمكن تحليلها.
+CURLOPT_WRITEFUNCTION | خيار curl يسجل دالة تُستدعى مع كل قطعة بايتات تصل من الخادم.
+Delta | القطعة الجديدة من الرد في حدث بث، ومكانها `choices[0].delta`.
+
+=== takeaways
+- البث أحداث SSE، والحدث ينتهي بسطر فارغ لا بنهاية قطعة الشبكة.
+- اجمع البايتات في مخزن، وحلل الأحداث المكتملة فقط، وتوقف عند `[DONE]`.
+- البث إلى المتصفح يحتاج تفريغاً فورياً في PHP وخادماً وسيطاً لا يخزن الرد.

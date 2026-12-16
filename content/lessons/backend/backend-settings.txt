@@ -1,0 +1,143 @@
+=== meta
+id: backend-settings
+title: Typed Service Settings & Dependency Boundaries
+objective: حوّل الإعدادات النصية إلى قيم واضحة مرة واحدة قبل إنشاء واجهة المستندات.
+reference: https://fastapi.tiangolo.com/advanced/settings/
+minutes: 20
+
+=== concept
+التطبيق نفسه يعمل في أكثر من مكان: جهاز المطوّر، وبيئة الاختبار، والإنتاج. وما يتغير بينها يسمى الإعدادات settings: مسار القاعدة، وحد الصفحة، ومفاتيح الخدمات الخارجية. تصل هذه القيم من بيئة التشغيل environment variables، وكلها نصوص، حتى لو كانت تعني عدداً أو مساراً.
+
+القاعدة أن تحوّل النصوص إلى قيم واضحة مرة واحدة عند بدء التشغيل، وأن ترفض القيمة الخاطئة هناك. الدالة `load_settings` تقرأ `Mapping` من النصوص وتعيد كائن `Settings` ثابتاً frozen. إن كان الحد صفراً أو كان `abc` فشل البدء برسالة تسمّي الحقل، ولا ينتظر التطبيق أول طلب ليكتشف الخطأ. توثيق FastAPI يعرض مكتبة `pydantic-settings` لهذا الغرض، وهذا المثال يكتب التحويل بيده ليظهر المبدأ دون مكتبة.
+
+بعد ذلك لا يقرأ أي مسار البيئة. المصنع `create_app` يستقبل كائن `Settings` ويبني التطبيق به. في نظام يعتمد على نموذج لغوي هذا يعني أن مفتاح المزوّد وحدود الاستدعاء وأسماء النماذج تدخل من باب واحد، فيسهل اختبارها وتبديلها.
+
+=== use
+تعمل نسخة التطوير بفهرس محلي وحد صفحة 20، وتشغّل اختبارات التكامل على ملف مؤقت بحد أصغر. لو قرأ المسار `os.environ` مباشرة لتشاركت الاختبارات الإعدادات، وقد يكتب اختبار في فهرس التطوير. وأخطر من ذلك أن تُحفظ سلسلة اتصال أو مفتاح خدمة خارجية في الكود. ضعها في مخزن الأسرار الذي تعتمده البيئة، ومرّرها إلى `load_settings` عند البدء.
+
+=== code
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+@dataclass(frozen=True)
+class Settings:
+    database: Path
+    page_size: int
+
+def load_settings(values: Mapping[str, str]) -> Settings:
+    filename = values.get("HUB_DATABASE", "documents.db").strip()
+    if not filename:
+        raise ValueError("HUB_DATABASE must be a non-empty path")
+    try:
+        page_size = int(values.get("HUB_PAGE_SIZE", "20"))
+    except ValueError as error:
+        raise ValueError("HUB_PAGE_SIZE must be an integer") from error
+    if not 1 <= page_size <= 100:
+        raise ValueError("HUB_PAGE_SIZE must be between 1 and 100")
+    return Settings(Path(filename), page_size)
+
+def create_app(settings: Settings) -> FastAPI:
+    app = FastAPI()
+
+    @app.get("/limits")
+    def limits() -> dict:
+        return {"page_size": settings.page_size}
+
+    return app
+
+if __name__ == "__main__":
+    settings = load_settings({"HUB_PAGE_SIZE": "3", "HUB_DATABASE": "test.db"})
+    assert settings.database == Path("test.db")
+    assert load_settings({}).page_size == 20
+    try:
+        load_settings({"HUB_PAGE_SIZE": "0"})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Invalid setting accepted")
+    with TestClient(create_app(settings)) as client:
+        response = client.get("/limits")
+        print(response.json()["page_size"], response.status_code)
+
+=== output
+3 200
+
+=== walkthrough
+- `Settings` صنف `dataclass(frozen=True)`: حقولان بأنواع واضحة، وكائن لا يتغير بعد إنشائه، فلا يعدّله مسار بالخطأ أثناء التشغيل.
+- `load_settings(values)` تستقبل `Mapping[str, str]` لا `os.environ` نفسه، فيمرّر الاختبار قاموساً عادياً دون لمس بيئة العملية.
+- `values.get("HUB_DATABASE", "documents.db").strip()` تعطي قيمة افتراضية وترفض النص الفارغ برسالة تذكر اسم المتغير.
+- `int(...)` داخل `try` تحوّل النص إلى عدد، وتعيد رمي الخطأ بـ `raise ... from error` برسالة تسمّي الحقل، ثم يفحص `1 <= page_size <= 100` المدى.
+- `create_app(settings)` مصنع يلتقط الكائن في الدالة `limits`، فكل تطبيق ينشأ له إعداداته، ولا توجد حالة عامة.
+- كتلة `__main__` تجرب القيمة الصحيحة والافتراضية والخاطئة، ثم تطلب `/limits` عبر `TestClient` فيظهر `3 200`.
+
+=== practice
+اقرأ البيئة في مكان واحد عند بدء التشغيل ومرّر `os.environ` إلى `load_settings`. اجعل الدالة تستقبل `Mapping` حتى تختبرها دون تعديل البيئة. اكتب رسالة خطأ تذكر اسم المتغير والقيد. اختبر الحدود: 0 و1 و100 و101 و`abc` ونصاً فارغاً. ولا تعرض في أي مسار قيماً حساسة.
+
+=== mistake
+العَرَض: يسقط التشغيل بالخطأ `ValueError: HUB_PAGE_SIZE must be an integer`، أو يعمل التطبيق في الإنتاج بحد 20 رغم ضبطك قيمة أخرى. السبب في الحالة الأولى أن القيمة في بيئة النشر ليست عدداً صحيحاً، وفي الثانية أن اسم المتغير مكتوب خطأ فأخذ الافتراضي دون تنبيه. اقرأ اسم الحقل من الرسالة، وافحص البيئة الفعلية للعملية لا ملف الإعداد في جهازك، وسجّل الإعدادات غير الحساسة عند البدء لترى ما استُعمل.
+
+=== comparison
+الأسلوب الهش يستدعي `os.environ.get` داخل كل مسار ويحوّل النص عند كل طلب. الخطأ يظهر عند أول مستخدم تصيبه القيمة السيئة، والاختبار يعدّل بيئة العملية فيتأثر غيره. الأسلوب المعروض يحوّل ويتحقق عند البدء، فيفشل التشغيل فوراً ويسمّي الحقل، ويمرّر كائناً ثابتاً إلى المصنع، فيمكن تشغيل تطبيقين بإعدادين مختلفين في العملية نفسها.
+
+=== bridge
+المقابل في Laravel هو ملفات `config/*.php` مع الدالة `env()` والدالة `config('app.timezone')` لقراءة القيمة. الفكرة واحدة: القيم تأتي من البيئة، وتُجمع في مكان معروف، ويقرأها بقية الكود من هناك. وفي الإطارين كل قيمة في ملف `.env` تصل نصاً، ولذلك يكتب Laravel في ملفات الإعداد تحويلاً مثل `(bool) env('APP_DEBUG', false)`. الفرق المهم أن Laravel يعتمد على اصطلاح الملفات والمصنع العام، أما هنا فالتحقق صريح عند البدء، والكائن يُمرَّر يدوياً إلى المصنع. ويحذّر توثيق Laravel من استدعاء `env()` خارج ملفات الإعداد، لأن `config:cache` يوقف تحميل `.env`، وهي المشكلة نفسها التي يمنعها تجميع القراءة في `load_settings`.
+
+=== exercise
+استدعِ `load_settings({"HUB_PAGE_SIZE": "1"})` واطبع `page_size`. ما النوع الذي يعود، وما قيمة `database`؟
+--- solution
+يطبع `settings.page_size` القيمة `1` وهي `int` لا نص، لأن `int(...)` حوّلتها. وقيمة `settings.database` هي `Path("documents.db")` لأن `HUB_DATABASE` غائب فأُخذ الافتراضي.
+
+=== exercise
+مرّر القيم `0` و`101` و`abc` ونصاً فارغاً لـ `HUB_DATABASE`. ما رسالة كل حالة؟
+--- solution
+`0` و`101` تعطيان `ValueError: HUB_PAGE_SIZE must be between 1 and 100`. `abc` تعطي `ValueError: HUB_PAGE_SIZE must be an integer` وسببها الأصلي في `__cause__`. و`{"HUB_DATABASE": "  "}` تعطي `HUB_DATABASE must be a non-empty path`. التجربة الفعلية أكدت الرسائل الأربع.
+
+=== exercise
+أنشئ تطبيقين: `create_app(load_settings({"HUB_PAGE_SIZE": "5"}))` و`create_app(load_settings({"HUB_PAGE_SIZE": "50"}))`، وغلّف كلاً بـ `TestClient`. ماذا يعيد `/limits` في كل منهما؟
+--- solution
+الأول يعيد `{"page_size": 5}` والثاني `{"page_size": 50}` في العملية نفسها، لأن الدالة `limits` تلتقط كائن `settings` الخاص بمصنعها لا حالة عامة.
+
+=== quiz
+q: ضُبط `HUB_PAGE_SIZE=20` في البيئة. أي نوع تراه `load_settings` قبل التحويل، ولماذا يهم ذلك؟
+correct: نصاً `"20"`، فلا بد من `int()` والتحقق من المدى قبل استعماله
+wrong: عدداً صحيحاً، لأن القيمة تبدو عدداً
+wrong: عدداً أو نصاً بحسب نظام التشغيل
+why: متغيرات البيئة نصوص دائماً. لو استُعملت `"20"` في مقارنة أو حساب لظهر خطأ نوع، أو لنجحت مقارنة نصية بنتيجة خاطئة، وهذا ما يمنعه التحويل المبكر.
+
+=== quiz
+q: فريق ينقل فحص `HUB_PAGE_SIZE` من `load_settings` إلى المسار نفسه ليحميه عند كل طلب. ما الثمن؟
+correct: يبدأ التطبيق سليماً بقيمة خاطئة، ويكتشف الخطأ أول مستخدم يصيب المسار
+wrong: يصبح الفحص أبطأ لأن `int` ثقيلة
+wrong: يتوقف `TestClient` عن قراءة الإعدادات
+why: الفحص المتأخر لا يغيّر النتيجة، لكنه يؤخر الإنذار من النشر إلى المستخدم. والتكلفة الحسابية هنا لا تذكر، فلا تبرر القرار.
+
+=== quiz
+q: لماذا يستقبل `create_app` كائن `Settings` بدل أن يقرأ البيئة بنفسه؟
+correct: ليبني الاختبار تطبيقين بإعدادين مختلفين في عملية واحدة دون تعديل البيئة
+wrong: لأن FastAPI تمنع قراءة `os.environ`
+wrong: لأن `dataclass` تقرأ المتغيرات تلقائياً عند الإنشاء
+why: لا قيد في FastAPI على البيئة، و`dataclass` لا تقرأ شيئاً بنفسها. الفائدة في عزل الاختبار وفي أن كل تطبيق يحمل إعداداته.
+
+=== interview
+لماذا تحوّل الإعدادات وتتحقق منها عند بدء التطبيق، ثم تمرر كائناً إلى المصنع؟
+--- answer
+متغيرات البيئة نصوص، وأي خطأ فيها يجب أن يظهر عند النشر لا عند أول طلب. أحوّلها مرة واحدة إلى كائن ثابت بأنواع صحيحة، وأرفض القيمة الخاطئة برسالة تسمّي الحقل. ثم أمرر الكائن إلى مصنع التطبيق، فيبني الاختبار تطبيقاً بإعداداته دون تعديل بيئة العملية. وأحفظ الأسرار في مخزن البيئة المعتمد وأخرجها من الكود.
+
+=== terms
+Settings | قيم تتغير بين بيئات التشغيل، مثل مسار القاعدة وحد الصفحة، وتُقرأ من خارج الكود.
+Environment variable | قيمة نصية تمررها بيئة التشغيل إلى العملية.
+Frozen dataclass | صنف بيانات لا يقبل تعديل حقوله بعد إنشاء كائنه.
+App factory | دالة تبني التطبيق من إعدادات تمررها إليها، فيمكن إنشاء أكثر من نسخة.
+
+=== takeaways
+- متغيرات البيئة نصوص، فحوّلها وتحقق منها مرة واحدة عند البدء.
+- مرّر كائن إعدادات ثابتاً إلى مصنع التطبيق، ولا تقرأ `os.environ` داخل المسارات.
+- اكتب رسائل خطأ تسمّي المتغير، واحفظ الأسرار خارج الكود.
+
+=== file requirements.txt
+fastapi==0.128.8
+httpx==0.28.1

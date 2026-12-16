@@ -1,0 +1,116 @@
+=== meta
+id: fastapi-testing
+title: FastAPI & Pydantic Request Testing
+objective: ابن نقطة HTTP واختبر عقد إدخالها دون فتح منفذ شبكة.
+reference: https://fastapi.tiangolo.com/tutorial/testing/
+minutes: 20
+
+=== concept
+عقد الإدخال يقول ما الذي تقبله الواجهة قبل أن يعمل منطقك. في FastAPI تعرّف هذا العقد بنموذج Pydantic: كل حقل له نوع وقيود، مثل `Field(min_length=1, max_length=80)` للعنوان. إذا خالف الطلب النموذج رفضه الإطار برمز `422` وشرح المخالفة، ولا تُستدعى دالتك أصلاً.
+
+لاختبار ذلك لا تحتاج خادماً ولا منفذاً. الصنف `TestClient` يرسل الطلب إلى التطبيق مباشرة عبر واجهة ASGI، وهي الواجهة القياسية بين خوادم Python وتطبيقات الويب غير المتزامنة. فيمر الطلب بالتوجيه والتحقق وصياغة الرد كما يمر في الإنتاج، ثم تفحص الرمز والجسم.
+
+في نظام ذكاء اصطناعي تفرض الواجهة حدوداً على ما يصل إلى النموذج: طول النص، ونوع الحقل، وحقول إلزامية. المثال يختبر الحالتين: عنوان صالح يعيد `201` والجسم نفسه، وعنوان فارغ يعيد `422`.
+
+=== use
+تحتاج خدمة أرشفة إلى تسجيل بيانات مستندات قصيرة. إذا أُرسل عنوان فارغ فعلى الواجهة أن ترفضه برسالة تحدد الحقل، ليعرض العميل مساعدة مناسبة بدل خطأ عام. اختبار المسار يثبت أن الرفض يحدث عند الحد الصحيح، وأن الدالة لا تُستدعى إلا بحمولة تطابق العقد.
+
+=== code
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import BaseModel, Field
+
+app = FastAPI()
+
+class DocumentInput(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+
+@app.post("/documents", status_code=201, response_model=DocumentInput)
+def create_document(payload: DocumentInput) -> DocumentInput:
+    return payload
+
+if __name__ == "__main__":
+    with TestClient(app) as client:
+        response = client.post("/documents", json={"title": "Shipping terms"})
+        assert response.json() == {"title": "Shipping terms"}
+        assert client.post("/documents", json={"title": ""}).status_code == 422
+        print(response.status_code)
+
+=== output
+201
+
+=== walkthrough
+- `DocumentInput` نموذج بحقل واحد: `Field(min_length=1, max_length=80)` يحدد الطول المقبول للعنوان، وهذا هو العقد.
+- `@app.post("/documents", status_code=201, response_model=DocumentInput)` تضبط رمز النجاح `201` وشكل الرد المعلن. الرمز الافتراضي للـ `POST` في FastAPI يكون `200` إن لم تحدده.
+- `create_document(payload: DocumentInput)` تستقبل كائناً تحقق منه الإطار قبل الدخول، وتعيده كما هو. لا يوجد فيها فحص يدوي.
+- `with TestClient(app) as client` يستدعي التطبيق في الذاكرة، فلا يُفتح منفذ ولا يُشغَّل خادم.
+- `client.post(..., json={...})` ترسل الجسم JSON، ويؤكد `assert response.json() == {"title": "Shipping terms"}` أن الرد يطابق ما أُرسل.
+- `client.post("/documents", json={"title": ""}).status_code == 422` تثبت أن الحد الأدنى مفروض على الطلب. ويطبع المثال `201`.
+
+=== practice
+عرّف القيود في نموذج الإدخال لا داخل الدالة. اختبر حالة نجاح وحالات الحدود: أقصر قيمة مقبولة وأطولها، وأول قيمة مرفوضة بعد كل حد. اقرأ `response.json()["detail"]` في اختبار الفشل لتتأكد أن الحقل المقصود هو الذي رُفض. أرسل الجسم بالوسيط `json=` لا `data=`. واستعمل `response_model` لتحدد ما يخرج من الواجهة.
+
+=== mistake
+العَرَض: تتلقى `422` لطلب تتوقع نجاحه. اقرأ `response.json()["detail"]`: الحقل `loc` يسمّي مكان المشكلة، مثل `['body', 'title']`، و`type` يسمّي القيد، مثل `string_too_short` أو `missing`. غالباً أُرسل الجسم بـ `data=` فاستقبله الإطار نموذج form لا JSON، أو اسم الحقل خطأ. افحص الطلب قبل أن تبحث في منطق الدالة، لأنها لم تُنفَّذ.
+
+=== comparison
+الأسلوب الهش يستدعي الدالة `create_document(...)` مباشرة في الاختبار، فيختبر الحساب المحلي فقط، ولا يرى التوجيه ولا التحقق ولا صياغة الرد. الأسلوب المعروض يمر بالتطبيق كله عبر `TestClient`، فيكشف خطأ العقد الذي لا تكشفه الدالة وحدها. ويبقى اختبار الدالة مفيداً للمنطق الداخلي.
+
+=== bridge
+المقابل في Laravel هو feature test: تكتب `$this->postJson('/documents', [...])` ثم تؤكد بـ `assertCreated()` أو `assertUnprocessable()` أو `assertJsonValidationErrors(...)`. ويذكر التوثيق أن هذه الطلبات لا تُرسل عبر الشبكة فعلاً بل تُحاكى داخلياً، كما يفعل `TestClient`. الفكرة واحدة: طلب كامل داخل العملية دون خادم. الفرق أن قواعد Laravel تُكتب في controller أو form request بنص مثل `'required|max:80'`، أما هنا فالعقد نموذج Pydantic تُستخرج منه أنواع الإدخال والرد وتوثيق OpenAPI معاً.
+
+=== exercise
+أرسل عنواناً طوله 80 حرفاً. ما الرمز، وما أول عنوان يُرفض؟
+--- solution
+`client.post("/documents", json={"title": "A" * 80})` يعيد `201`، لأن `max_length=80` يقبل الحد نفسه. العنوان بـ 81 حرفاً هو أول مرفوض.
+
+=== exercise
+أرسل عنواناً طوله 81 حرفاً، واقرأ تفاصيل الخطأ.
+--- solution
+`client.post("/documents", json={"title": "A" * 81})` يعيد `422`. في `response.json()["detail"][0]` يكون `loc` هو `['body', 'title']`، فتعرف أن حقل `title` هو المخالف.
+
+=== exercise
+أنشئ `DocumentResponse` فيه `id: int` و`title: str`، واجعل مساراً ثانياً يعيد قاموساً فيه `id` و`title` وحقل زائد `secret`. ماذا يحوي الرد؟
+--- solution
+اضبط `response_model=DocumentResponse` على المسار الجديد. يعيد `set(response.json())` القيمة `{"id", "title"}` بالرمز `201`، لأن FastAPI يصفّي الرد على النموذج المعلن فلا يخرج `secret`.
+
+=== quiz
+q: ما الذي يختبره `TestClient` ولا تختبره استدعاء `create_document(...)` مباشرة؟
+correct: التوجيه والتحقق من الحمولة وصياغة الرد
+wrong: أداء الخادم تحت حمل كبير
+wrong: اتصال الإنتاج بالقاعدة
+why: الاستدعاء المباشر يتجاوز الإطار فلا يمر بالتحقق. و`TestClient` لا يختبر الأداء ولا الاتصال بخدمات خارجية.
+
+=== quiz
+q: أرسل اختبار `data={"title": "x"}` بدل `json=` فجاء الرد `422`. ما الأقرب إلى السبب؟
+correct: وصل الجسم بصيغة form لا JSON، فلم يطابق النموذج
+wrong: العنوان أقصر من الحد الأدنى
+wrong: الرمز `201` لا يقبل إلا عنواناً أطول من حرف
+why: عنوان من حرف واحد يطابق `min_length=1`. الخلل في صيغة الجسم، ويظهر في `detail[0]["type"]` على أنه خطأ في نوع الحمولة.
+
+=== quiz
+q: أي سطر يحدد الحقول التي تخرج من الواجهة؟
+correct: `response_model` في تعريف المسار
+wrong: `status_code=201`
+wrong: `with TestClient(app)`
+why: `response_model` يحدد شكل الرد ويصفّيه. `status_code` يحدد الرمز فقط، و`TestClient` أداة اختبار لا تعريف.
+
+=== interview
+لماذا تختبر عقد الإدخال عبر `TestClient` وليس باستدعاء الدالة؟
+--- answer
+عقد الإدخال يطبّقه الإطار قبل الدالة، فاستدعاؤها مباشرة يتجاوزه. `TestClient` يمرر الطلب بالتوجيه والتحقق وصياغة الرد داخل العملية دون منفذ شبكة. أختبر حالة نجاح، وحالات الحدود عند أقصى طول وبعده، وأقرأ `detail` لأعرف الحقل المرفوض. وأترك اختبار الدالة المنفردة للمنطق الداخلي.
+
+=== terms
+TestClient | صنف في FastAPI يرسل الطلبات إلى التطبيق مباشرة دون خادم أو منفذ.
+ASGI | واجهة قياسية بين خوادم Python وتطبيقات الويب غير المتزامنة.
+Validation | فحص الحمولة على نوع الحقول وقيودها قبل تنفيذ المسار.
+Response model | نموذج يحدد الحقول التي يعيدها المسار ويصفّي ما سواها.
+
+=== takeaways
+- ضع قيود الإدخال في نموذج Pydantic، فيرفض الإطار الطلب بـ `422` قبل دالتك.
+- اختبر النجاح وحدود الطول من الجهتين عبر `TestClient`، وأرسل JSON بالوسيط `json=`.
+- اقرأ `detail` عند الفشل: `loc` يسمّي الحقل و`type` يسمّي القيد.
+
+=== file requirements.txt
+fastapi==0.128.8
+httpx==0.28.1

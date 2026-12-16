@@ -1,0 +1,125 @@
+=== meta
+id: fastapi-shared-lifespan
+title: FastAPI Lifespan & Shared HTTP Clients
+objective: أنشئ عميلاً مشتركاً عند الإقلاع وحرره مرة واحدة عند توقف الخدمة.
+reference: https://fastapi.tiangolo.com/advanced/events/
+minutes: 20
+
+=== concept
+بعض الموارد غالية الإنشاء ومفيدة عند إعادة استعمالها: عميل HTTP يحتفظ باتصالات مفتوحة، أو مجموعة اتصالات بقاعدة بيانات pool، أو عميل مزوّد نموذج لغوي. لو أنشأتها داخل كل طلب لفقدت إعادة استعمال الاتصال، ولو أنشأتها عند الاستيراد فمن يغلقها؟
+
+الحل في FastAPI هو lifespan: دالة واحدة تغطي عمر التطبيق. تكتبها بـ `@asynccontextmanager`، فما قبل `yield` يعمل عند الإقلاع، وما بعده يعمل عند الإيقاف. في المثال يُنشأ `httpx.AsyncClient` داخل `async with`، فيُغلق تلقائياً بالخروج. ويُخزَّن في `app.state` ليصل إليه كل مسار عبر `request.app.state`. والمفهوم الأساسي أن عمر المورد يحدده مكان `yield` لا ترتيب الاستدعاءات.
+
+هذا الدرس يستعمل `httpx.MockTransport` بدل شبكة حقيقية، فلا يخرج الاختبار إلى مزوّد خارجي. في نظام ذكاء اصطناعي هذا يعني أن عميل المزوّد يُنشأ مرة، فتتشارك الطلبات اتصالاته، وتضبط مهلته timeout في مكان واحد. وتذكّر أن وضعه في lifespan لا يجعل الاستدعاءات الحاجزة blocking داخل دالة `async` مقبولة.
+
+=== use
+تتصل خدمة الاسترجاع بمزوّد حالة خارجي. بدل إنشاء عميل لكل طلب، تحتفظ النسخة بعميل واحد يبدأ مع الخدمة ويُغلق عند إيقافها، وتضبط المهلة في إعداد هذا العميل. ويستطيع الاختبار أن يراقب عمر العميل كاملاً: مفتوح أثناء الخدمة، ومغلق بعدها.
+
+=== code
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+import httpx
+
+@asynccontextmanager
+async def lifespan(app):
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"status": "ready"}))
+    async with httpx.AsyncClient(base_url="https://provider.test", transport=transport) as client:
+        app.state.provider = client
+        yield
+
+app = FastAPI(lifespan=lifespan)
+
+@app.get("/provider-status")
+async def provider_status(request: Request):
+    reply = await request.app.state.provider.get("/state")
+    reply.raise_for_status()
+    return reply.json()
+
+if __name__ == "__main__":
+    with TestClient(app) as test:
+        result = test.get("/provider-status").json()
+        provider = app.state.provider
+        assert not provider.is_closed
+    assert provider.is_closed
+    print(result["status"], "closed")
+
+=== output
+ready closed
+
+=== walkthrough
+- `@asynccontextmanager` تحوّل الدالة `lifespan(app)` إلى مدير سياق غير متزامن: ما قبل `yield` للإقلاع وما بعده للإيقاف.
+- `httpx.MockTransport(...)` ناقل يرد دائماً بـ `{"status": "ready"}` دون شبكة، فيبقى الاختبار حتمياً.
+- `async with httpx.AsyncClient(base_url=..., transport=transport) as client` ينشئ العميل ويضمن إغلاقه عند الخروج من الكتلة، حتى لو سقط التطبيق.
+- `app.state.provider = client` يحفظ العميل في حالة التطبيق قبل `yield`، فيراه كل مسار.
+- `FastAPI(lifespan=lifespan)` يربط الدالة بالتطبيق. `provider_status` تقرأ `request.app.state.provider`، وتستدعي `raise_for_status()` ليتحول رد الفشل إلى استثناء.
+- `with TestClient(app)` يشغّل الإقلاع عند الدخول والإيقاف عند الخروج. بعدها يثبت `assert provider.is_closed` أن التنظيف تم.
+
+=== practice
+أنشئ الموارد المستمرة في lifespan لا عند استيراد الوحدة ولا داخل المسار. استعمل `async with` ليُضمن الإغلاق. اضبط مهلة العميل في إعداده. وفي الاختبار افتح `TestClient` بـ `with` حتى يعمل lifespan، وافحص `is_closed` بعد الخروج لا الرد وحده. واستعمل `MockTransport` لتجنب الشبكة.
+
+=== mistake
+العَرَض: يرمي المسار الخطأ `AttributeError: 'State' object has no attribute 'provider'`. السبب أن `TestClient(app)` استُعمل دون `with`، فلم يعمل الإقلاع ولم يُنشأ العميل. تحقق بأن الاختبار داخل `with TestClient(app) as test` وأن اسم المفتاح في `app.state` هو نفسه في `lifespan` وفي المسار. وفي الاتجاه المعاكس، إذا رأيت `RuntimeError: Cannot send a request, as the client has been closed` فالاستدعاء حدث بعد الإيقاف.
+
+=== comparison
+الأسلوب الهش ينشئ عميلاً جديداً في كل طلب، فيدفع كلفة الاتصال كل مرة ويحتاج إلى إغلاق في كل مسار، أو يضعه في متغير عام لا يُغلق أبداً. الأسلوب المعروض ينشئ عميلاً واحداً عند الإقلاع ويغلقه مرة عند الإيقاف، ويثبت الاختبار الأمرين. وكل مورد جديد يحتاج حداً وفحصاً خاصاً به.
+
+=== bridge
+المقابل الأقرب في Laravel هو service provider يربط الخدمة في الحاوية بـ `$this->app->singleton(...)`، فتعيد الحاوية النسخة نفسها عند كل طلب لها. الفكرة واحدة: كائن يُنشأ مرة ويُشارَك. والفرق المهم في العمر: التطبيق مع Octane يُشغَّل مرة ويبقى في الذاكرة، ويذكر التوثيق أن `register` و`boot` في المزوّدات تعمل مرة واحدة عند إقلاع العامل، أما في FastAPI فيعمل التطبيق عادة في عملية طويلة العمر، وبذلك تصبح لحظة الإقلاع والإيقاف جزءاً من التصميم. وفي `lifespan` يجتمع الإنشاء والتحرير في دالة واحدة يحيط بها `async with`، فلا ينسى أحد الإغلاق.
+
+=== exercise
+شغّل المسار داخل `with TestClient(app)` وتحقق من القيمة المعادة، ثم افحص `provider.is_closed` خارج الكتلة. ماذا تتوقع قبل الخروج وبعده؟
+--- solution
+داخل الكتلة `result["status"]` يساوي `ready` و`provider.is_closed` قيمتها `False`. خارجها تصبح `True`، وهذا ما يثبته `assert provider.is_closed` في المثال.
+
+=== exercise
+أرسل طلبين داخل `with` نفسها. هل يستعمل المساران العميل ذاته؟
+--- solution
+خذ `first = app.state.provider` داخل الكتلة، ونفّذ `test.get("/provider-status")` مرتين، ثم قارن `first is app.state.provider`. تحصل على `True`، فلم يُنشأ عميل جديد لكل طلب.
+
+=== exercise
+اجعل `MockTransport` يرجع الحالة 503 بدل 200. ماذا يرى `TestClient` وماذا يحدث للعميل بعد الخروج؟
+--- solution
+استبدل `httpx.Response(200, ...)` بـ `httpx.Response(503, ...)`. `raise_for_status()` يرمي `HTTPStatusError`. مع `TestClient(app, raise_server_exceptions=False)` ترى الرد `500`، ومن دونه يرتفع الاستثناء من `test.get`. وفي الحالتين تكون `provider.is_closed` قيمتها `True` بعد الخروج من `with`، فالتنظيف لا يتأثر بالفشل.
+
+=== quiz
+q: في أي لحظة يُنشأ العميل المشترك؟
+correct: عند الإقلاع قبل `yield` في دالة `lifespan`
+wrong: عند أول طلب يصل إلى `provider_status`
+wrong: عند استيراد الوحدة التي تعرّف `app`
+why: التطبيق لا يستدعي `lifespan` إلا عند الإقلاع، ويُنشأ العميل فيه قبل أن يمر أي طلب. الإنشاء عند الاستيراد يترك الإغلاق بلا مالك.
+
+=== quiz
+q: اختبار يرسل طلباً بـ `TestClient(app)` دون `with` فيفشل بـ `AttributeError` على `app.state.provider`. ما التفسير؟
+correct: لم يعمل الإقلاع فلم يُنشأ العميل
+wrong: المسار يجب أن يكون `def` عادية لا `async`
+wrong: `app.state` تُفرَّغ بعد كل طلب
+why: `with` هي ما يشغّل مرحلتي lifespan في `TestClient`. نوع المسار لا يؤثر، و`app.state` تبقى ما بقي التطبيق.
+
+=== quiz
+q: لماذا يفحص الاختبار `provider.is_closed` بعد الخروج ولا يكتفي برد `ready`؟
+correct: لأن الرد يثبت أن العميل يعمل، أما إغلاقه فلا يظهر إلا من حالته
+wrong: لأن `is_closed` تتحقق من أن الرد كان `200`
+wrong: لأن العميل يغلق نفسه بعد كل طلب
+why: قد يعمل المسار والعميل يتسرب ولا يُغلق أبداً. الفحص بعد الخروج هو الذي يكشف ذلك.
+
+=== interview
+لماذا ينشأ عميل HTTP في `lifespan` لا داخل المسار، وكيف تختبر ذلك؟
+--- answer
+العميل يحتفظ باتصالات يعاد استعمالها، فإنشاؤه في كل طلب يفقد هذه الميزة ويكلف كل مرة. أنشئه عند الإقلاع داخل `async with` في دالة `lifespan`، ليُغلق عند الإيقاف. أخزنه في `app.state` ليصل إليه المسار. وفي الاختبار أستعمل `TestClient` داخل `with` لتشغيل الإقلاع والإيقاف، وأفحص `is_closed` بعد الخروج.
+
+=== terms
+Lifespan | دالة في FastAPI تغطي عمر التطبيق: ما قبل `yield` للإقلاع وما بعده للإيقاف.
+Async context manager | كائن يُستعمل مع `async with` ويضمن تنفيذ التنظيف عند الخروج من الكتلة.
+app.state | مساحة في كائن التطبيق تحفظ فيها الموارد المشتركة بين المسارات.
+MockTransport | ناقل في httpx يرد بدالة تكتبها بدل شبكة حقيقية.
+
+=== takeaways
+- أنشئ الموارد المستمرة مرة في `lifespan`، وأغلقها بـ `async with` عند الإيقاف.
+- في الاختبار افتح `TestClient` بـ `with`، وافحص `is_closed` بعد الخروج.
+- وضع الاستدعاء الحاجز في `lifespan` لا يجعله آمناً داخل مسار `async`.
+
+=== file requirements.txt
+fastapi==0.128.8
+httpx==0.28.1

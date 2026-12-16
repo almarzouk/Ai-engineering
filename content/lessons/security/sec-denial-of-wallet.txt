@@ -1,0 +1,170 @@
+=== meta
+id: sec-denial-of-wallet
+title: Abuse Limits & Denial of Wallet
+objective: ابنِ حارساً بساعة قابلة للحقن يفرض المصادقة وحجم المدخل وسقف المخرجات ونافذة الطلبات وميزانية الرموز اليومية، ويطبع قراراً بحالة HTTP لكل طلب.
+reference: https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/
+minutes: 35
+
+=== concept
+كل استدعاء للنموذج يكلّف مالاً بحسب عدد الرموز tokens الداخلة والخارجة. مهاجم أو عميل فيه خطأ يستطيع إحراق الميزانية دون أن يوقف الخدمة، وهذا هو Denial of Wallet. تضعه OWASP في قائمة 2026 ضمن Unbounded Consumption، أي الاستهلاك غير المحدود للموارد.
+
+ضع سقفاً لكل بُعد يحدد التكلفة: حجم المدخل، وأقصى رموز المخرجات، وعدد خطوات الوكيل وعدد استدعاءات الأدوات في الطلب الواحد. السقفان الأخيران يُفرضان في حلقة الوكيل كما في درس Tool Loops من مرحلة الوكلاء. فوق ذلك ضع حدوداً زمنية: نافذة طلبات لكل مستخدم، وميزانية رموز يومية لكل عميل tenant.
+
+ترتيب الفحوص جزء من الحماية. المصادقة أولاً، فلا يُستهلك أي مورد مكلف لطلب مجهول. ثم الفحوص الرخيصة كحجم المدخل، ثم العدادات. الرفض المتكرر من المستخدم نفسه إشارة تستحق تنبيهاً، لا رقماً يضيع في السجلات. مرحلة Enterprise تعود إلى حصص العملاء بتفصيل أكبر في درس Fixed-Window Tenant Request Quotas.
+
+=== use
+خدمة الدعم تتيح لكل موظف في شركة `acme` سؤال المساعد. أحد الموظفين ربط سكربتاً يرسل الطلب نفسه في حلقة، ويطلب 4000 رمز مخرجات في كل مرة. دون حدود تُستنفد ميزانية الشهر في يوم. مع الحارس يُبطَّأ السكربت، ويصل تنبيه للفريق، وتبقى الشركات الأخرى غير متأثرة.
+
+=== code
+from collections import Counter, defaultdict, deque
+
+LIMITS = {  # example values; tune them from your own traffic and budget
+    "max_input_chars": 2000, "max_output_tokens": 300,
+    "requests_per_minute": 3, "tenant_daily_tokens": 1900, "alert_after_rejections": 3,
+}
+
+
+class Guard:
+    def __init__(self, clock, limits=LIMITS):
+        self.clock, self.limits = clock, limits
+        self.recent = defaultdict(deque)  # user -> request times in the last minute
+        self.spent = Counter()  # (tenant, day) -> estimated tokens
+        self.rejected = Counter()  # user -> rejected requests
+
+    def check(self, request: dict):
+        if not request.get("user"):
+            return 401, "authenticate before any model call"
+        status, reason = self._limits(request)
+        if status != 200:
+            self.rejected[request["user"]] += 1
+            if self.rejected[request["user"]] == self.limits["alert_after_rejections"]:
+                reason += " | ALERT: repeated rejections"
+        return status, reason
+
+    def _limits(self, request: dict):
+        limits, now = self.limits, self.clock()
+        if len(request["text"]) > limits["max_input_chars"]:
+            return 413, "input too large"
+        window = self.recent[request["user"]]
+        while window and now - window[0] >= 60:
+            window.popleft()
+        if len(window) >= limits["requests_per_minute"]:
+            return 429, f"user rate limit, retry in {60 - (now - window[0])}s"
+        max_output = min(request.get("max_output", limits["max_output_tokens"]), limits["max_output_tokens"])
+        cost = len(request["text"]) // 4 + max_output  # rough upper estimate before the call
+        key = (request["tenant"], now // 86400)
+        if self.spent[key] + cost > limits["tenant_daily_tokens"]:
+            return 429, "tenant daily token budget reached"
+        window.append(now)
+        self.spent[key] += cost
+        return 200, f"ok max_output={max_output} est={cost} tenant_used={self.spent[key]}"
+
+
+class FakeClock:
+    now = 0
+
+    def __call__(self):
+        return self.now
+
+
+if __name__ == "__main__":
+    clock = FakeClock()
+    guard = Guard(clock)
+    short, huge = "Where is my order INV-204?" * 4, "x" * 5000
+    traffic = [
+        (0, "sara", "acme", short, 200), (1, "bot", "acme", short, 4000), (2, "bot", "acme", short, 300),
+        (3, "bot", "acme", short, 300), (4, "bot", "acme", short, 300), (5, "bot", "acme", huge, 300),
+        (6, "", "acme", short, 300), (7, "bot", "acme", short, 300), (30, "sara", "acme", short, 200),
+        (61, "bot", "acme", short, 300), (62, "sara", "acme", short, 200), (63, "lina", "globex", short, 200),
+    ]
+    for t, user, tenant, text, max_output in traffic:
+        clock.now = t
+        request = {"user": user, "tenant": tenant, "text": text, "max_output": max_output}
+        status, reason = guard.check(request)
+        print(f"t={t:<3} {user or '-':<5} {tenant:<7} {status} {reason}")
+
+=== output
+t=0   sara  acme    200 ok max_output=200 est=226 tenant_used=226
+t=1   bot   acme    200 ok max_output=300 est=326 tenant_used=552
+t=2   bot   acme    200 ok max_output=300 est=326 tenant_used=878
+t=3   bot   acme    200 ok max_output=300 est=326 tenant_used=1204
+t=4   bot   acme    429 user rate limit, retry in 57s
+t=5   bot   acme    413 input too large
+t=6   -     acme    401 authenticate before any model call
+t=7   bot   acme    429 user rate limit, retry in 54s | ALERT: repeated rejections
+t=30  sara  acme    200 ok max_output=200 est=226 tenant_used=1430
+t=61  bot   acme    200 ok max_output=300 est=326 tenant_used=1756
+t=62  sara  acme    429 tenant daily token budget reached
+t=63  lina  globex  200 ok max_output=200 est=226 tenant_used=226
+
+=== walkthrough
+- `FakeClock` تُمرَّر إلى `Guard` بدل `time.time`. الاختبار يحدد الزمن بنفسه، فيصبح الخرج حتمياً ويمكن اختبار انقضاء النافذة دون انتظار دقيقة.
+- `check` ترفض الطلب المجهول بـ 401 قبل أي عداد. السطر `t=6` لا يمس ميزانية `acme` ولا نافذة أحد، فلا يستطيع طرف غير مصادق استنزاف حصة غيره.
+- `_limits` تبدأ بالفحص الرخيص: المدخل الضخم في `t=5` يُرفض بـ 413 قبل حساب أي شيء. بعده نافذة منزلقة sliding window تحذف الأوقات الأقدم من 60 ثانية، وتعيد مدة الانتظار مع 429.
+- `max_output` يُقص إلى السقف بدل أن يُرفض الطلب. `bot` طلب 4000 في `t=1` ونُفّذ بـ 300. مرّر هذه القيمة نفسها إلى معامل أقصى المخرجات في استدعاء المزوّد، وإلا فالسقف بلا أثر.
+- `cost` تقدير تقريبي قبل الاستدعاء: أحرف المدخل على 4 مع أقصى المخرجات. احجز التقدير قبل الاستدعاء، ثم صحّحه بالاستهلاك الفعلي الذي يعيده المزوّد.
+- السطر `t=62` يُظهر ثمن ميزانية العميل وحدها: نشاط `bot` استهلك حصة `acme`، فرُفضت `sara`. أما `lina` من `globex` فلم تتأثر. التمرين الثاني يضيف ميزانية لكل مستخدم.
+
+=== practice
+صادق قبل أي عمل مكلف، واحسب الحصص على هوية موثقة لا على عنوان IP وحده. ضع سقفاً لحجم المدخل وأقصى المخرجات وخطوات الوكيل واستدعاءات الأدوات، ومرّرها إلى المزوّد وإلى الحلقة فعلاً. استعمل حدوداً لكل مستخدم ولكل عميل معاً، حتى لا يستنزف مستخدم واحد حصة زملائه. احقن الساعة في الكود حتى تختبر النوافذ والأيام بلا انتظار. أرسل تنبيهاً عند تكرار الرفض أو قفزة الاستهلاك، وفعّل حد الإنفاق في لوحة المزوّد إن كان متاحاً كخط دفاع أخير.
+
+=== mistake
+العَرَض: الحدود مفعّلة، ومع ذلك تتضاعف الفاتورة. السبب الشائع أن الحارس يعد الطلبات لا الرموز، فيرسل المستخدم طلبات قليلة كل منها ضخم، أو أن سقف المخرجات في الحارس لا يُمرَّر إلى استدعاء المزوّد. سبب آخر أن العدادات في ذاكرة كل عامل منفصلة. تحقق بمقارنة مجموع `tenant_used` في يوم بالاستهلاك الذي يعرضه المزوّد للفترة نفسها.
+
+=== comparison
+الأسلوب الهش يعتمد على حد الإنفاق في لوحة المزوّد وحده. حين يُبلغ الحد تتوقف الخدمة لكل العملاء معاً، ولا تعرف من السبب. الأسلوب المعروض يقسم الميزانية على المستخدمين والعملاء، ويرفض مبكراً بسبب واضح وحالة HTTP صحيحة، وينبّه عند التكرار. هو لا يمنع مستخدماً مصادقاً من استهلاك حصته كاملة بطلبات تبدو طبيعية، ولا يعمل بين عدة عمال إلا إذا انتقلت العدادات إلى مخزن مشترك بتحديث ذري.
+
+=== bridge
+في Laravel تعرّف `RateLimiter::for('llm', fn (Request $request) => Limit::perMinute(3)->by($request->user()->id))` وتضيف الوسيط `throttle:llm` إلى المسار، فيعيد 429 تلقائياً. الفرق المهم أن هذا يعد الطلبات. تكلفة النموذج بالرموز، وطلب واحد قد يساوي 100 طلب صغير. لذلك تحتاج إلى ميزانية رموز تكتبها بنفسك فوق `throttle`، بعداد في Redis مثلاً.
+
+=== exercise
+غيّر وقت طلب `bot` من `t=61` إلى `t=60`. ماذا يحدث ولماذا؟
+--- solution
+يُرفض الطلب بـ `429 user rate limit, retry in 1s`. أقدم وقت في النافذة هو 1، و`60 - 1 = 59` أقل من 60، فيبقى في النافذة 3 طلبات. الشرط `now - window[0] >= 60` يحدد متى يخرج الطلب القديم.
+
+=== exercise
+أضف حداً `user_daily_tokens` قيمته 1000. افحصه في `_limits` قبل فحص العميل، وزِد عداده مع عداد العميل عند القبول. ما الذي يتغير في `t=61` و`t=62`؟
+--- solution
+أضف `self.user_spent = Counter()` ومفتاح `(request["user"], now // 86400)`، والشرط `if self.user_spent[user_key] + cost > limits["user_daily_tokens"]: return 429, "user daily token budget reached"`. في `t=61` يُرفض `bot` لأن 978 + 326 أكبر من 1000. في `t=62` تُقبل `sara` بـ `tenant_used=1656`، فلم يعد نشاط `bot` يحرمها.
+
+=== exercise
+اكتب `settle(guard, tenant, estimated, actual)` تصحح عداد العميل بعد الاستدعاء بالاستهلاك الفعلي. جرّبها بعد طلب واحد من `sara` استهلك فعلياً 90 رمزاً.
+--- solution
+الدالة سطر واحد: `guard.spent[(tenant, guard.clock() // 86400)] -= estimated - actual`. بعد الطلب يصبح العداد 226، وبعد `settle(guard, "acme", 226, 90)` يصبح 90. الحجز بالتقدير يمنع تجاوز الميزانية أثناء طلبات متزامنة، والتصحيح يمنع ظلم العميل.
+
+=== quiz
+q: لماذا تأتي المصادقة قبل حساب أي حصة؟
+correct: حتى لا يستهلك طرف مجهول موارد أو حصة عميل حقيقي
+wrong: لأن المصادقة أسرع من قراءة طول النص
+wrong: لأن حالة 401 أعلى أولوية من 429 في HTTP
+why: الطلب المجهول لا يملك هوية تُحسب عليها الحصة، وقد ينتحل اسم عميل. السرعة النسبية ليست السبب، وHTTP لا يرتب أولوية الحالات.
+
+=== quiz
+q: لماذا قُص max_output إلى 300 بدل رفض الطلب؟
+correct: لأن الطلب مشروع ويكفي ضبط تكلفته القصوى
+wrong: لأن المزوّد يرفض أي قيمة أكبر من 300
+wrong: لأن الرفض يستهلك رموزاً أكثر من التنفيذ
+why: القص يحافظ على الخدمة ويحدد التكلفة. الرقم 300 مثال في الكود لا حد عند المزوّد، والرفض لا يستهلك رموزاً أصلاً.
+
+=== quiz
+q: لماذا رُفض طلب sara في t=62 رغم أنها لم تتجاوز نافذتها؟
+correct: لأن ميزانية acme اليومية استُهلكت ومعظمها من bot
+wrong: لأن sara أرسلت طلبين خلال دقيقة واحدة
+wrong: لأن التنبيه في t=7 أوقف كل مستخدمي acme
+why: سبب الرفض المطبوع هو ميزانية العميل. sara أرسلت في 0 و30 و62، فنافذتها سليمة. التنبيه يُضاف إلى سبب الرفض ولا يوقف أحداً.
+
+=== interview
+كيف تحمي ميزة تعتمد على LLM من استنزاف الميزانية؟
+--- answer
+أصادق قبل أي استدعاء، ثم أضع سقوفاً لكل طلب: حجم المدخل وأقصى المخرجات وخطوات الوكيل واستدعاءات الأدوات. فوقها نافذة طلبات لكل مستخدم وميزانية رموز يومية لكل مستخدم ولكل عميل، بعدادات مشتركة بين العمال. أحجز التكلفة التقديرية قبل الاستدعاء وأصححها بالاستهلاك الفعلي. أنبّه عند الرفض المتكرر أو قفزات الاستهلاك، وأفعّل حد الإنفاق عند المزوّد كخط أخير.
+
+=== terms
+Denial of Wallet | هجوم أو خلل يستنزف ميزانية الخدمة بطلبات مكلفة دون أن يوقفها بالضرورة.
+Unbounded Consumption | السماح باستهلاك الموارد دون حدود على الحجم أو العدد أو التكلفة.
+Sliding Window | نافذة زمنية تتحرك مع كل طلب، فتعد الطلبات في آخر مدة محددة لا في فترة ثابتة.
+Token Budget | حد أقصى لعدد الرموز المسموح باستهلاكها لمستخدم أو عميل في مدة محددة.
+
+=== takeaways
+- صادق أولاً، ثم افحص الرخيص قبل المكلف.
+- اضبط سقوف كل طلب ومرّرها إلى المزوّد والحلقة فعلاً.
+- حدود لكل مستخدم ولكل عميل، مع تنبيه عند الرفض المتكرر.

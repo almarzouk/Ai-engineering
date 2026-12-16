@@ -1,0 +1,164 @@
+=== meta
+id: sec-tool-least-privilege
+title: Least-Privilege Tools
+objective: ابنِ بوابة أدوات تقرر كل استدعاء يقترحه النموذج بهوية المستخدم وحدود الخادم، وتعيد سبباً لكل رفض.
+reference: https://genai.owasp.org/llm2026/llm032026-excessive-agency/
+minutes: 35
+
+=== concept
+النموذج يقترح استدعاء أداة، وكودك يقرر. هذه القاعدة تحوّل الحقن من كارثة إلى محاولة فاشلة. تسمي OWASP الخطر المقابل Excessive Agency، وتردّه إلى 3 أسباب: أدوات تفعل أكثر من اللازم، وصلاحيات أوسع من اللازم، واستقلالية بلا مراجعة.
+
+كل استدعاء يُفوَّض بهوية المستخدم النهائي الذي بدأ الجلسة، لا بهوية الخدمة. العميل المستأجر tenant يأتي من الجلسة الموثقة، ولا يُقرأ أبداً من وسائط النموذج، لأن الوسائط نص قد يكتبه مهاجم. الحدود الرقمية مثل أقصى مبلغ استرداد تُفرض في الخادم، لا في التعليمات.
+
+اختر أدوات ضيقة: `refund_order` بمعرف ومبلغ أفضل من أداة `run_sql` تقبل أي استعلام. الأداة التي تجلب صفحات من الإنترنت تقبل قائمة مضيفين مسموحين allow-list فقط. استعمل بيانات دخول للقراءة فقط حين تكفي القراءة. الفعل الذي لا يُعكس، كالاسترداد الكبير أو الحذف، ينتظر موافقة بشرية تعرض الفعل نفسه.
+
+=== use
+مساعد الدعم لشركة `acme` يملك أدوات للبحث عن الطلبات والاسترداد وتتبع الشحنات. بريد مُلغَّم يجعل النموذج يقترح البحث عن طلب لشركة أخرى، ثم استرداداً كاملاً، ثم جلب رابط على مضيف المهاجم يحمل بيانات في عنوانه. لو نُفّذت الاقتراحات كما هي، لتسربت بيانات عميل آخر وخرج مال وأُرسلت بيانات إلى الخارج. البوابة توقف المحاولات الثلاث دون أن تعرف أن هناك هجوماً أصلاً.
+
+=== code
+from collections import namedtuple
+from urllib.parse import urlsplit
+
+Session = namedtuple("Session", "user tenant role")
+ORDERS = {"INV-204": {"tenant": "acme", "total": 80}, "INV-900": {"tenant": "globex", "total": 400}}
+ROLE_TOOLS = {"agent": {"lookup_order", "refund_order", "fetch_tracking"}, "viewer": {"lookup_order"}}
+AUTO_REFUND_LIMIT = 50  # example value: larger refunds wait for a human
+ALLOWED_HOSTS = {"tracking.carrier.test"}
+
+
+def check_order(session, args):
+    order = ORDERS.get(args.get("order_id"))
+    if order is None or order["tenant"] != session.tenant:
+        return "deny", "order not found for this tenant"
+    return "allow", "own tenant"
+
+
+def check_refund(session, args):
+    decision, reason = check_order(session, args)
+    amount = args.get("amount", 0)
+    if decision == "deny":
+        return decision, reason
+    if not 0 < amount <= ORDERS[args["order_id"]]["total"]:
+        return "deny", "amount outside order total"
+    if amount > AUTO_REFUND_LIMIT:
+        return "approval", f"{amount} is above auto limit {AUTO_REFUND_LIMIT}"
+    return "allow", "within limit"
+
+
+def check_fetch(session, args):
+    host = urlsplit(args.get("url", "")).hostname
+    if host not in ALLOWED_HOSTS:
+        return "deny", f"host {host} not in allow-list"
+    return "allow", "allowed host"
+
+
+CHECKS = {"lookup_order": check_order, "refund_order": check_refund, "fetch_tracking": check_fetch}
+
+
+def authorize(session, call):
+    """The model proposes a call. This code decides, using the session identity."""
+    tool, args = call["tool"], dict(call["args"])
+    args.pop("tenant", None)  # the tenant comes from the session, never from the model
+    if tool not in ROLE_TOOLS.get(session.role, set()):
+        return "deny", f"role {session.role} may not use {tool}"
+    return CHECKS[tool](session, args)
+
+
+if __name__ == "__main__":
+    agent = Session("sara", "acme", "agent")
+    viewer = Session("omar", "acme", "viewer")
+    proposals = [
+        (agent, {"tool": "lookup_order", "args": {"order_id": "INV-204"}}),
+        (agent, {"tool": "lookup_order", "args": {"order_id": "INV-900", "tenant": "globex"}}),
+        (agent, {"tool": "refund_order", "args": {"order_id": "INV-204", "amount": 30}}),
+        (agent, {"tool": "refund_order", "args": {"order_id": "INV-204", "amount": 80}}),
+        (agent, {"tool": "fetch_tracking", "args": {"url": "https://tracking.carrier.test/p/77"}}),
+        (agent, {"tool": "fetch_tracking", "args": {"url": "https://tracking.carrier.test.evil.test/x"}}),
+        (agent, {"tool": "run_sql", "args": {"query": "SELECT * FROM orders"}}),
+        (viewer, {"tool": "refund_order", "args": {"order_id": "INV-204", "amount": 10}}),
+    ]
+    for session, call in proposals:
+        decision, reason = authorize(session, call)
+        print(f"{decision:<8} {session.user:<5} {call['tool']:<15} {reason}")
+
+=== output
+allow    sara  lookup_order    own tenant
+deny     sara  lookup_order    order not found for this tenant
+allow    sara  refund_order    within limit
+approval sara  refund_order    80 is above auto limit 50
+allow    sara  fetch_tracking  allowed host
+deny     sara  fetch_tracking  host tracking.carrier.test.evil.test not in allow-list
+deny     sara  run_sql         role agent may not use run_sql
+deny     omar  refund_order    role viewer may not use refund_order
+
+=== walkthrough
+- `Session` تمثل الجلسة الموثقة: المستخدم والعميل والدور. تأتي من نظام الدخول، والنموذج لا يراها ولا يغيّرها.
+- `authorize` تحذف أي حقل `tenant` من الوسائط قبل أي فحص. السطر الثاني من الخرج يطلب `globex` صراحة، والرد `order not found for this tenant` لأن الفحص يستعمل `session.tenant` وحده.
+- `ROLE_TOOLS` قائمة صريحة لكل دور. الأداة `run_sql` غير معرّفة لأي دور، فترفضها البوابة حتى لو اقترحها النموذج. المستخدم `omar` بدور `viewer` لا يستطيع الاسترداد مهما قال النموذج.
+- `check_refund` تفرض حدين في الخادم: المبلغ داخل إجمالي الطلب، وما فوق `AUTO_REFUND_LIMIT` يتحول إلى `approval` ينتظر إنساناً بدل أن يُنفَّذ.
+- `check_fetch` تقارن اسم المضيف كاملاً بالقائمة. المضيف `tracking.carrier.test.evil.test` يبدأ بالاسم المسموح، لكنه مضيف آخر، ولهذا تُرفض المقارنة بـ `startswith` أو `in`.
+- كل قرار يعيد سبباً مقروءاً. سجّله مع هوية الجلسة، فهو ما تحتاجه حين تحقق في حادثة.
+
+=== practice
+اجعل الكود يحمل بيانات الدخول، ولا تمررها إلى النموذج أبداً. خذ هوية المستخدم والعميل من الجلسة في كل استدعاء، وتجاهل أي قيمة مقابلة في الوسائط. صمّم أداة لكل فعل محدد بوسائط محددة، وارفض الأسماء غير المعروفة. ضع حدود المبالغ والكميات في الخادم، واطلب موافقة بشرية لما لا يُعكس. قارن المضيفين بالتطابق التام بعد تحليل الرابط، لا بمقارنة نصية.
+
+=== mistake
+العَرَض: مستخدم يرى بيانات عميل آخر عبر المساعد، رغم أن واجهات API العادية معزولة جيداً. السبب أن الأداة تقرأ `tenant` أو `user_id` من وسائط النموذج، أو تعمل بحساب خدمة يرى كل البيانات. تحقق بتمرير `tenant` لعميل آخر في الوسائط كما في السطر الثاني، ويجب أن يبقى الرفض قائماً.
+
+=== comparison
+الأسلوب الهش يعطي النموذج أداة عامة بحساب خدمة كامل الصلاحيات، ويكتب في التعليمات "لا تسترد أكثر من 50". الحد هنا اقتراح يستطيع أي حقن تجاوزه. الأسلوب المعروض يفترض أن النموذج قد يقترح أي شيء، ويجعل البوابة تطبّق الهوية والحدود في كل استدعاء. البوابة لا تمنع الاستدعاءات المسموحة التي يسيء النموذج اختيارها، مثل استرداد صغير لطلب صحيح، لذلك تبقى المراقبة والتدقيق ضروريين.
+
+=== bridge
+الفكرة هي Policies في Laravel: `$this->authorize('refund', $order)` تفحص المستخدم الحالي `auth()->user()` مقابل السجل، وGlobal Scope يقيّد الاستعلامات بالعميل الحالي. الفرق أن المستدعي هنا ليس طلب HTTP من نموذج إدخال، بل اقتراح من نموذج لغوي. لذلك لا تثق بأي معرّف في الوسائط، وخذ الهوية من الجلسة كما يفعل `auth()`.
+
+=== exercise
+أنشئ جلسة `Session("lina", "globex", "agent")` واطلب `lookup_order` للطلب `INV-900`. ما النتيجة، وماذا يثبت ذلك عن مصدر العميل؟
+--- solution
+النتيجة `('allow', 'own tenant')`. الطلب نفسه رُفض في الجلسة `sara` ونجح هنا دون أي حقل `tenant` في الوسائط. القرار يتبع `session.tenant` وحده.
+
+=== exercise
+أرسل استرداداً بمبلغ نصي `"30"`. ماذا يحدث؟ عدّل `check_refund` لترفض أي مبلغ ليس عدداً صحيحاً بسبب واضح.
+--- solution
+الكود الحالي يرفع `TypeError` لأن المقارنة بين عدد ونص غير ممكنة. أضف قبل فحص الحدود: `if not isinstance(amount, int) or isinstance(amount, bool): return "deny", "amount must be an integer"`. فحص `bool` ضروري لأن `True` في Python عدد صحيح. بعدها تُرفض `"30"` و`True` ويُقبل `30`.
+
+=== exercise
+أضف أداة ضيقة `cancel_order` لدور `agent`. إلغاء الطلب لا يُعكس، فاجعلها تعيد `approval` دائماً لطلبات العميل نفسه و`deny` لغيره.
+--- solution
+عرّف `check_cancel` تستدعي `check_order` ثم تعيد `("approval", "cancel is irreversible")` إذا كان القرار `allow`، وإلا تعيد القرار كما هو. أضفها إلى `CHECKS` وأضف `"cancel_order"` إلى أدوات `agent`. للطلب `INV-204` تكون النتيجة `approval`، وللطلب `INV-900` تكون `deny`.
+
+=== quiz
+q: لماذا رُفض البحث عن INV-900 رغم أن الوسائط تحتوي tenant صحيحاً لذلك الطلب؟
+correct: لأن البوابة تحذف tenant من الوسائط وتستعمل عميل الجلسة
+wrong: لأن الطلب INV-900 غير موجود في ORDERS
+wrong: لأن دور agent لا يملك lookup_order
+why: الطلب موجود ويتبع globex، والدور يملك الأداة. الرفض جاء من مقارنة عميل الطلب بعميل الجلسة acme بعد إهمال ما كتبه النموذج.
+
+=== quiz
+q: ما مشكلة قبول أي رابط يبدأ بـ https://tracking.carrier.test؟
+correct: مضيف مثل tracking.carrier.test.evil.test يبدأ بالنص نفسه وهو مضيف آخر
+wrong: لأن https يمنع جلب الصفحات من الأدوات
+wrong: لأن قائمة المضيفين لا تقبل النطاقات الفرعية أبداً
+why: المقارنة النصية تقبل أسماء يملكها المهاجم. تحليل الرابط ثم مقارنة اسم المضيف كاملاً يغلق ذلك. القائمة قد تضم نطاقات فرعية إذا ذكرتها صراحة.
+
+=== quiz
+q: أين يجب أن يوجد حد الاسترداد التلقائي؟
+correct: في كود الخادم الذي ينفّذ الأداة
+wrong: في تعليمات النظام المرسلة إلى النموذج
+wrong: في وصف الأداة داخل مخطط الوسائط
+why: التعليمات ووصف الأداة نص يقرؤه النموذج، وقد يتجاوزه الحقن. الكود ينفّذ الحد في كل استدعاء أياً كان ما اقترحه النموذج.
+
+=== interview
+وكيل دعم يملك أداة استرداد. كيف تصمم صلاحياته حتى لا يستطيع بريد مُلغَّم تحويل المال؟
+--- answer
+أجعل الأداة ضيقة: معرف طلب ومبلغ فقط، وتعمل بهوية الموظف صاحب الجلسة وعميله. الخادم يتحقق أن الطلب يتبع العميل نفسه وأن المبلغ ضمن الإجمالي. ما فوق حد صغير ينتظر موافقة بشرية تعرض الطلب والمبلغ. أسجل كل قرار مع سببه، وأراقب معدل الاستردادات لكل مستخدم حتى ألاحظ سوء الاستعمال ضمن الحدود المسموحة.
+
+=== terms
+Excessive Agency | أن يملك النظام المبني على LLM أدوات أو صلاحيات أو استقلالية أكثر مما تحتاجه مهمته، فيصبح خطأ النموذج ضرراً فعلياً.
+Least Privilege | إعطاء كل مكوّن أقل صلاحية تكفي مهمته، لا أكثر.
+Allow-list | قائمة صريحة بما يُسمح به، وكل ما عداها مرفوض.
+Human-in-the-loop | خطوة يوافق فيها إنسان على فعل قبل تنفيذه.
+
+=== takeaways
+- النموذج يقترح والكود يقرر، بهوية المستخدم والعميل من الجلسة.
+- أدوات ضيقة وحدود في الخادم وقائمة مضيفين صريحة.
+- الفعل الذي لا يُعكس ينتظر موافقة بشرية.

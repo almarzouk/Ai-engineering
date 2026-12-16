@@ -1,0 +1,163 @@
+=== meta
+id: workflow-map-reduce
+title: Fan-Out and Fan-In over Documents
+objective: وزّع أجزاء مستند على استدعاءات متوازية بحد تزامن، ثم ادمج النتائج وأبلغ عن الجزء الذي فشل.
+reference: https://docs.python.org/3/library/concurrent.futures.html
+minutes: 30
+
+=== concept
+بعض المهام أكبر من نافذة سياق واحدة، أو أسرع إذا قُسمت. تقرير من 200 صفحة لا يدخل في طلب واحد، فتقسمه إلى أجزاء وتلخص كل جزء بطلب مستقل، ثم تدمج الملخصات. هذا النمط اسمه map ثم reduce. خطوة map تطبق الدالة نفسها على كل جزء، وخطوة reduce تجمع النتائج في مخرج واحد. توزيع الأجزاء على استدعاءات متزامنة يسمى fan-out، وجمع النتائج يسمى fan-in.
+
+التوازي لا يعني إطلاق كل الطلبات معاً. لكل مزوّد حد على الطلبات في الدقيقة، وطلبات كثيرة دفعة واحدة تُرفض أو تُبطأ. حدد عدد العمال بقيمة ثابتة، وهنا `ThreadPoolExecutor(max_workers=3)`. العمال ينتظرون ردود الشبكة أغلب الوقت، فالخيوط تناسب هذا العمل.
+
+ثلاث قواعد تجعل النمط آمناً. أولاً احفظ ترتيب الأجزاء، لأن النتائج تنتهي بترتيب غير ترتيب الإدخال، و`pool.map` يعيدها بترتيب الإدخال. ثانياً اجعل reduce لا يتأثر بترتيب وصول النتائج، فيرتبها بمعرّف الجزء. ثالثاً لا تُسقط جزءاً فشل بصمت. ملخص من 4 أجزاء من 5 يبدو كاملاً وهو ناقص. أعد مع كل نتيجة تغطية coverage تقول كم جزءاً دخل وأي جزء غاب.
+
+=== use
+تلخّص عقود مورّدين طويلة لفريق المشتريات. جزء واحد من خمسة يرفضه المزوّد بسبب محتواه. إن أسقط الكود هذا الجزء بصمت يقرأ الفريق ملخصاً يخلو من بند قد يكون الأهم، ولا ينتبه أحد. وإن أطلق الكود خمسين طلباً معاً يرفض المزوّد أكثرها بسبب حد المعدل. التغطية المعلنة وحد التزامن يمنعان الخطأين.
+
+=== code
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+PARTS = [
+    "Invoice totals rose in March.",
+    "Two suppliers changed bank details.",
+    "BROKEN part that the provider rejects.",
+    "Refunds fell after the new policy.",
+    "Late payments cluster on the 30th.",
+]
+LIMIT = 3
+active = 0
+peak = 0
+lock = threading.Lock()
+
+
+def summarise(index: int, text: str) -> str:
+    global active, peak
+    with lock:
+        active += 1
+        peak = max(peak, active)
+    try:
+        time.sleep(0.05)  # stands for the model latency
+        if "BROKEN" in text:
+            raise RuntimeError("provider rejected the request")
+        return f"part {index}: " + " ".join(text.split()[:3]).lower()
+    finally:
+        with lock:
+            active -= 1
+
+
+def map_parts(parts: list) -> list:
+    def safe(item):
+        index, text = item
+        try:
+            return {"index": index, "ok": True, "summary": summarise(index, text)}
+        except Exception as error:
+            return {"index": index, "ok": False, "error": str(error)}
+
+    with ThreadPoolExecutor(max_workers=LIMIT) as pool:
+        return list(pool.map(safe, enumerate(parts)))  # map keeps the input order
+
+
+def reduce_results(results: list) -> dict:
+    done = sorted((r for r in results if r["ok"]), key=lambda r: r["index"])
+    missing = [r["index"] for r in results if not r["ok"]]
+    return {
+        "merged": " | ".join(r["summary"] for r in done),
+        "coverage": f"{len(done)}/{len(results)}",
+        "missing": missing,
+        "complete": not missing,
+    }
+
+
+if __name__ == "__main__":
+    results = map_parts(PARTS)
+    print([r["index"] for r in results], "peak concurrency:", peak)
+    report = reduce_results(results)
+    print("merged:", report["merged"])
+    print("coverage:", report["coverage"], "missing:", report["missing"], "complete:", report["complete"])
+
+=== output
+[0, 1, 2, 3, 4] peak concurrency: 3
+merged: part 0: invoice totals rose | part 1: two suppliers changed | part 3: refunds fell after | part 4: late payments cluster
+coverage: 4/5 missing: [2] complete: False
+
+=== walkthrough
+- `PARTS` خمسة أجزاء، أحدها يحمل `BROKEN` ليمثل جزءاً يرفضه المزوّد. `LIMIT` هو أقصى عدد استدعاءات متزامنة.
+- `summarise` ملخّص مزيّف حتمي: أول ثلاث كلمات بحروف صغيرة. `time.sleep` يمثل زمن النموذج، والعدّاد `peak` يقيس أكبر عدد استدعاءات عملت في اللحظة نفسها. القفل `lock` يحمي العدّاد من تعديل خيطين له معاً.
+- `map_parts` تغلّف كل استدعاء بدالة `safe` تلتقط أي خطأ وتعيده كنتيجة فيها `ok` بدل أن يوقف الخطأ بقية الأجزاء. `pool.map` تعيد النتائج بترتيب `PARTS` مهما كان ترتيب انتهاء الخيوط.
+- `reduce_results` ترتب الناجحة بـ `index`، وتدمج ملخصاتها، وتحسب `coverage` وقائمة `missing`. لا يتغير ناتجها إن وصلت النتائج بأي ترتيب.
+- الخرج يبين أن أقصى تزامن 3 رغم وجود 5 أجزاء، وأن الجزء 2 غاب عن الدمج وظهر في `missing`، وأن `complete` تساوي `False`.
+
+=== practice
+اضبط حد التزامن من حد معدل مزوّدك لا من عدد الأجزاء. ابدأ بقيمة صغيرة وارفعها وأنت تراقب أخطاء الحد.
+
+التقط الخطأ داخل دالة العامل وأعده كبيانات. استثناء يخرج من `pool.map` يوقف قراءة بقية النتائج.
+
+أعد مع كل ملخص `coverage` وقائمة الأجزاء الناقصة، وأظهرها للمستخدم أو للمراجعة. لا تسمِّ الناتج الناقص كاملاً.
+
+اجعل reduce دالة نقية تعتمد على معرّفات الأجزاء لا على ترتيب الوصول، فتختبرها بتبديل ترتيب المدخل.
+
+إن كان دمج الملخصات نفسه طويلاً فاجعله map ثانياً على مجموعات من الملخصات، ثم reduce أخيراً.
+
+=== mistake
+العَرَض: ملخص يبدو سليماً لكن المستخدم يلاحظ غياب فقرة عن موضوع ما. السبب غالباً أن جزءاً فشل وأُسقط دون تسجيل، أو أن النتائج دُمجت بترتيب الانتهاء فاختلط تسلسل المعنى. التحقق: قارن `coverage` بعدد الأجزاء في كل تشغيل، وأضف اختباراً يحقن جزءاً فاشلاً ويتأكد أنه ظهر في `missing`.
+
+=== comparison
+الأسلوب الهش يطلق `submit` لكل جزء بلا حد، ويجمع النتائج بترتيب الانتهاء، ويتجاهل الأجزاء التي رفعت استثناءً. الأسلوب المعروض يحدد التزامن، ويحفظ ترتيب الإدخال، ويحوّل كل فشل إلى نتيجة صريحة، ويُعلن التغطية مع كل ناتج.
+
+=== bridge
+المقابل في Laravel هو `Bus::batch([...])` الذي يوزع وظائف على عمال الطابور. توثيق الطوابير يقول إن فشل وظيفة داخل الدفعة يلغي الدفعة تلقائياً، وإن استدعاء `allowFailures()` يعطل ذلك. اختر `allowFailures()` عندما تريد ملخصاً جزئياً مع تقرير بالناقص، ثم اقرأ الوظائف الفاشلة من الدفعة وأعلن تغطيتها كما يفعل المثال. الفرق عن المثال أن حد التزامن في الطابور يأتي من عدد العمال الذين تشغّلهم.
+
+=== exercise
+اجعل `LIMIT = 1` وشغّل المثال. ماذا يتغير في الخرج وفي الزمن؟
+--- solution
+غيّر السطر إلى `LIMIT = 1`. يطبع الخرج `peak concurrency: 1` ويبقى باقي الخرج كما هو، لأن الترتيب لا يتأثر بالتزامن. الزمن يطول لأن الأجزاء تُنفَّذ واحداً بعد آخر.
+
+=== exercise
+اجعل الجزء رقم 2 نصاً سليماً مثل `"Fine part today."` وشغّل المثال. ماذا تطبع `coverage` و`complete`؟
+--- solution
+بعد التعديل يطبع `coverage: 5/5 missing: [] complete: True`، ويحمل الملخص المدموج خمسة أجزاء بالترتيب 0 إلى 4.
+
+=== exercise
+أثبت أن `reduce_results` لا تتأثر بترتيب وصول النتائج: مرّر لها `list(reversed(results))` وقارن الناتج بالأصلي.
+--- solution
+بعد `results = map_parts(PARTS)` تحقق من `reduce_results(list(reversed(results))) == reduce_results(results)`. القيمة `True`، لأن الدالة ترتب بـ `index` قبل الدمج. لو دمجت بترتيب الوصول لاختلف الناتج.
+
+=== quiz
+q: لماذا تحدد `max_workers` بدل إطلاق طلب لكل جزء؟
+correct: لأن المزوّد يحد الطلبات في الدقيقة، وطلبات كثيرة معاً تُرفض أو تُبطأ
+wrong: لأن الخيوط الأكثر تجعل الملخصات أسوأ
+wrong: لأن `pool.map` لا تعمل بأكثر من 3 خيوط
+why: الحد يحمي من أخطاء حد المعدل. جودة الملخص لا تتأثر بعدد الخيوط، ولا يوجد سقف 3 في `pool.map`، فالرقم قيمة اخترناها.
+
+=== quiz
+q: جزء واحد من خمسة فشل. ما التصرف الصحيح؟
+correct: دمج الأجزاء الناجحة وإعلان `coverage` والجزء الناقص مع الناتج
+wrong: حذف الجزء وإعادة الناتج على أنه كامل
+wrong: رفض الناتج كله دائماً
+why: الإسقاط الصامت يخدع القارئ. الرفض الكامل قد يضيع عملاً صالحاً. القرار بين الناقص والمعاد يعود للمستخدم أو للمراجعة بعد أن يرى التغطية.
+
+=== quiz
+q: ماذا يضمن `pool.map` مقارنة بإنهاء الخيوط بالترتيب؟
+correct: ترتيب النتائج يطابق ترتيب الإدخال مهما اختلف ترتيب الانتهاء
+wrong: انتهاء الأجزاء الأولى قبل الأخيرة دائماً
+wrong: عدم ظهور الأخطاء إطلاقاً
+why: الخيوط تنتهي بأي ترتيب، لكن `map` تعيد القائمة مرتبة كالمدخل. والأخطاء لا تختفي، ولذلك التقطناها داخل `safe`.
+
+=== interview
+تلخّص مستنداً يتجاوز نافذة السياق. كيف تصمم الخطوات وماذا تفعل عند فشل جزء؟
+--- answer
+أقسم المستند إلى أجزاء بحجم يناسب النافذة، وألخص كل جزء بطلب مستقل عبر مجمع عمال بحد تزامن يناسب حد معدل المزوّد. أحفظ ترتيب الأجزاء وأجعل الدمج يعتمد على معرّف الجزء. أي جزء يفشل أحوله إلى نتيجة خطأ لا إلى استثناء يوقف الباقي، وأعلن التغطية والجزء الناقص مع الناتج. وقد أعيد المحاولة على الناقص فقط، أو أحيله إلى مراجعة.
+
+=== terms
+Map-Reduce | نمط يطبق الدالة نفسها على أجزاء مستقلة ثم يدمج نتائجها في مخرج واحد.
+Fan-Out / Fan-In | توزيع العمل على استدعاءات متزامنة، ثم جمع نتائجها في نقطة واحدة.
+Concurrency Limit | أقصى عدد استدعاءات تعمل في اللحظة نفسها، ويُضبط وفق حد معدل المزوّد.
+Coverage | نسبة الأجزاء التي دخلت الناتج فعلاً، مع قائمة ما غاب منها.
+
+=== takeaways
+- قسّم المهمة الكبيرة إلى أجزاء مستقلة، وحدّد تزامن الاستدعاءات.
+- احفظ ترتيب الإدخال، واجعل reduce لا يعتمد على ترتيب الوصول.
+- أعلن التغطية دائماً، ولا تُسقط جزءاً فاشلاً بصمت.

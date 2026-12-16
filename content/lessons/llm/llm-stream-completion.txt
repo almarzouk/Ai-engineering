@@ -1,0 +1,107 @@
+=== meta
+id: llm-stream-completion
+title: Streaming Terminal Events & Partial Output
+objective: ميّز النص المعروض مؤقتاً أثناء البث عن جواب مكتمل يصلح للحفظ.
+reference: https://developers.openai.com/api/docs/guides/streaming-responses
+minutes: 20
+
+=== concept
+عند البث streaming يصلك الرد قطعاً صغيرة أثناء توليده، فيرى المستخدم الكلمات تظهر تدريجياً. في Responses API تصل القطع النصية في أحداث من النوع `response.output_text.delta`، والقطعة هنا delta أي جزء جديد من النص. لكن وصول قطع كثيرة لا يعني أن الرد انتهى بنجاح، فقد ينقطع الاتصال في المنتصف.
+
+يوصي توثيق البث بأن تبقي النص المبثوث مؤقتاً provisional حتى يصلك الحدث `response.completed`، وأن تعالج `response.incomplete` و`response.failed` و`error` كلاً على حدة. وإن انتهت الحلقة دون أي حدث ختام فالرد انقطع. بناءً على ذلك لا تعدّ نهاية الاتصال نجاحاً، بل ابحث عن حدث الاكتمال.
+
+تجمع الدالة `collect` القطع وتعيد زوجاً: الحالة والنص. الحالة `completed` فقط عند وصول `response.completed`، وما عدا ذلك `incomplete`. يعرض المثال أن النص نفسه قد يصل بحالتين مختلفتين، ولذلك يُحفظ الجواب المعتمد بحسب الحالة لا بحسب النص.
+
+=== use
+يرى موظف الدعم بداية جواب عن سياسة الإرجاع ثم ينقطع الاتصال. تعرض الواجهة الجزء مع إشارة أنه غير مكتمل، لكن قاعدة المعرفة لا تحفظه. لو حُفظت جملة مبتورة مثل "احتفظ بالإيصال و" لعادت لاحقاً في محادثات أخرى جواباً معتمداً. الحالة هي ما يمنع ذلك.
+
+=== code
+def collect(events):
+    pieces = []
+    for event in events:
+        kind = event["type"]
+        if kind == "response.output_text.delta":
+            pieces.append(event["delta"])
+        elif kind == "response.completed":
+            return "completed", "".join(pieces)
+        elif kind in {"response.failed", "response.incomplete", "error"}:
+            break
+    return "incomplete", "".join(pieces)
+
+if __name__ == "__main__":
+    delta = {"type": "response.output_text.delta", "delta": "Keep the receipt"}
+    full = collect([delta, {"type": "response.completed"}])
+    partial = collect([delta])
+    assert full[1] == partial[1] and full[0] != partial[0]
+    print(full[0], partial[0])
+
+=== output
+completed incomplete
+
+=== walkthrough
+- `collect(events)` تستقبل أي iterable من الأحداث، فيمكن اختبارها بقوائم اصطناعية دون شبكة.
+- الفرع `response.output_text.delta` يضيف `event["delta"]` إلى `pieces` بالترتيب الذي وصل.
+- الفرع `response.completed` هو المسار الوحيد الذي يعيد `"completed"` مع النص المضموم بـ `"".join(pieces)`.
+- الفرع `response.failed` أو `response.incomplete` أو `error` ينفّذ `break` فيخرج من الحلقة، وتبقى القطع التي وصلت.
+- السطر الأخير يعيد `"incomplete"` مع القطع المجمّعة. يصله الفشل المعلن وكذلك الانقطاع دون حدث ختام.
+- في `__main__` تتساوى `full[1]` و`partial[1]` وتختلف الحالتان، وهذا ما تثبته `assert` قبل أن يطبع المثال `completed incomplete`.
+
+=== practice
+أبقِ النص المبثوث مؤقتاً حتى يصلك حدث الاكتمال. عامل `response.failed` و`response.incomplete` و`error` على أنها غير مكتملة. اعتبر انتهاء التدفق دون حدث ختام انقطاعاً. احفظ الجواب المعتمد حين تكون الحالة `completed` فقط. اختبر ثلاث حالات: اكتمال، وفشل معلن، وانقطاع دون حدث، قبل أن تصل الدالة بواجهة العرض.
+
+=== mistake
+العَرَض: يظهر في قاعدة المعرفة جواب ينتهي في منتصف جملة. السبب أن الكود عدّ نهاية الاتصال نجاحاً وحفظ ما وصل. للتشخيص سجّل مع كل جواب محفوظ الحدث الأخير الذي استُقبل، وابحث عن الأجوبة التي لا ينتهي سجلها بـ `response.completed`.
+
+=== comparison
+الأسلوب الهش يحفظ النص عند انتهاء الحلقة، فيحفظ ما وصل حتى لو انقطع الرد. الأسلوب المعروض يعيد النص مع حالة، فتعرض الواجهة القطع فوراً وتحفظ طبقة التخزين الحالة المكتملة وحدها.
+
+=== exercise
+أرسل حدثي `delta` متتاليين ثم `response.completed`، وتحقق من النص المجمّع.
+--- solution
+بالقطعتين `Keep ` و`the receipt` ثم حدث الاكتمال تعيد `collect` الزوج `('completed', 'Keep the receipt')`. القطع تُضم بترتيب وصولها.
+
+=== exercise
+احذف حدث الاكتمال، وراقب الحالة والنص.
+--- solution
+تعيد `collect` الزوج `('incomplete', 'Keep the receipt')`. النص قابل للعرض لكن الحالة تمنع حفظه جواباً معتمداً.
+
+=== exercise
+ضع `response.failed` بعد أول قطعة، ثم ضع بعده قطعة ثانية، وراقب النتيجة.
+--- solution
+تعيد `collect([delta1, {"type": "response.failed"}, delta2])` الزوج `('incomplete', 'Keep ')`. الحلقة تخرج عند `response.failed`، فلا تُقرأ القطعة التالية. على طبقة الحفظ أن ترفض أي حالة غير `completed`.
+
+=== quiz
+q: وصلت كل القطع النصية ثم انتهى الاتصال بلا أي حدث ختام. ما حالة الرد؟
+correct: `incomplete`، لأن الاكتمال يحتاج حدث `response.completed`
+wrong: `completed`، لأن النص وصل كاملاً على ما يبدو
+wrong: `failed`، لأن الاتصال أُغلق
+why: غياب الحدث الختامي يعني أن التطبيق لا يعرف إن انتهى التوليد بنجاح. الدالة لا تفترض نجاحاً ولا تخترع فشلاً، فتعيد `incomplete`.
+
+=== quiz
+q: لماذا تعيد `collect` النص والحالة معاً؟
+correct: لأن النص نفسه قد يصل في رد مكتمل وفي رد منقطع، والحالة هي ما يفرّق بينهما
+wrong: لأن الحالة تغيّر ترميز النص
+wrong: لأن الواجهة لا تعرض النص إلا مع الحالة
+why: المثال نفسه يثبت تساوي النص وتباين الحالة. الواجهة تعرض النص المؤقت، والتخزين يعتمد الحالة.
+
+=== quiz
+q: وصل `response.completed` ثم قطعة نص بعده. ما الذي تعيده `collect`؟
+correct: الحالة `completed` مع النص قبل الحدث فقط، لأن الدالة تعود عند الاكتمال
+wrong: تضيف القطعة المتأخرة إلى النص
+wrong: ترفع خطأ لأن الرد غير سليم
+why: الفرع المكتمل يستعمل `return` فتنتهي الدالة ولا تقرأ ما بعده. هذا قرار تصميم، فالختام نهاية الرد.
+
+=== interview
+متى يصبح النص المبثوث جواباً مكتملاً يصلح للحفظ؟
+--- answer
+حين يصل حدث الاكتمال `response.completed`. قبل ذلك أعامل النص مؤقتاً وأعرضه للمستخدم فقط. أعد الحالات `response.failed` و`response.incomplete` و`error` وانقطاع الاتصال دون حدث ختام غير مكتملة، ولا أحفظها جواباً معتمداً. ثم أطبّق شروط القبول الأخرى في تطبيقي قبل الحفظ.
+
+=== terms
+Streaming | استلام الرد قطعاً أثناء توليده بدل انتظاره كاملاً.
+Delta | القطعة الجديدة من النص التي يحملها حدث بث واحد.
+Provisional output | نص معروض مؤقتاً قبل أن يتأكد اكتمال الرد.
+
+=== takeaways
+- انتهاء الاتصال لا يعني نجاح الرد، فانتظر حدث الاكتمال.
+- أعد النص مع حالة، واحفظ الجواب المكتمل وحده.
+- عامل الفشل والنقص والانقطاع كلها على أنها غير مكتملة.

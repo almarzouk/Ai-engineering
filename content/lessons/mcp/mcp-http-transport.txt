@@ -1,0 +1,169 @@
+=== meta
+id: mcp-http-transport
+title: MCP over Streamable HTTP
+objective: شغّل خادم MCP على Streamable HTTP واتصل به بجلسة عميل، ثم افحص حمايته بطلبات HTTP خام.
+reference: https://modelcontextprotocol.io/specification/2025-11-25/basic/transports
+minutes: 30
+
+=== concept
+نقل stdio يناسب خادماً محلياً يشغّله العميل كعملية فرعية subprocess. حين يكون الخادم على جهاز آخر ويخدم عملاء كثيرين تحتاج نقلاً عبر الشبكة، والنقل القياسي لذلك في MCP هو Streamable HTTP. للخادم عنوان واحد، هو نقطة نهاية MCP، مثل `https://example.com/mcp`. يرسل العميل كل رسالة JSON-RPC في طلب `POST` مستقل. يرد الخادم بكائن JSON واحد، أو بتيار أحداث SSE (Server-Sent Events) يحمل رسائل الخادم ثم الرد النهائي. يجب أن يدعم العميل الشكلين، ويرسل ترويسة `Accept` تذكر `application/json` و`text/event-stream`.
+
+الجلسة اختيارية. يستطيع الخادم أن يضع معرّف جلسة في ترويسة `MCP-Session-Id` على رد `initialize`، فيرسله العميل مع كل طلب بعده. الطلب بلا معرّف يعيد 400 عند الخادم الذي يشترط الجلسة، والمعرّف المنتهي يعيد 404، ويستطيع العميل إنهاء الجلسة بطلب `DELETE`. في الوضع عديم الحالة stateless لا يحفظ الخادم شيئاً بين الطلبات، فلا معرّف ولا ذاكرة جلسة، ويسهل وضع الخادم خلف موازن أحمال. الاسم القديم HTTP+SSE، بنقطتي نهاية للأحداث والإرسال، نقل مهمل deprecated حلّ محله Streamable HTTP.
+
+أمام هذا النقل ثلاثة التزامات أمان. يتحقق الخادم من ترويسة `Origin`، فإن وُجدت وكانت غير مسموحة رد بـ 403. بدون هذا الفحص يستطيع موقع خبيث مفتوح في متصفحك أن يوجّه طلبات إلى خادمك المحلي بهجوم DNS rebinding. وعند التشغيل المحلي يربط الخادم نفسه بـ `127.0.0.1` لا بكل الواجهات. ويطبّق مصادقة على كل اتصال، وهي موضوع الدرس الأخير في هذه المرحلة. يتبع الدرس مواصفة الإصدار 2025-11-25، وهو الذي يطبّقه SDK المثبّت هنا. المواصفة الأحدث 2026-07-28 غيّرت Streamable HTTP: حذفت الجلسات على مستوى البروتوكول وحذفت تيار `GET`، فراجع إصدار المواصفة الذي يدعمه عميلك وخادمك قبل افتراض أي من هذين السلوكين.
+
+=== use
+فريق الفواتير يريد أن تصل أداة قراءة حالة الفاتورة إلى عدة تطبيقات عملاء، فلا يكفي خادم stdio يشغّله كل عميل لنفسه. يضعون الخادم خدمةً واحدة على عنوان داخلي. إن نسوا فحص `Origin` وربطوه بكل الواجهات صار متاحاً لأي صفحة ويب تعرف عنوانه، وإن اعتمدوا على جلسة بلا تصميم للتوسع تعطلت الجلسات حين يوزَّع الطلب على نسختين من الخادم. تجربة الطلبات الخام على نسخة محلية تكشف هذه الأعطال قبل النشر.
+
+=== code
+import asyncio
+import contextlib
+import logging
+import socket
+
+import httpx
+import uvicorn
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from mcp.server.fastmcp import FastMCP
+
+logging.disable(logging.CRITICAL)  # keep the SDK's own logs out of the lesson output
+ACCEPT = "application/json, text/event-stream"
+
+
+def build_server(stateless: bool) -> FastMCP:
+    server = FastMCP("invoice-http", stateless_http=stateless, json_response=True)
+
+    @server.tool()
+    def status_lookup(event_id: str) -> str:
+        """Return a synthetic invoice status."""
+        return "pending_review" if event_id == "E-1" else "unavailable"
+
+    return server
+
+
+@contextlib.asynccontextmanager
+async def serve(server: FastMCP):
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))  # port 0: the OS picks a free port; loopback only
+    app = uvicorn.Server(uvicorn.Config(server.streamable_http_app(), log_level="critical"))
+    task = asyncio.create_task(app.serve(sockets=[sock]))
+    while not app.started:
+        await asyncio.sleep(0.01)
+    try:
+        yield f"http://127.0.0.1:{sock.getsockname()[1]}/mcp"
+    finally:
+        app.should_exit = True
+        await task
+
+
+async def run_client(url: str) -> str:
+    async with streamable_http_client(url) as (read, write, get_session_id):
+        async with ClientSession(read, write) as session:
+            init = await session.initialize()
+            tools = [tool.name for tool in (await session.list_tools()).tools]
+            result = await session.call_tool("status_lookup", {"event_id": "E-1"})
+            issued = "yes" if get_session_id() else "no"
+            return f"protocol={init.protocolVersion} session_id={issued} tools={tools} result={result.content[0].text}"
+
+
+async def probe(url: str) -> str:
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    async with httpx.AsyncClient() as http:
+        evil = await http.post(url, json=body, headers={"Accept": ACCEPT, "Origin": "http://evil.example"})
+        bare = await http.post(url, json=body, headers={"Accept": ACCEPT})
+    return f"bad Origin -> {evil.status_code}, tools/list without initialize -> {bare.status_code}"
+
+
+async def main() -> None:
+    for stateless in (False, True):
+        async with serve(build_server(stateless)) as url:
+            print("stateless" if stateless else "stateful", "|", await run_client(url))
+            print("  probe |", await probe(url))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+
+=== output
+stateful | protocol=2025-11-25 session_id=yes tools=['status_lookup'] result=pending_review
+  probe | bad Origin -> 403, tools/list without initialize -> 400
+stateless | protocol=2025-11-25 session_id=no tools=['status_lookup'] result=pending_review
+  probe | bad Origin -> 403, tools/list without initialize -> 200
+
+=== walkthrough
+- `build_server` يبني `FastMCP` بأداة واحدة. الوسيط `stateless_http` يختار الوضع عديم الحالة، والوسيط `json_response=True` يجعل الخادم يرد بكائن JSON لا بتيار SSE، فيبقى الخرج بسيطاً. الأداة نفسها لا تعرف شيئاً عن النقل.
+- `serve` يربط مقبساً socket على `127.0.0.1` والمنفذ 0، فيختار النظام منفذاً حراً ويبقى الخادم على الواجهة المحلية فقط. تشغّل `uvicorn` تطبيق `streamable_http_app()` داخل العملية نفسها، وعند الخروج يُطلب منها التوقف وينتظر الكود انتهاءها.
+- `run_client` يفتح `streamable_http_client` ثم `ClientSession` ويستدعي `initialize` و`list_tools` و`call_tool`، وهي الاستدعاءات نفسها في درس stdio. الدالة الثالثة المعادة `get_session_id` تكشف هل أصدر الخادم معرّف جلسة: نعم في الوضع الافتراضي، ولا في الوضع عديم الحالة.
+- `probe` يرسل طلبات `tools/list` خاماً بـ `httpx`. ترويسة `Origin` غير مسموحة تعيد 403 في الوضعين، لأن SDK يفعّل حماية DNS rebinding تلقائياً حين يكون العنوان `127.0.0.1` أو `localhost` أو `::1`.
+- الطلب بلا `initialize` يعيد 400 في الوضع الافتراضي لأن الخادم يطلب معرّف جلسة، ويعيد 200 في الوضع عديم الحالة لأنه لا يتتبع جلسات.
+- `logging.disable` تسكت سجلات SDK، فتبقى مخرجات الدرس ثابتة بين التشغيلات.
+
+=== practice
+استعمل stdio لما يشغّله العميل على جهازه كعملية فرعية، واستعمل Streamable HTTP لما يُنشر كخدمة. اربط الخادم المحلي بـ `127.0.0.1` ولا تفتحه على `0.0.0.0` دون مصادقة. حدّد قائمة `Origin` المسموحة صراحة عبر `TransportSecuritySettings` حين يتصل بالخادم تطبيق ويب. اختر الوضع عديم الحالة إن كان الخادم خلف موازن أحمال ولا يحتاج ذاكرة بين الطلبات. لا تبنِ قرار الصلاحيات على معرّف الجلسة، فهو مجرد مفتاح اتصال، وسيأتي ذلك في الدرس الأخير. جرّب خادمك أولاً بطلبات خام لترى الحالات والترويسات كما يراها العميل.
+
+=== mistake
+يفشل `POST` من أداة مثل `curl` بخطأ 400 أو 406 لأن الطلب ينقصه ما يشترطه النقل: ترويسة `Accept` بنوعين، أو `Content-Type: application/json`، أو `MCP-Session-Id` بعد `initialize`. افحص الترويسات التي أرسلتها وجسم الرد. العَرَض الثاني أن يعمل العميل محلياً ويُرفض من متصفح بـ 403: العنوان غير موجود في قائمة `Origin` أو `Host` المسموحة. والثالث أن يعيد الخادم 404 على طلب كان يعمل، ومعناه أن الجلسة انتهت أو أُعيد تشغيل الخادم، فيبدأ العميل جلسة جديدة بـ `initialize` بلا معرّف.
+
+=== comparison
+الأسلوب الهش يفتح خادماً على `0.0.0.0` بلا مصادقة ويقبل أي `Origin`، ويحتفظ بحالة المحادثة في ذاكرة العملية، فينكسر عند أول نسخة ثانية. الأسلوب المعروض يربط الخادم بالواجهة المحلية، ويرفض `Origin` غير المسموح، ويختار الوضع عديم الحالة حين لا حاجة للجلسة، ويختبر كل ذلك بطلبات خام قبل النشر.
+
+=== bridge
+Laravel يقدّم الفكرة نفسها في حزمة `laravel/mcp`: يسجَّل الخادم في `routes/ai.php`، فـ `Mcp::web('/mcp/weather', WeatherServer::class)` يعرضه نقطة HTTP ويقبل middleware مثل `throttle:mcp`، و`Mcp::local('weather', WeatherServer::class)` يعرضه خادماً محلياً عبر Artisan بنقل stdio. الفرق أن Laravel يمنحك الموجّه routing والـ middleware جاهزة، أما مع SDK في Python فتحصل على تطبيق ASGI وتشغّله بـ `uvicorn`، وتضيف المصادقة بنفسك.
+
+=== exercise
+قيّد الخادم عديم الحالة بحيث يقبل `Origin` واحداً فقط هو `http://app.example`، ثم أرسل ثلاثة طلبات `tools/list` خاماً: بهذا الأصل، وبأصل آخر، وبلا ترويسة `Origin`. ما رموز الحالة؟
+--- solution
+مرّر `transport_security=TransportSecuritySettings(allowed_hosts=["127.0.0.1:*"], allowed_origins=["http://app.example"])` إلى `FastMCP`، والاستيراد من `mcp.server.transport_security`. النتائج: 200 للأصل المسموح، و403 للأصل الآخر، و200 للطلب بلا `Origin`. الحماية ترفض الأصل الموجود غير المسموح، وتقبل الطلب الذي لا يحمل ترويسة `Origin` لأنه لا يأتي من متصفح عادةً. لذلك لا تغني حماية `Origin` عن المصادقة.
+
+=== exercise
+في الوضع الافتراضي أرسل بـ `httpx` طلب `initialize` خاماً، واقرأ ترويسة `mcp-session-id` من الرد، ثم أنهِ الجلسة بـ `DELETE`، ثم أعد `tools/list` بالمعرّف نفسه. ما الرمز في كل خطوة؟
+--- solution
+جسم `initialize` هو `{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}` مع `Accept` بالنوعين، والرد 200 فيه الترويسة. إرسال `notifications/initialized` بالمعرّف يعيد 202، و`tools/list` يعيد 200. طلب `DELETE` مع المعرّف يعيد 200. بعده يعيد `tools/list` بالمعرّف نفسه الرمز 404 مع رسالة `Session not found`، وهو ما تشترطه المواصفة: بعد إنهاء الجلسة يرد الخادم 404 ويبدأ العميل جلسة جديدة.
+
+=== exercise
+أرسل `tools/list` بمعرّف جلسة صحيح لكن بترويسة `MCP-Protocol-Version: 1999-01-01`. ماذا يحدث، وماذا تقول المواصفة؟
+--- solution
+أضف `"mcp-protocol-version": "1999-01-01"` إلى ترويسات الطلب نفسه بعد `initialize`. الخادم يعيد 400 مع رسالة `Unsupported protocol version`. المواصفة تلزم الخادم بالرد 400 على قيمة غير صالحة أو غير مدعومة في هذه الترويسة، وتلزم العميل بإرسالها في كل طلب بعد التهيئة بالإصدار الذي تفاوض عليه.
+
+=== quiz
+q: لماذا يعيد الطلب الخام `tools/list` الرمز 400 في الوضع الافتراضي و200 في الوضع عديم الحالة؟
+correct: لأن الخادم الافتراضي يشترط معرّف جلسة صدر عند `initialize`، والخادم عديم الحالة لا يتتبع جلسات
+wrong: لأن الوضع عديم الحالة يعطّل التحقق من `Origin` فيقبل كل شيء
+wrong: لأن الطلب الخام يحتاج مصادقة OAuth في الوضع الافتراضي فقط
+why: الفرق في تتبع الجلسات لا في الأمان. حماية `Origin` تعمل في الوضعين وتعيد 403 فيهما. والمصادقة غير مفعّلة في المثال أصلاً.
+
+=== quiz
+q: ما دور فحص ترويسة `Origin` في خادم يعمل على `127.0.0.1`؟
+correct: يمنع صفحة ويب خبيثة في متصفحك من استعمال خادمك المحلي عبر DNS rebinding
+wrong: يثبت هوية المستخدم الذي يستدعي الأداة
+wrong: يشفّر الاتصال بين العميل والخادم
+why: ربط الخادم بـ `127.0.0.1` لا يوقف طلباً يخرج من متصفحك نفسه. `Origin` يخبر الخادم من أي صفحة جاء الطلب. أما الهوية فتأتي من المصادقة، والتشفير من TLS، وليس من هذه الترويسة.
+
+=== quiz
+q: متى تختار الوضع عديم الحالة؟
+correct: حين يخدم الأدوات طلباً بعد طلب بلا ذاكرة بينها، وتريد توزيع الطلبات على عدة نسخ
+wrong: حين تريد أن يتذكر الخادم ما فعله كل عميل بين الاستدعاءات
+wrong: حين تريد إيقاف كل التحقق من الترويسات لتسريع الطلبات
+why: الحالة في ذاكرة نسخة واحدة لا تراها النسخة الأخرى، فيصعب التوزيع. الوضع عديم الحالة يتخلى عن ذاكرة الجلسة ليسهل التوسع، ولا يلغي أي فحص أمان.
+
+=== interview
+متى تستعمل stdio ومتى Streamable HTTP لخادم MCP، وما الذي يجب إضافته عند اختيار HTTP؟
+--- answer
+أستعمل stdio حين يشغّل التطبيق المضيف الخادم عملية فرعية على الجهاز نفسه، فالقناة خاصة بين العمليتين ولا شبكة فيها. أستعمل Streamable HTTP حين يكون الخادم خدمة مشتركة عن بعد: نقطة نهاية واحدة، وكل رسالة طلب POST، وتيار SSE اختياري. عند HTTP أتحقق من `Origin` وأربط الخادم محلياً بـ `127.0.0.1` في التطوير وأضيف مصادقة على كل اتصال. وأقرر هل أحتاج جلسة، فإن لم أحتج اخترت الوضع عديم الحالة ليسهل التوسع.
+
+=== terms
+Streamable HTTP | نقل MCP عبر الشبكة بنقطة نهاية واحدة، تُرسل فيه كل رسالة بطلب POST ويأتي الرد JSON أو تيار SSE.
+MCP-Session-Id | ترويسة يضعها الخادم على رد `initialize` ويعيدها العميل مع كل طلب بعده ليربط الطلبات بجلسة.
+Stateless | وضع لا يحفظ فيه الخادم حالة بين الطلبات، فلا معرّف جلسة، ويمكن توزيع الطلبات على نسخ كثيرة.
+DNS rebinding | هجوم يجعل صفحة ويب خبيثة ترسل طلبات من متصفحك إلى خادم على جهازك أو شبكتك، ويصدّه فحص `Origin`.
+
+=== takeaways
+- stdio للخادم المحلي الذي يشغّله العميل، وStreamable HTTP للخدمة البعيدة: نقطة نهاية واحدة وطلب POST لكل رسالة.
+- افحص `Origin` وأرجع 403، واربط الخادم المحلي بـ `127.0.0.1`، وأضف مصادقة. حماية `Origin` وحدها لا تكفي.
+- الجلسة اختيارية، والوضع عديم الحالة يسهّل التوسع. تأكد من إصدار المواصفة الذي يدعمه الطرفان.
+
+=== file requirements.txt
+mcp==1.30.0
+httpx==0.28.1
+uvicorn==0.39.0

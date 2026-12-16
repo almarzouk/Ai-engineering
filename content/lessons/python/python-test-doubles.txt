@@ -1,0 +1,112 @@
+=== meta
+id: python-test-doubles
+title: Test Doubles, Autospec & Controlled Failures
+objective: استبدل استدعاء مزوّد خارجي في الاختبار وافحص معاملاته وفرع المهلة.
+reference: https://docs.python.org/3/library/unittest.mock.html
+minutes: 25
+
+=== concept
+اختبار الوحدة يجب ألا يتصل بشبكة حقيقية ولا يغيّر حساباً حقيقياً. لذلك تُستبدل التبعية الخارجية بـ test double: كائن يقوم مقامها في الاختبار. في `unittest.mock` يعطيك `Mock` قيمة عودة أو استثناءً تحدده بنفسك، ويسجل كل استدعاء ومعاملاته لتفحصها بعد ذلك. الخاصية `side_effect` تجعل البديل يرفع استثناءً بدل أن يعيد قيمة، وبهذا تحاكي فشلاً مثل المهلة.
+
+الـ `Mock` العادي يقبل أي استدعاء، حتى لو كان شكله لا يطابق الدالة الحقيقية. فيمرّ اختبارك ثم يفشل الكود في الإنتاج. الدالة `create_autospec` تنشئ بديلاً يقرأ توقيع الدالة الحقيقية ويرفض الاستدعاء الذي لا يطابقه. لكنها تفحص الشكل فقط، فلا تضمن أن المزوّد الحقيقي سيرد بما افترضته.
+
+تهم هذه الاختبارات في أنظمة الذكاء الاصطناعي لأن استدعاءات النماذج والمزوّدين بطيئة ومكلفة وقد تنتهي بمهلة. المثال يحقن الدالة الجلب `fetch` في `status_for`، فيختبر فرع النجاح بقيمة `ready`، ثم فرع المهلة بـ `TimeoutError`، دون أي شبكة.
+
+=== use
+تقرأ مهمة استرجاع فاتورة حالتها من موفر خارجي. يختبر الفريق حالة النجاح وحالة المهلة بوحدة اختبار سريعة لا تفتح شبكة ولا تلمس حساباً حقيقياً. ويبقى اختبار تكامل منفصل يفحص الاتصال الفعلي بالموفر، لأن البديل لا يثبت أن الموفر يرد بالشكل الذي افترضه الاختبار.
+
+=== code
+from unittest.mock import create_autospec
+
+def fetch_document(identifier, *, timeout):
+    raise AssertionError("Real network code is intentionally excluded from this lab")
+
+def status_for(identifier, fetch):
+    try:
+        return fetch(identifier, timeout=1.5)
+    except TimeoutError:
+        return "unavailable"
+
+if __name__ == "__main__":
+    fetch = create_autospec(fetch_document, return_value="ready")
+    status = status_for("D-1", fetch)
+    fetch.assert_called_once_with("D-1", timeout=1.5)
+    fetch.side_effect = TimeoutError
+    timed_out = status_for("D-2", fetch)
+    assert fetch.call_count == 2
+    print(status, timed_out)
+
+=== output
+ready unavailable
+
+=== walkthrough
+- `fetch_document(identifier, *, timeout)` تمثل المزوّد الحقيقي، وتحمل توقيعه. جسمها يرفع `AssertionError` عمداً، فلو نُفّذت بالخطأ ظهر ذلك فوراً.
+- `status_for(identifier, fetch)` تستقبل الدالة وسيطاً بدل أن تستوردها، فيمكن للاختبار تمرير بديل. تستدعيها بمهلة `1.5` وتلتقط `TimeoutError` فقط وتعيد `"unavailable"`.
+- `create_autospec(fetch_document, return_value="ready")` ينشئ بديلاً له توقيع الدالة الحقيقية ويعيد `ready`.
+- `fetch.assert_called_once_with("D-1", timeout=1.5)` يثبت أن `status_for` مررت المعرف والمهلة بالشكل المطلوب، ومرة واحدة.
+- `fetch.side_effect = TimeoutError` يجعل الاستدعاء التالي يرفع الاستثناء، فتعيد `status_for` القيمة `"unavailable"`.
+- `fetch.call_count == 2` يثبت أن الاستدعاءين مرّا بالبديل نفسه، والخرج `ready unavailable`.
+
+=== practice
+مرّر التبعية وسيطاً صريحاً للدالة بدل استيرادها داخلها. أعطِ البديل `return_value` لفرع النجاح و`side_effect` لفرع الفشل. افحص طريقة تمرير المعرف والمهلة بـ `assert_called_once_with`. واكتب اختباراً يرفع خطأً غير `TimeoutError` ليتأكد أنه لا يُخفى في حالة المهلة. تذكّر أن `autospec` يفحص شكل الاستدعاء، لا صحة الاستجابة ولا صلاحية المدخلات.
+
+=== mistake
+العَرَض: اختبار ينجح بينما الدالة الحقيقية ترفع `TypeError` في الإنتاج لأن المعاملات لا تطابق توقيعها. السبب غالباً `Mock()` عادي بلا spec يقبل أي استدعاء. جرّب استدعاءً خاطئاً عمداً مثل `fetch("D-3", 1.5)`: إن مرّ بلا خطأ فالبديل لا يقرأ التوقيع. أنشئه بـ `create_autospec(الدالة_الحقيقية)`.
+
+=== comparison
+الأسلوب الهش يستدعي المزوّد الحقيقي في الاختبار، فيتعطل الاختبار بانقطاع الشبكة وقد يغيّر بيانات. أو يستعمل `Mock` بلا spec فيمرّر استدعاءً خاطئاً. الأسلوب المعروض يحقن بديلاً بتوقيع الدالة الحقيقية، فيختبر النتيجة دون أثر خارجي ويكشف أي تغيير في التوقيع.
+
+=== bridge
+المقابل في Laravel هو استبدال الخدمة في الحاوية بكائن Mockery: `$this->mock(Service::class, function (MockInterface $mock) { $mock->expects('process'); })`. ولاستدعاءات HTTP يوجد `Http::fake()`، وللمهلة `Http::timeout(3)` الذي يرمي `ConnectionException` عند تجاوزها. الفكرة واحدة: بديل يحدد القيمة ويسجل الاستدعاء. الفرق أن Laravel تستبدل الخدمة عبر الحاوية، أما هنا فتمرر الدالة وسيطاً، فلا حاجة إلى حاوية.
+
+=== exercise
+اضبط البديل على `ready` وافحص النتيجة والمعاملات.
+--- solution
+اكتب `fetch = create_autospec(fetch_document, return_value="ready")` ثم `status_for("D-1", fetch)` وتوقع `"ready"`. بعدها `fetch.assert_called_once_with("D-1", timeout=1.5)` تنجح بلا خطأ.
+
+=== exercise
+حوّل `side_effect` إلى `TimeoutError` وتوقع `unavailable`.
+--- solution
+اكتب `fetch.side_effect = TimeoutError` ثم `status_for("D-2", fetch)`. النتيجة `"unavailable"`، ويصبح `fetch.call_count` مساوياً 2 إن سبقه استدعاء النجاح.
+
+=== exercise
+جرّب استدعاء `fetch` بالمهلة موضعية وتحقق من خطأ التوقيع. ثم أثبت أن `ValueError` من البديل ينتشر خارج `status_for`.
+--- solution
+`fetch("D-3", 1.5)` ترفع `TypeError` لأن `timeout` مسمّى فقط في التوقيع (الرسالة `too many positional arguments`). ثم اكتب `fetch.side_effect = ValueError` واستدعِ `status_for("D-4", fetch)`، فيصل `ValueError` إلى المستدعي ولا يتحول إلى `unavailable`.
+
+=== quiz
+q: ماذا يفعل `side_effect=TimeoutError` على البديل؟
+correct: يرفع الاستثناء عند استدعاء البديل
+wrong: يغيّر مهلة الشبكة الحقيقية
+wrong: يعيد النص `"TimeoutError"` قيمةً
+why: البديل يحاكي الفشل برفع الاستثناء. لا يوجد اتصال، وإعادة نص مختلفة عن الرفع فلا يدخل الكود فرع `except`.
+
+=== quiz
+q: مرّ اختبار يستعمل `Mock()` عادياً بالاستدعاء `fetch("D-3", 1.5)`، وفشل الكود الحقيقي في الإنتاج بـ `TypeError`. ما السبب؟
+correct: `Mock()` بلا spec يقبل أي شكل استدعاء، وكان يلزم `create_autospec`
+wrong: `create_autospec` يمنع استدعاء الدالة الحقيقية فقط
+wrong: `assert_called_once_with` لا يعمل مع `Mock` عادي
+why: `Mock` العادي لا يعرف توقيع الدالة، فلا يرفض استدعاءً خاطئاً. autospec يقرأ التوقيع ويرفضه كما تفعل الدالة الحقيقية.
+
+=== quiz
+q: لماذا لا تلتقط `status_for` كل الاستثناءات وتعيد `unavailable`؟
+correct: لأن الأخطاء الأخرى ليست مهلة، وإخفاؤها يخفي أعطالاً حقيقية
+wrong: لأن `except Exception` لا يعمل مع الدوال المحقونة
+wrong: لأن `TimeoutError` هو الاستثناء الوحيد في Python
+why: `unavailable` تعني أن المزوّد لم يرد في الوقت. خطأ في المعاملات أو في البيانات يحتاج أن يظهر للمستدعي ليُشخَّص.
+
+=== interview
+ما الذي يضمنه `autospec` وما الذي لا يضمنه؟
+--- answer
+يضمن أن الاستدعاء يطابق توقيع الدالة الحقيقية: عدد المعاملات وأسماؤها وكيفية تمريرها. لا يضمن أن المزوّد الحقيقي سيرد بما تفترضه، ولا أن البيانات صحيحة. لذلك أستعمله لاختبارات الوحدة السريعة، وأضيف اختبار تكامل يفحص الاتصال الفعلي. وأختبر فرع الفشل بـ `side_effect` لأتأكد أن الكود يعالج المهلة دون أن يبتلع غيرها.
+
+=== terms
+Test double | كائن يقوم مقام تبعية حقيقية أثناء الاختبار.
+Mock | بديل من `unittest.mock` يعيد ما تحدده ويسجل كل استدعاء.
+Autospec | إنشاء بديل يقرأ توقيع الدالة الحقيقية ويرفض الاستدعاءات التي لا تطابقه.
+`side_effect` | خاصية في `Mock` تجعل الاستدعاء يرفع استثناءً أو ينفّذ دالة.
+
+=== takeaways
+- مرّر التبعية وسيطاً حتى تستبدلها في الاختبار بلا شبكة.
+- استعمل `create_autospec` بدل `Mock()` ليرفض البديل الاستدعاء الذي يخالف التوقيع.
+- التقط المهلة وحدها، ودع الأخطاء الأخرى تصل إلى المستدعي.

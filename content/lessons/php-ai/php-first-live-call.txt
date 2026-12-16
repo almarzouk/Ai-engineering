@@ -1,0 +1,169 @@
+=== meta
+id: php-first-live-call
+title: Your First Model Call in PHP
+objective: أرسل طلب Chat Completions من PHP بامتداد curl واقرأ من الرد النص وسبب التوقف وعدد الرموز.
+reference: https://www.php.net/manual/en/function.curl-setopt.php
+minutes: 25
+language: php
+live_command: php example.php --live
+live_env: LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+
+=== concept
+استدعاء النموذج من PHP هو الطلب نفسه الذي أرسلته من Python: `POST` إلى `/chat/completions`، جسمه JSON فيه النموذج والرسائل، وترويسة `Authorization` تحمل المفتاح. الذي يتغير هو الأداة. في PHP دون إطار تستعمل امتداد curl، وهو مثبّت مع PHP في أغلب البيئات.
+
+curl يعمل بثلاث خطوات: `curl_init` ينشئ مقبضاً handle للطلب، و`curl_setopt_array` يضبط خياراته، و`curl_exec` يرسله. الخيار `CURLOPT_RETURNTRANSFER` يجعل `curl_exec` يعيد جسم الرد نصاً بدل طباعته، ويعيد `false` إذا فشل الاتصال نفسه. رمز الحالة لا يصل مع الجسم، فتقرؤه بعد الإرسال من `curl_getinfo`.
+
+الرد نص JSON. `json_decode` مع `JSON_THROW_ON_ERROR` يرمي `JsonException` عند نص تالف، بدل أن يعيد `null` بصمت. بعد فك الترميز تقرأ الحقول الثلاثة التي تعرفها: النص وسبب التوقف `finish_reason` والرموز في `usage`.
+
+=== use
+تعمل على نظام فواتير مكتوب بـ PHP، وتريد أن تعرف هل يستطيع نموذج أن يشرح بنود الفاتورة لفريق الدعم. ملف واحد يعمل من الطرفية يجيب قبل أي تصميم: هل العنوان والمفتاح صحيحان، كيف يبدو الرد، وكم رمزاً يستهلك السؤال. لو بدأت بخدمة كاملة داخل التطبيق لاختلط خطأ الإعداد بخطأ الشبكة بخطأ الكود.
+
+=== code
+<?php
+
+declare(strict_types=1);
+
+// Recorded from a real call. It lets the lesson run offline and shows the response shape.
+const RECORDED = <<<'JSON'
+{"id": "chatcmpl-demo", "object": "chat.completion", "model": "demo-model",
+ "choices": [{"index": 0, "finish_reason": "stop",
+   "message": {"role": "assistant", "content": "A due date is the last day to pay the invoice without a penalty."}}],
+ "usage": {"prompt_tokens": 27, "completion_tokens": 16, "total_tokens": 43}}
+JSON;
+
+function env(string $name): string
+{
+    $value = getenv($name);
+    if ($value === false || $value === '') {
+        fwrite(STDERR, "Missing environment variable {$name}" . PHP_EOL);
+        exit(1);
+    }
+    return $value;
+}
+
+function buildRequest(string $question): array
+{
+    return [
+        'model' => getenv('LLM_MODEL') ?: 'demo-model',
+        'messages' => [
+            ['role' => 'system', 'content' => 'Answer in one short sentence.'],
+            ['role' => 'user', 'content' => $question],
+        ],
+    ];
+}
+
+function send(array $body): string
+{
+    $curl = curl_init(rtrim(env('LLM_BASE_URL'), '/') . '/chat/completions');
+    curl_setopt_array($curl, [
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => json_encode($body, JSON_THROW_ON_ERROR),
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . env('LLM_API_KEY'), 'Content-Type: application/json'],
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_TIMEOUT => 60,
+    ]);
+    $raw = curl_exec($curl);
+    if ($raw === false) {
+        fwrite(STDERR, 'Network error: ' . curl_error($curl) . PHP_EOL);
+        exit(1);
+    }
+    $status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+    if ($status !== 200) {
+        fwrite(STDERR, "HTTP {$status}: " . trim(substr($raw, 0, 300)) . PHP_EOL);
+        exit(1);
+    }
+    return $raw;
+}
+
+function summarize(array $response): string
+{
+    $choice = $response['choices'][0];
+    $usage = $response['usage'];
+    return "answer: {$choice['message']['content']}\n"
+        . "finish_reason: {$choice['finish_reason']}\n"
+        . "tokens: {$usage['prompt_tokens']} in + {$usage['completion_tokens']} out";
+}
+
+$body = buildRequest('What is the due date on an invoice?');
+$raw = in_array('--live', $argv, true) ? send($body) : RECORDED;
+$response = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+echo summarize($response), PHP_EOL;
+
+=== output
+answer: A due date is the last day to pay the invoice without a penalty.
+finish_reason: stop
+tokens: 27 in + 16 out
+
+=== walkthrough
+- `RECORDED` نص JSON مسجَّل بصيغة nowdoc (`<<<'JSON'`)، فلا تفسّر PHP أي متغير داخله. هو نص خام مثل الرد الحقيقي تماماً، فيمر المساران بسطر `json_decode` نفسه.
+- `env` تقرأ متغير البيئة وتنهي البرنامج بسطر واحد واضح إذا غاب. `getenv` تعيد `false` لا استثناء، فبدون هذا الفحص يصل نص فارغ إلى curl ويظهر خطأ اتصال مضلل.
+- `send` تضبط مهلتين: `CURLOPT_CONNECTTIMEOUT` لفتح الاتصال و`CURLOPT_TIMEOUT` للطلب كله. القيمة الافتراضية لـ `CURLOPT_TIMEOUT` صفر، أي انتظار بلا حد. لا تستدعي `curl_close`: المقبض كائن منذ PHP 8.0 ويُحرَّر وحده، والدالة لا تفعل شيئاً.
+- `curl_exec` يعيد `false` عند فشل الشبكة فقط. رد `404` أو `500` يعود نصاً عادياً، ولذلك يُفحص `CURLINFO_RESPONSE_CODE` وتُطبع أول 300 حرف من جسم الخطأ، ففيه رسالة المزوّد.
+- `json_decode($raw, true, flags: JSON_THROW_ON_ERROR)` يعيد مصفوفة ترابطية، والوسيط المسمّى يتخطى وسيط العمق. `summarize` تقرأ الحقول نفسها من المسارين لأن الشكل واحد.
+
+=== practice
+للوضع الحي عرّف `LLM_BASE_URL` و`LLM_API_KEY` و`LLM_MODEL` ثم شغّل `php example.php --live`. مع خادم Ollama المحلي العنوان `http://localhost:11434/v1` ويُقبل أي نص مفتاحاً.
+
+ضع المهلتين في كل طلب curl. افحص رمز الحالة دائماً، لأن نجاح `curl_exec` يعني وصول رد لا نجاح الطلب. استعمل `JSON_THROW_ON_ERROR` في `json_encode` و`json_decode` معاً. لا تكتب المفتاح في الكود، واقرأه من البيئة.
+
+=== mistake
+`Missing environment variable LLM_BASE_URL` بعد أن عرّفته يعني غالباً أنك عرّفته في طرفية أخرى أو دون `export`. `HTTP 404` يعني أن اسم النموذج غير موجود أو أن العنوان ينقصه `/v1`. التحذير `Undefined array key "choices"` يعني أن الكود فك ترميز رد خطأ ثم قرأ `choices` منه، وسببه غياب فحص رمز الحالة. اطبع `curl_getinfo($curl, CURLINFO_EFFECTIVE_URL)` لترى العنوان الذي أُرسل إليه الطلب فعلاً.
+
+=== comparison
+الأسلوب الهش هو `file_get_contents` مع سياق stream دون مهلة ودون فحص للحالة: عند رد `500` يعيد `false` ويطبع تحذيراً، ويضيع جسم الخطأ الذي يشرح السبب. الأسلوب المعروض يضبط المهلتين، ويفصل فشل الشبكة عن فشل HTTP، ويطبع رسالة المزوّد، ويرمي استثناء عند JSON تالف.
+
+=== bridge
+في المرحلة التالية يحل محل `send` سطر واحد: `Http::withToken($key)->connectTimeout(10)->timeout(60)->post($url, $body)->throw()->json()`. الواجهة `Http` مبنية على Guzzle وتخفي curl، ونسخة PHP الخام تريك ما تفعله `throw()` لك: فحص رمز الحالة الذي ينساه من يكتب curl يدوياً.
+
+=== exercise
+أضف إلى `summarize` سطراً أول يطبع `id` الرد واسم النموذج بالشكل `id: chatcmpl-demo (demo-model)`.
+--- solution
+أضف `"id: {$response['id']} ({$response['model']})\n"` قبل سطر `answer`. الخرج يبدأ بـ `id: chatcmpl-demo (demo-model)`. في الوضع الحي يظهر المعرّف الذي أنشأه المزوّد لهذا الطلب، وهو ما تذكره عند التواصل مع دعمه.
+
+=== exercise
+اجعل `summarize` ترمي `RuntimeException` عندما يكون `finish_reason` هو `length`. اختبرها بنسخة من `RECORDED` تستبدل فيها `"stop"` بـ `"length"`.
+--- solution
+في أول الدالة أضف `if ($choice['finish_reason'] === 'length') { throw new RuntimeException('Truncated answer'); }`. للاختبار نفّذ `json_decode(str_replace('"stop"', '"length"', RECORDED), true, flags: JSON_THROW_ON_ERROR)` ومرّر الناتج داخل `try`. يُلتقط الاستثناء برسالة `Truncated answer`.
+
+=== exercise
+أضف إلى الطلب حداً لرموز الخرج `max_tokens` قيمته 5، وشغّل الوضع الحي مع خادم محلي. ماذا تغيّر في الخرج؟
+--- solution
+أضف `'max_tokens' => 5` إلى المصفوفة في `buildRequest`. الرد يصبح جملة مبتورة، و`finish_reason` يصبح `length`، وعدد رموز الخرج لا يتجاوز 5. هذا يؤكد أن `length` علامة رد ناقص لا رد قصير مكتمل.
+
+=== quiz
+q: أرسلت الطلب إلى خادم أعاد HTTP 500. ماذا يعيد `curl_exec` مع `CURLOPT_RETURNTRANSFER`؟
+correct: نص جسم رد الخطأ، ورمز الحالة يُقرأ من `curl_getinfo`
+wrong: القيمة `false` لأن الطلب فشل
+wrong: يرمي استثناء `CurlException`
+why: `false` تعني فشل الاتصال نفسه، مثل اسم مضيف خاطئ أو انتهاء المهلة. الخادم الذي يرد بـ 500 أكمل اتصالاً ناجحاً، وcurl لا يرمي استثناءات أصلاً.
+
+=== quiz
+q: ما فائدة `JSON_THROW_ON_ERROR` في `json_decode`؟
+correct: يرمي `JsonException` عند نص غير صالح بدل إعادة `null`
+wrong: يتحقق من أن الرد يطابق مخطط Chat Completions
+wrong: يحوّل الرد إلى كائنات بدل مصفوفات
+why: دون هذا الخيار يعيد `json_decode` القيمة `null` ويبقى السبب في `json_last_error`، فيظهر الخطأ لاحقاً في سطر آخر. الخيار لا يعرف شيئاً عن شكل الحقول، والوسيط `true` هو الذي يختار المصفوفات.
+
+=== quiz
+q: لماذا يمر الرد المسجَّل بـ `json_decode` بدل كتابته مصفوفة PHP مباشرة؟
+correct: ليمر المساران المسجَّل والحي بخطوات التحليل نفسها
+wrong: لأن المصفوفات الثابتة لا تعمل مع `strict_types`
+wrong: لأن `json_decode` أسرع من المصفوفة الحرفية
+why: الرد الحي يصل نصاً، فإذا بدأ الرد المسجَّل نصاً أيضاً اختُبر فك الترميز نفسه دون شبكة. المصفوفة الحرفية تعمل مع `strict_types`، والسرعة لا علاقة لها بالأمر.
+
+=== interview
+عند استدعاء API خارجي بـ curl في PHP، ما الحالات التي يجب أن يفرّق بينها الكود؟
+--- answer
+ثلاث حالات. الأولى فشل الاتصال، حيث يعيد `curl_exec` القيمة `false` وتشرح `curl_error` السبب، ومنها انتهاء المهلة. الثانية رد HTTP غير ناجح، حيث يصل جسم فيه رسالة المزوّد ويُعرف من رمز الحالة. الثالثة رد ناجح بجسم تالف أو بمحتوى ناقص، مثل JSON مقطوع أو `finish_reason` بقيمة `length`. لكل حالة معالجة مختلفة، فلا يصح دمجها في فحص واحد.
+
+=== terms
+cURL handle | الكائن الذي يعيده `curl_init` ويحمل خيارات طلب واحد حتى إرساله.
+CURLOPT_RETURNTRANSFER | خيار يجعل `curl_exec` يعيد جسم الرد نصاً بدل طباعته مباشرة.
+JsonException | الاستثناء الذي ترميه دوال JSON في PHP عند استعمال `JSON_THROW_ON_ERROR`.
+nowdoc | نص متعدد الأسطر يبدأ بـ `<<<'LABEL'` ولا تُفسَّر داخله المتغيرات.
+
+=== takeaways
+- الطلب هو نفسه في كل لغة: `POST` بجسم JSON وترويسة مفتاح، وcurl أداته في PHP الخام.
+- افصل فشل الاتصال عن فشل HTTP عن رد تالف، واضبط مهلة لكل طلب.
+- فك ترميز الرد المسجَّل والرد الحي بالسطر نفسه حتى يُختبر المسار دون شبكة.

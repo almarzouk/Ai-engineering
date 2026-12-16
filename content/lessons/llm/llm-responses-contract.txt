@@ -1,0 +1,117 @@
+=== meta
+id: llm-responses-contract
+title: Responses API Result Parsing & Refusals
+objective: استخرج النص المهيكل من رد Responses الخام، وميّز الرفض والرد غير المكتمل عن النتيجة الصالحة.
+reference: https://developers.openai.com/api/reference/resources/responses/methods/create
+minutes: 25
+
+=== concept
+رد النموذج ليس نصاً فقط. هو كائن JSON فيه حالة عامة `status`، وقائمة عناصر `output`. العناصر أنواع: رسالة من المساعد، أو عنصر `reasoning`، وغيرهما. ورسالة المساعد تحمل قائمة أجزاء `content`، كل جزء إما `output_text` وفيه النص، وإما `refusal` وفيه تفسير الرفض. هذه الأنواع هي التي يستعملها المثال، وتوثيق الواجهة يذكر الجزأين.
+
+لذلك لا يصح أن تقرأ `output[0]` وتفترض أنه النص. قد يسبقه عنصر آخر، وقد يكون الجزء رفضاً لا نصاً. الصواب أن تفحص الحالة العامة أولاً، ثم تمر على العناصر وتختار رسائل المساعد، ثم على أجزاء كل رسالة بحسب نوع الجزء. توثيق المخرجات المهيكلة يقول أيضاً إن تطبيقك يجب أن يعالج الرفض والرد غير المكتمل بنفسه، وإن المخطط وحده لا يضمن قواعد عملك.
+
+يعرض المثال الدالة `parse_result`. ترفض الرد إن لم تكن حالته `completed`، وترفض الرفض صراحة، وتطلب نصاً واحداً بالضبط، ثم تحلل JSON وتتأكد أن الجذر كائن. كل مسار فشل له رسالة خاصة، فيعرف المشغّل السبب. المثال يعمل على رد اصطناعي بلا شبكة ولا حساب.
+
+=== use
+يصنّف مشروع أرشفة وثائق شركة كل وثيقة بحقل `category`. غياب النص لا يعني فئة صالحة، ولا يجوز أن يتحول إلى فئة افتراضية تُحفظ في الأرشيف. الرفض يفتح مسار مراجعة بشرية. والرد غير المكتمل ينبه الفريق ليراجع حجم الطلب أو الحد الأقصى لطول الإجابة.
+
+=== code
+import json
+
+def parse_result(raw: dict) -> dict:
+    if raw.get("status") != "completed":
+        raise ValueError("Response did not complete")
+    texts = []
+    for item in raw.get("output", []):
+        if item.get("type") == "message" and item.get("role") == "assistant":
+            for part in item.get("content", []):
+                if part.get("type") == "refusal":
+                    raise ValueError("Provider refused classification")
+                if part.get("type") == "output_text":
+                    texts.append(part["text"])
+    if len(texts) != 1:
+        raise ValueError("Expected one structured result")
+    value = json.loads(texts[0])
+    if not isinstance(value, dict):
+        raise ValueError("Expected an object")
+    return value
+
+if __name__ == "__main__":
+    raw = {"status": "completed", "output": [
+        {"type": "reasoning"},
+        {"type": "message", "role": "assistant", "content": [
+            {"type": "output_text", "text": '{"category":"policy"}'},
+        ]},
+    ]}
+    print(parse_result(raw)["category"])
+
+=== output
+policy
+
+=== walkthrough
+- `raw.get("status") != "completed"` يرفض أي رد لم يكتمل قبل أن تُقرأ محتوياته.
+- الحلقة الخارجية تمر على `raw.get("output", [])` وتختار العناصر التي نوعها `message` ودورها `assistant`، فيُتجاهل عنصر `reasoning`.
+- الحلقة الداخلية تقرأ `content`. جزء `refusal` يرفع `ValueError` فوراً، وجزء `output_text` يضيف نصه إلى `texts`.
+- الشرط `len(texts) != 1` يرفض غياب النص وتعدد النصوص معاً. العقد هنا نتيجة واحدة.
+- `json.loads(texts[0])` يحلل النص، و`isinstance(value, dict)` يرفض جذراً لا يطابق العقد مثل قائمة.
+- في `__main__` يسبق عنصر `reasoning` رسالة المساعد، ومع ذلك تعيد الدالة `policy` لأنها تفحص النوع ولا تعتمد الموضع.
+
+=== practice
+افحص `status` قبل أي قراءة. امرّ على عناصر `output` كلها واختر الأنواع التي تعرفها. اجعل الرفض فشلاً صريحاً بمسار مراجعة، لا فئة افتراضية. اطلب نتيجة واحدة وارفض الغياب والتعدد. بعد تحليل JSON تحقق من الشكل والقيم بمخطط محلي، فالمزوّد لا يعرف قواعد عملك.
+
+=== mistake
+العَرَض: تدخل قيمة فارغة أو فئة غريبة إلى قاعدة البيانات رغم أن طلب HTTP نجح بالرمز `200`. السبب أن نجاح HTTP لا يعني اكتمال الرد، فقد يحمل الرد حالة غير مكتملة أو رفضاً. للتشخيص اطبع `raw["status"]` وأنواع الأجزاء في `content`. وإن كان الكود يقرأ `output[0]` فالعنصر الأول قد يكون `reasoning`.
+
+=== comparison
+الأسلوب الهش يقرأ `output[0]["content"][0]["text"]` ويمرر الناتج، فينهار أو يقبل قيمة خاطئة عند أول اختلاف في الترتيب أو عند الرفض. الأسلوب المعروض يفحص الحالة والأنواع، ويعطي كل مسار فشل رسالة تميّزه.
+
+=== exercise
+ضع عنصر `reasoning` قبل رسالة المساعد، وتحقق من استخراج الفئة.
+--- solution
+المثال نفسه يفعل ذلك. `parse_result(raw)["category"]` تعيد `policy` لأن الدالة تتخطى كل عنصر ليس رسالة مساعد.
+
+=== exercise
+بدّل الحالة إلى `incomplete`، وتحقق من الرفض.
+--- solution
+استعمل `{**raw, "status": "incomplete"}`. ترفع `parse_result` الخطأ `ValueError` برسالة `Response did not complete`، ولا تقرأ المحتوى.
+
+=== exercise
+أنشئ رسالة مكتملة فيها جزء رفض، وتوقع النتيجة.
+--- solution
+اجعل `content` تحمل `{"type": "refusal", "refusal": "Unable to classify"}` مع `status` يساوي `completed`. يُرفع `ValueError` برسالة `Provider refused classification`. الحالة المكتملة لا تكفي لقبول الرد.
+
+=== quiz
+q: ماذا تفعل `parse_result` بعنصر `reasoning` في `output`؟
+correct: تتخطاه لأنه ليس رسالة مساعد
+wrong: تحلله بوصفه JSON
+wrong: تعدّه رفضاً وترفع خطأ
+why: الدالة تختار الرسائل بنوعها ودورها. العنصر الآخر لا يحمل نص النتيجة ولا قرار رفض.
+
+=== quiz
+q: هل تكفي الحالة `completed` لقبول التصنيف؟
+correct: لا، فقد يكون في الرد جزء رفض، وقد لا يحمل نصاً صالحاً
+wrong: نعم، فالاكتمال يضمن وجود النص
+wrong: نعم، إن نجح طلب HTTP
+why: الحالة تقول إن المعالجة انتهت لا إن الجواب صالح. لذلك تفحص الدالة الرفض وعدد النصوص وشكل الجذر بعدها.
+
+=== quiz
+q: وصل نص JSON جذره قائمة `["policy"]`. ماذا يحدث، ولماذا؟
+correct: يُرفع `ValueError`، لأن عقد المثال يطلب كائناً
+wrong: تُحوَّل القائمة إلى كائن تلقائياً
+wrong: يُؤخذ أول عنصر منها فئةً
+why: JSON يسمح بالقائمة، لكن المحلل يفحص `isinstance(value, dict)` صراحة. التحويل الصامت يخفي خطأ في الرد.
+
+=== interview
+لماذا لا تقرأ `output[0]` مباشرة من رد Responses؟
+--- answer
+لأن `output` قائمة عناصر بأنواع مختلفة، وقد يسبق رسالة المساعد عنصر آخر مثل `reasoning`. أفحص `status` أولاً، ثم أختار رسائل المساعد وأمرّ على أجزائها بحسب النوع، فأميّز `output_text` من `refusal`. بعد ذلك أتحقق أن الناتج نص واحد وأن JSON بالشكل المتوقع، وأجعل كل فشل برسالة واضحة.
+
+=== terms
+Refusal | جزء في الرد يعني أن النموذج رفض الإجابة، وفيه تفسير الرفض لا النص المطلوب.
+`output_text` | نوع جزء في رسالة المساعد يحمل نص الجواب.
+Response status | حقل في الرد يبيّن هل اكتملت المعالجة، ولا يقول إن المحتوى صالح.
+
+=== takeaways
+- افحص `status` والرفض قبل قراءة النص أو تحليله.
+- اختر العناصر والأجزاء بنوعها، ولا تعتمد موضعاً ثابتاً.
+- اجعل كل مسار فشل برسالة مميزة، ولا تحوّل الغياب إلى قيمة افتراضية.

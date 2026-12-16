@@ -1,0 +1,160 @@
+=== meta
+id: llm-anthropic-messages
+title: The Anthropic Messages API
+objective: نفّذ مهمة تلخيص التذاكر عبر Messages API بالمكتبة الرسمية، واقرأ سبب التوقف والكتل والاستهلاك بالدالة نفسها في الوضع المسجَّل والحي.
+reference: https://platform.claude.com/docs/en/api/messages/create
+minutes: 35
+live_command: python3 example.py --live
+live_env: ANTHROPIC_MODEL
+
+=== concept
+Messages API هي واجهة Anthropic لنماذج Claude، وتستعملها بالمكتبة الرسمية `anthropic`. ينشئ `anthropic.Anthropic()` بلا وسائط عميلاً يجد بيانات الدخول بنفسه. الطريقة الأولى `ant auth login`: تسجيل دخول من المتصفح إلى Claude Console يحفظ ملفاً شخصياً تقرؤه المكتبة، دون مفتاح تنشئه أو تخزنه. الطريقة الثانية المتغير `ANTHROPIC_API_KEY`.
+
+الطلب يشبه Chat Completions ويختلف في تفاصيل مهمة. التعليمات في المعامل `system` في أعلى الطلب، لا رسالة داخل `messages`. والمعامل `max_tokens` إلزامي، وعلى النماذج الحالية يشمل أيضاً رموز التفكير، فلا تضعه منخفضاً. والإصدار الحالي من API يرفض `temperature` و`top_p` و`top_k` بخطأ 400، فلا تنقلها من أمثلة قديمة.
+
+الرد كائن `Message`. حقل `content` قائمة كتل لكل منها `type`: نص، أو تفكير، أو طلب أداة. اقرأ `.text` فقط من الكتل التي نوعها `text`. وقبل المحتوى افحص `stop_reason`: `end_turn` اكتمال طبيعي، و`max_tokens` قطع عند الحد، و`stop_sequence` تسلسل توقف، و`tool_use` طلب أداة، و`pause_turn` توقف مؤقت يُستأنف، و`refusal` رفض. الحقل `usage` يحمل `input_tokens` و`output_tokens` وحقلي التخزين المؤقت. وعند الخطأ ترفع المكتبة استثناءات مصنفة مثل `RateLimitError`، وتعيد المحاولة بنفسها مرتين افتراضياً للأخطاء التي تفيد فيها الإعادة.
+
+=== use
+تريد مزوّداً ثانياً لتلخيص تذاكر الدعم حتى لا يتوقف الفريق إذا تعطل المزوّد الأول. نسخ كود Chat Completions وتغيير العنوان لا يكفي: النص ليس في `choices[0].message.content`، وسبب الاكتمال اسمه `end_turn` لا `stop`. الكود الذي يقارن بـ `stop` سيعامل كل رد ناجح كخطأ، والكود الذي يقرأ أول كتلة دون فحص نوعها سينكسر عندما يبدأ الرد بكتلة تفكير.
+
+=== code
+import os
+import sys
+
+import anthropic
+from anthropic.types import Message
+
+SYSTEM = "You summarize support tickets for the on-call agent. Reply with one sentence."
+TICKET = "Order 5521 arrived with a cracked screen. The customer wants a replacement, not a refund."
+
+
+def recorded(content: list, stop_reason: str, output_tokens: int) -> dict:
+    return {
+        "id": "msg_demo", "type": "message", "role": "assistant", "model": "demo-model",
+        "content": content, "stop_reason": stop_reason, "stop_sequence": None,
+        "usage": {"input_tokens": 41, "output_tokens": output_tokens,
+                  "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
+    }
+
+
+RECORDED = [
+    recorded([{"type": "text", "text": "Order 5521 arrived with a cracked screen and the customer wants a replacement."}], "end_turn", 18),
+    recorded([{"type": "text", "text": "Order 5521 arrived with a cracked"}], "max_tokens", 8),
+    recorded([], "refusal", 0),
+]
+
+
+def summarize(message: Message) -> str:
+    if message.stop_reason == "refusal":
+        return "refused: route the ticket to a human"
+    if message.stop_reason == "max_tokens":
+        return "truncated: do not show a partial summary"
+    if message.stop_reason != "end_turn":
+        return f"unexpected stop_reason {message.stop_reason}"
+    text = "".join(block.text for block in message.content if block.type == "text")
+    usage = message.usage
+    return f"{text} [{usage.input_tokens} in, {usage.output_tokens} out]"
+
+
+def call_claude(ticket: str) -> Message:
+    client = anthropic.Anthropic()  # credentials: an `ant auth login` profile or ANTHROPIC_API_KEY
+    try:
+        return client.messages.create(
+            model=os.environ["ANTHROPIC_MODEL"],
+            max_tokens=16000,
+            system=SYSTEM,
+            messages=[{"role": "user", "content": ticket}],
+        )
+    except anthropic.APIStatusError as error:
+        sys.exit(f"{type(error).__name__} (HTTP {error.status_code}): {error.message}")
+    except anthropic.APIConnectionError as error:
+        sys.exit(f"{type(error).__name__}: {error}")
+    except TypeError as error:  # raised by the SDK when no credentials resolve
+        sys.exit(f"No credentials: run `ant auth login` or set ANTHROPIC_API_KEY. {error}")
+
+
+if __name__ == "__main__":
+    if "--live" in sys.argv:
+        messages = [call_claude(TICKET)]
+    else:
+        messages = [Message.model_validate(data) for data in RECORDED]
+    for message in messages:
+        print(f"{message.stop_reason}: {summarize(message)}")
+
+=== output
+end_turn: Order 5521 arrived with a cracked screen and the customer wants a replacement. [41 in, 18 out]
+max_tokens: truncated: do not show a partial summary
+refusal: refused: route the ticket to a human
+
+=== walkthrough
+- `RECORDED` ثلاثة ردود بشكل Messages API: اكتمال، وقطع عند `max_tokens`، ورفض. `Message.model_validate` تحولها إلى الكائن نفسه الذي تعيده المكتبة، فيمر الوضع المسجَّل بكود التحليل الحي نفسه.
+- `summarize` تفحص `stop_reason` أولاً. الرفض يذهب إلى إنسان، والقطع لا يُعرض، وأي سبب آخر غير `end_turn` يظهر صراحة بدل أن يُعامل كنجاح.
+- النص يُجمع من الكتل التي `type` فيها `text` فقط، ثم تُضاف أعداد الرموز من `usage`.
+- `call_claude` تنشئ العميل بلا وسائط، وتمرر `system` في أعلى الطلب و`max_tokens=16000`، واسم النموذج من `ANTHROPIC_MODEL`، مثل `claude-opus-5-5`.
+- الاستثناءات: `APIStatusError` لرد HTTP خاطئ برمزه ورسالته، و`APIConnectionError` لفشل الاتصال، و`TypeError` يرفعه الإصدار المثبت من المكتبة عندما لا يجد بيانات دخول. كلها تنتهي بسطر واحد واضح.
+
+=== practice
+سجّل الدخول بـ `ant auth login` في جهاز التطوير، واستعمل `ANTHROPIC_API_KEY` حيث لا يوجد متصفح، ولا تكتب مفتاحاً في الكود. اقرأ اسم النموذج من البيئة. افحص `stop_reason` قبل المحتوى، وافحص `type` قبل `.text`. لا تكتب حلقة إعادة محاولة فوق المكتبة، بل اضبط `max_retries` و`timeout` على العميل أو بـ `with_options`. سجّل `message._request_id` مع كل فشل تبلغ عنه.
+
+=== mistake
+العَرَض: `AttributeError: 'ThinkingBlock' object has no attribute 'text'`. السبب قراءة `message.content[0].text` مباشرة، والكتلة الأولى ليست نصاً. اطبع `[block.type for block in message.content]` ثم اجمع الكتل النصية فقط. عَرَض آخر: `BadRequestError` بعد نقل كود قديم، وسببه غالباً `temperature` في الطلب أو غياب `max_tokens`، ورسالة الخطأ تسمي الحقل.
+
+=== comparison
+Chat Completions يضع التعليمات رسالة `system` داخل `messages`، ويعيد النص سلسلة في `choices[0].message.content`، وسبب التوقف في `finish_reason` بالقيم `stop` و`length`، والاستهلاك في `prompt_tokens` و`completion_tokens`، والرفض في `message.refusal`. Messages API يضع التعليمات في `system` في أعلى الطلب، ويشترط `max_tokens`، ويعيد قائمة كتل مصنفة، وسبب التوقف في `stop_reason` بالقيم `end_turn` و`max_tokens`، والاستهلاك في `input_tokens` و`output_tokens`، والرفض قيمة من قيم `stop_reason`. الأسلوب الهش يفترض أن الشكلين واحد. الأسلوب المعروض يحوّل كل رد إلى نتيجة داخلية واحدة بفحص صريح، وهذا ما يبنيه الدرس التالي.
+
+=== bridge
+في Laravel تستعمل حزمة SDK رسمية لخدمة مثل Stripe بدل `Http::post` المباشر، فتحصل على أنواع واستثناءات مصنفة وإعادة محاولة. الأمر نفسه هنا: الدرس الأول أرسل HTTP خاماً لتفهم البروتوكول، وفي العمل تستعمل المكتبة الرسمية. وفي PHP توجد مكتبة Anthropic رسمية أيضاً بالشكل نفسه للطلب والرد. الفرق عن Stripe أن الطلب الناجح قد يحمل رفضاً أو رداً مقطوعاً، فتفحص `stop_reason` دائماً.
+
+=== exercise
+أضف إلى `RECORDED` ردّاً يبدأ بكتلة تفكير `{"type": "thinking", "thinking": "", "signature": "sig"}` ثم كتلة نص `Screen cracked, replacement wanted.` بسبب `end_turn` و30 رمز خرج. هل تعمل `summarize` دون تعديل؟
+--- solution
+أضف `recorded([{"type": "thinking", "thinking": "", "signature": "sig"}, {"type": "text", "text": "Screen cracked, replacement wanted."}], "end_turn", 30)`. السطر الجديد `end_turn: Screen cracked, replacement wanted. [41 in, 30 out]`. تعمل الدالة لأنها تفحص `block.type` قبل قراءة النص.
+
+=== exercise
+اجعل `summarize` تطبع حجم الدخل الكامل بجمع `input_tokens` و`cache_creation_input_tokens` و`cache_read_input_tokens`. ما القيمة للرد الأول؟
+--- solution
+احسب `total = usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens` واستعمله في النص. القيمة `41` لأن حقلي التخزين صفر في التسجيل. عند تفعيل التخزين المؤقت يحمل `input_tokens` الجزء غير المخزن فقط، فالمجموع هو حجم الطلب الحقيقي.
+
+=== exercise
+في الوضع الحي تريد أن يفشل الطلب بعد 20 ثانية دون أي إعادة محاولة، لأن طبقة أعلى ستنتقل إلى مزوّد آخر. ماذا تغير؟
+--- solution
+أنشئ العميل بـ `anthropic.Anthropic(max_retries=0, timeout=20.0)`. القيمة الافتراضية لـ `max_retries` هي 2، والصفر يلغي الإعادة. هكذا لا تتراكم إعادات المكتبة فوق قرار الانتقال إلى مزوّد بديل.
+
+=== quiz
+q: رد Messages API فيه `stop_reason` بالقيمة `end_turn`. ماذا يقابلها في Chat Completions؟
+correct: `finish_reason` بالقيمة `stop`
+wrong: `finish_reason` بالقيمة `length`
+wrong: `message.refusal` بقيمة فارغة
+why: `end_turn` اكتمال طبيعي مثل `stop`. القيمة `length` تقابل `max_tokens`، والرفض في Messages API قيمة `refusal` في `stop_reason` نفسه.
+
+=== quiz
+q: لماذا تقرأ النص من الكتل التي نوعها `text` بدل `content[0].text`؟
+correct: لأن `content` قائمة كتل قد تبدأ بكتلة تفكير أو طلب أداة
+wrong: لأن `content[0]` تكون دائماً فارغة
+wrong: لأن المكتبة تعيد النص في `usage`
+why: ترتيب الكتل وأنواعها يتغير مع الطلب والنموذج. الكتلة الأولى ليست فارغة دائماً، و`usage` يحمل الأعداد فقط.
+
+=== quiz
+q: وصلك `RateLimitError` من المكتبة. ماذا يعني ذلك عن إعادة المحاولة؟
+correct: المكتبة أعادت المحاولة بالفعل حسب `max_retries` ثم استسلمت
+wrong: المكتبة لا تعيد المحاولة أبداً، فعليك إضافة حلقة
+wrong: الخطأ يعني أن المفتاح خاطئ
+why: المكتبة تعيد المحاولة تلقائياً لحالات مثل 429 وأخطاء الخادم. الاستثناء يصل بعد نفاد المحاولات، وخطأ بيانات الدخول هو `AuthenticationError`.
+
+=== interview
+ما الفروق التي تنتبه لها عند إضافة Anthropic بجانب مزوّد يستعمل Chat Completions؟
+--- answer
+التعليمات في `system` في أعلى الطلب، و`max_tokens` إلزامي ويشمل التفكير، وبعض معاملات العينة القديمة مرفوضة. الرد قائمة كتل مصنفة، فأقرأ النص من كتل `text` فقط. سبب التوقف في `stop_reason` بقيم مختلفة، والرفض إحداها، والاستهلاك بأسماء حقول مختلفة. أستعمل المكتبة الرسمية لأنها تعطي استثناءات مصنفة وإعادة محاولة مضبوطة، وأحوّل الرد إلى نوع نتيجة داخلي واحد حتى لا يعرف بقية الكود أي مزوّد أجاب.
+
+=== terms
+Content block | عنصر في قائمة `content` له نوع، مثل `text` أو `thinking` أو `tool_use`.
+stop_reason | سبب توقف التوليد في Messages API، مثل `end_turn` أو `max_tokens` أو `refusal`.
+ant auth login | أمر يسجل الدخول إلى Claude Console من المتصفح ويحفظ ملفاً تقرؤه المكتبة بدل المفتاح.
+
+=== takeaways
+- أنشئ العميل بلا وسائط، وبيانات الدخول من `ant auth login` أو `ANTHROPIC_API_KEY`.
+- `system` في أعلى الطلب، و`max_tokens` إلزامي، والرد قائمة كتل تفحص نوعها.
+- افحص `stop_reason` أولاً، واعتمد على استثناءات المكتبة وإعادة محاولتها.
+
+=== file requirements.txt
+anthropic==2.21.0

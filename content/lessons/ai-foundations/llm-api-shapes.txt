@@ -1,0 +1,162 @@
+=== meta
+id: llm-api-shapes
+title: Three API Shapes: Chat Completions, Responses & Messages
+objective: ابنِ الطلب نفسه بثلاثة أشكال سلكية، ثم اكتب دالة توحّد ردودها في نص وعدد رموز وسبب توقف واحد.
+reference: https://platform.openai.com/docs/guides/migrate-to-responses
+minutes: 30
+
+=== concept
+الطلب واحد في كل المزوّدين: تعليمات، وسؤال، ورد فيه نص وعدد رموز وسبب توقف. لكن شكله على السلك wire format، أي JSON الذي يُرسل ويُستقبل فعلاً، يختلف. ستقابل في العمل ثلاثة أشكال.
+
+Chat Completions، الذي استعملته في الدروس السابقة: `POST /v1/chat/completions`، والتعليمات رسالة بدور `system` داخل `messages`. النص في `choices[0].message.content`، وسبب التوقف `finish_reason` وقيمه `stop` و`length` و`tool_calls` و`content_filter`، والرموز في `usage.prompt_tokens` و`usage.completion_tokens`.
+
+Responses من OpenAI: `POST /v1/responses`، والتعليمات في الحقل `instructions` والسؤال في `input`، نصاً أو قائمة. الرد فيه `output`، وهي قائمة عناصر items. النص في العناصر من نوع `message`، داخل أجزاء `content` من نوع `output_text`. قد يأتي قبلها عنصر من نوع آخر مثل `reasoning`، فصفِّ حسب النوع ولا تقرأ `output[0]` مباشرة. الحقل `status` قيمته `completed` عند الاكتمال و`incomplete` عند التوقف قبله، والرموز في `usage.input_tokens` و`usage.output_tokens`.
+
+Messages من Anthropic: `POST https://api.anthropic.com/v1/messages` مع الترويسات `x-api-key` و`anthropic-version: 2026-10-21` و`content-type: application/json`. الحقل `max_tokens` إلزامي، والتعليمات في الحقل `system` في أعلى الجسم لا كدور رسالة. الرد فيه `content`، وهي قائمة كتل blocks. خذ الكتل من نوع `text`، فقد تسبقها كتلة `thinking`. سبب التوقف `stop_reason` وقيمه `end_turn` و`max_tokens` و`stop_sequence` و`tool_use` و`pause_turn` و`refusal`، والرموز في `usage.input_tokens` و`usage.output_tokens`.
+
+في المشاريع تستدعي كل مزوّد بمكتبته الرسمية SDK، وهي تبني هذه الأشكال عنك. معرفتها تفيدك في قراءة السجلات، وكتابة محوّل adapter يوحّد الردود لبقية الكود، وبناء ردود مسجّلة للاختبارات.
+
+=== use
+يدعم منتجك مزوّدَين حتى يتحول إلى الثاني عند تعطل الأول. بعد التحويل يظهر للعملاء رد فارغ، أو رد مقطوع يُعرض كأنه كامل. السبب أن الكود يقرأ `output[0]` في شكل والنص الأول في شكل آخر، ويقارن سبب التوقف بالقيمة `stop` فقط. المحوّل الواحد يمنع هذا: كل رد يتحول إلى الشكل نفسه قبل أن يصل إلى منطق التطبيق.
+
+=== code
+SYSTEM, QUESTION = "Answer in one short sentence.", "When will my refund arrive?"
+
+# Recorded replies, trimmed to the fields this lesson reads.
+CHAT_REPLY = {"choices": [{"message": {"role": "assistant", "content": "Within 5 business days."}, "finish_reason": "stop"}],
+              "usage": {"prompt_tokens": 22, "completion_tokens": 6}}
+RESPONSES_REPLY = {"status": "completed", "output": [
+    {"type": "reasoning", "summary": []},
+    {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Within 5 business days."}]},
+], "usage": {"input_tokens": 22, "output_tokens": 30}}
+MESSAGES_REPLY = {"stop_reason": "max_tokens", "content": [
+    {"type": "thinking", "thinking": "The policy says..."},
+    {"type": "text", "text": "Refunds usually arrive within"},
+], "usage": {"input_tokens": 20, "output_tokens": 1024}}
+
+STOP = {"stop": "complete", "end_turn": "complete", "completed": "complete",
+        "length": "truncated", "max_tokens": "truncated", "max_output_tokens": "truncated",
+        "tool_calls": "tool_call", "tool_use": "tool_call", "content_filter": "filtered", "refusal": "refused", "pause_turn": "paused"}
+
+
+def chat_request(model: str) -> dict:
+    return {"url": "/v1/chat/completions", "body": {"model": model, "messages": [
+        {"role": "system", "content": SYSTEM}, {"role": "user", "content": QUESTION}]}}
+
+
+def responses_request(model: str) -> dict:
+    return {"url": "/v1/responses", "body": {"model": model, "instructions": SYSTEM, "input": QUESTION}}
+
+
+def messages_request(model: str) -> dict:
+    return {"url": "https://api.anthropic.com/v1/messages",
+            "headers": {"x-api-key": "<from env>", "anthropic-version": "2026-10-21", "content-type": "application/json"},
+            "body": {"model": model, "max_tokens": 1024, "system": SYSTEM, "messages": [{"role": "user", "content": QUESTION}]}}
+
+
+def normalize(shape: str, reply: dict) -> dict:
+    if shape == "chat":
+        choice = reply["choices"][0]
+        text, raw = choice["message"]["content"], choice["finish_reason"]
+        tokens = (reply["usage"]["prompt_tokens"], reply["usage"]["completion_tokens"])
+    elif shape == "responses":
+        text = "".join(part["text"] for item in reply["output"] if item["type"] == "message"
+                       for part in item["content"] if part["type"] == "output_text")
+        raw = reply["status"]
+        if raw == "incomplete":
+            raw = reply.get("incomplete_details", {}).get("reason", raw)
+        tokens = (reply["usage"]["input_tokens"], reply["usage"]["output_tokens"])
+    else:
+        text = "".join(block["text"] for block in reply["content"] if block["type"] == "text")
+        raw = reply["stop_reason"]
+        tokens = (reply["usage"]["input_tokens"], reply["usage"]["output_tokens"])
+    return {"text": text, "tokens_in": tokens[0], "tokens_out": tokens[1], "stop": STOP.get(raw, "other:" + raw)}
+
+
+if __name__ == "__main__":
+    shapes = [("chat", chat_request, CHAT_REPLY), ("responses", responses_request, RESPONSES_REPLY),
+              ("messages", messages_request, MESSAGES_REPLY)]
+    for shape, build, reply in shapes:
+        request = build("demo-model")
+        print(f"{shape:<9} POST {request['url']}  body keys: {', '.join(request['body'])}")
+    for shape, build, reply in shapes:
+        print(f"{shape:<9} {normalize(shape, reply)}")
+
+=== output
+chat      POST /v1/chat/completions  body keys: model, messages
+responses POST /v1/responses  body keys: model, instructions, input
+messages  POST https://api.anthropic.com/v1/messages  body keys: model, max_tokens, system, messages
+chat      {'text': 'Within 5 business days.', 'tokens_in': 22, 'tokens_out': 6, 'stop': 'complete'}
+responses {'text': 'Within 5 business days.', 'tokens_in': 22, 'tokens_out': 30, 'stop': 'complete'}
+messages  {'text': 'Refunds usually arrive within', 'tokens_in': 20, 'tokens_out': 1024, 'stop': 'truncated'}
+
+=== walkthrough
+- الردود الثلاثة المسجّلة مختصرة إلى الحقول التي يقرؤها الدرس، وكل منها من طلب مختلف. رد Responses يبدأ بعنصر `reasoning`، ورد Messages يبدأ بكتلة `thinking` وتوقف عند الحد.
+- دوال البناء الثلاث تضع التعليمات في ثلاثة أماكن: رسالة `system`، والحقل `instructions`، والحقل `system` في أعلى الجسم. السطر الثالث من الخرج يظهر `max_tokens` الإلزامي في Messages وحدها.
+- `normalize` في فرع `responses` تمر على كل العناصر وتأخذ أجزاء `output_text` من عناصر `message` فقط. لو قرأت `output[0]` لوصلت إلى عنصر `reasoning` الذي لا يحمل النص.
+- `STOP` تترجم أسباب التوقف إلى قيم موحّدة: `complete` و`truncated` و`tool_call` وغيرها. السبب غير المعروف يصير `other:` مع قيمته الأصلية، فلا يضيع بصمت.
+- السطر الأخير هو الأهم: نص يبدو جملة ناقصة وسبب `truncated`. المحوّل يجعل القطع ظاهراً بالقيمة نفسها مهما كان المزوّد. في Responses يقرأ المحوّل `incomplete_details.reason` عند `incomplete` ليعرف سبب التوقف.
+
+=== practice
+استعمل المكتبة الرسمية لكل مزوّد، واجعل المحوّل يأخذ كائن ردها ويعيد بنية موحّدة. صفِّ عناصر الرد حسب `type` دائماً، ولا تعتمد على موضع العنصر. أعطِ كل سبب توقف غير معروف قيمة ظاهرة ولا تعامله كاكتمال. احفظ ردوداً حقيقية من كل مزوّد في ملفات اختبار، وشغّل المحوّل عليها في كل تغيير.
+
+=== mistake
+العرَض: بعد التحويل إلى Responses يظهر رد فارغ، أو خطأ `KeyError: 'content'`. السبب أن الكود يقرأ `output[0]["content"]` والعنصر الأول من نوع `reasoning`. للتحقق، اطبع `[item["type"] for item in reply["output"]]` لرد حقيقي، ثم صفِّ حسب النوع. والمشكلة نفسها في Messages عندما تقرأ `content[0]["text"]` وأول كتلة `thinking`.
+
+=== comparison
+الأسلوب الهش ينشر قراءة الرد في كل مكان يحتاج النص، بمسارات مثل `choices[0]` مكتوبة في عشرات الملفات، فيصبح تغيير المزوّد مشروعاً كاملاً. الأسلوب المعروض يحصر معرفة الأشكال في محوّل واحد له اختبارات، وبقية الكود يقرأ `text` و`stop` فقط.
+
+=== bridge
+الفكرة هي Flysystem في Laravel: `Storage::disk('s3')` و`Storage::disk('local')` يعرضان الواجهة نفسها فوق خدمات مختلفة. الفرق أن محوّل التخزين ينقل البايتات كما هي، أما محوّل النماذج فيترجم معاني. سبب التوقف عند مزوّد قد لا يقابله سبب مطابق عند آخر، فالتوحيد يفقد تفاصيل. احتفظ بالقيمة الأصلية في السجل بجانب القيمة الموحّدة.
+
+=== exercise
+انسخ `RESPONSES_REPLY` واجعل `status` قيمته `incomplete` و`incomplete_details` قيمته `{"reason": "max_output_tokens"}`، واحذف عنصر `message`. ماذا تعيد `normalize`؟
+--- solution
+الناتج `{'text': '', 'tokens_in': 22, 'tokens_out': 30, 'stop': 'truncated'}`. النص فارغ لأن الرد توقف قبل أن يبدأ عنصر `message`. التطبيق يرى `truncated` فلا يعرض رداً فارغاً كأنه إجابة. أما `output[0]["content"]` فكانت سترفع `KeyError`.
+
+=== exercise
+في Chat Completions يكون `content` قيمته `null` عندما يطلب النموذج أداة. عدّل `CHAT_REPLY` ليكون كذلك مع `finish_reason` بقيمة `tool_calls`، ثم اجعل `normalize` تعيد نصاً فارغاً بدل `None`.
+--- solution
+بدون تعديل يعيد المحوّل `'text': None` و`'stop': 'tool_call'`، و`None` يكسر أي كود يتوقع نصاً. غيّر السطر إلى `text, raw = choice["message"]["content"] or "", choice["finish_reason"]`. الناتج يصبح `'text': ''` مع `'stop': 'tool_call'`.
+
+=== exercise
+اكتب `chat_to_messages(body, max_tokens)` تحوّل جسم Chat Completions إلى جسم Messages: تنقل رسائل `system` إلى الحقل `system` وتضيف `max_tokens`. قارن ناتجها بـ `messages_request`.
+--- solution
+اجمع `system = "\n".join(m["content"] for m in body["messages"] if m["role"] == "system")`، واترك في `messages` ما ليس `system`، ثم أعد `{"model": ..., "max_tokens": max_tokens, "system": system, "messages": rest}`. المقارنة `chat_to_messages(chat_request("demo-model")["body"], 1024) == messages_request("demo-model")["body"]` تعطي `True`.
+
+=== quiz
+q: أين تضع تعليمات المطوّر في طلب Anthropic Messages؟
+correct: في الحقل system في أعلى الجسم
+wrong: في رسالة بدور system داخل messages
+wrong: في الحقل instructions
+why: Chat Completions يضع التعليمات رسالة بدور `system`، وResponses يضعها في `instructions`. Messages تضعها في `system` على مستوى الجسم، ولا يوجد فيها دور رسالة بهذا الاسم.
+
+=== quiz
+q: لماذا لا تقرأ النص من output[0] في رد Responses؟
+correct: لأن عناصر من أنواع أخرى مثل reasoning قد تسبق عنصر message
+wrong: لأن output قاموس وليس قائمة
+wrong: لأن النص موجود دائماً في آخر عنصر
+why: `output` قائمة عناصر لها أنواع مختلفة، وترتيبها غير ثابت بالنسبة إليك. الصحيح أن تصفّي حسب `type`. افتراض الموضع الأخير خطأ مثل افتراض الأول.
+
+=== quiz
+q: أي قيمة لا تعني أن الرد مقطوع بسبب حد الخرج؟
+correct: end_turn
+wrong: length
+wrong: max_tokens
+why: `length` في Chat Completions و`max_tokens` في Messages تعنيان بلوغ حد الخرج. `end_turn` يعني أن النموذج أنهى رده طبيعياً، ويقابل `stop`.
+
+=== interview
+كيف تصمّم طبقة تسمح بتبديل مزوّد النماذج دون تغيير منطق التطبيق؟
+--- answer
+أعرّف بنية داخلية للطلب والرد: نص، وعدد رموز الدخل والخرج، وسبب توقف موحّد، مع الرد الخام للسجل. لكل مزوّد محوّل يستعمل مكتبته الرسمية ويحوّل من هذه البنية وإليها. المحوّل يصفّي عناصر الرد حسب النوع، ويحوّل كل سبب توقف غير معروف إلى قيمة ظاهرة. أختبر المحوّلات بردود حقيقية مسجّلة، وأبقي المزايا الخاصة بكل مزوّد خلف خيارات صريحة.
+
+=== terms
+Wire format | شكل JSON الذي يُرسل ويُستقبل فعلاً عبر HTTP، بغض النظر عن المكتبة.
+Adapter | طبقة تحوّل بين شكل مزوّد معين وشكل داخلي واحد يستعمله التطبيق.
+Content block | جزء من رد Messages له نوع، مثل `text` أو `thinking` أو `tool_use`.
+SDK | المكتبة الرسمية التي ينشرها المزوّد لبناء الطلبات وقراءة الردود.
+
+=== takeaways
+- الطلب واحد والأشكال ثلاثة: التعليمات والنص وسبب التوقف في أماكن مختلفة.
+- صفِّ عناصر الرد حسب النوع، ولا تعتمد على موضعها.
+- محوّل واحد يوحّد الردود، والمكتبة الرسمية تبني الطلب في المشاريع.

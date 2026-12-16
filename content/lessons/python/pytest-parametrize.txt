@@ -1,0 +1,134 @@
+=== meta
+id: pytest-parametrize
+title: Pytest Parametrization & Boundaries
+objective: حوّل قواعد بند الفاتورة إلى جدول اختبارات يعزل الحالات الحدّية.
+reference: https://docs.pytest.org/en/stable/how-to/parametrize.html
+minutes: 25
+
+=== concept
+الاختبار الذي يكرر الخطوات نفسها بقيم مختلفة يُكتب مرة واحدة ويُشغَّل على جدول. هذا هو parametrization: تعلن أسماء المعاملات وصفوف القيم، فينشئ pytest لكل صف حالة اختبار مستقلة باسمها ونتيجتها. إن فشل صف واحد ظهر اسمه بين الحالات وبقيت نتائج الصفوف الأخرى. أما الحلقة داخل اختبار واحد فتتوقف عند أول فشل، ولا تعرف أي صف بقي.
+
+الحالات الحدّية boundaries هي القيم عند طرف المجال المسموح، مثل أقل كمية مقبولة أو سعر صفر. فيها تكثر الأخطاء، لذلك تستحق صفاً باسم. استعمل الجدول عندما تتشارك الحالات الخطوات والتأكيد نفسه. وما يختلف سلوكه، مثل النجاح مقابل الرفض، يستحق اختباراً مستقلاً باسمه.
+
+يختبر المثال صنف `InvoiceItem` الذي بُني في درس Dataclasses، ومنسوخ هنا ليعمل الملف وحده. جدول أول لحالات النجاح يتحقق من `total_cents`، وجدول ثان لحالات الرفض يتوقع `ValueError` برسالة محددة. المعامل `ids` يعطي الصفوف أسماء أعمال مثل `free`، ويستطيع `-k` اختيارها بالاسم. وعند التشغيل يعد المثال الحالات الناجحة ويطبع `5 passed`.
+
+=== use
+في تطبيق الفواتير يتوقع المحاسب أن يُقبل كوبون يجعل سعر البند صفراً، وأن يُرفض بند كميته صفر. جدول النجاح يحمي الحساب عند أقل كمية وعند السعر الصفري، وجدول الرفض يحمي قيود إنشاء البند. وعندما تتغير قاعدة العمل يراجع الفريق المدخل والنتيجة صفاً بصف في مكان واحد. ولو كُتبت الحالات في حلقة لأخفى أول فشل بقية الحالات.
+
+=== code
+from dataclasses import dataclass
+import re
+import subprocess
+import sys
+
+import pytest
+
+@dataclass(frozen=True)
+class InvoiceItem:
+    quantity: int
+    unit_cents: int
+
+    def __post_init__(self) -> None:
+        if self.quantity < 1 or self.unit_cents < 0:
+            raise ValueError("Invalid invoice item")
+
+    @property
+    def total_cents(self) -> int:
+        return self.quantity * self.unit_cents
+
+@pytest.mark.parametrize(
+    ("quantity", "unit_cents", "total"),
+    [(1, 150, 150), (2, 0, 0), (3, 250, 750)],
+    ids=["minimum", "free", "multiple"],
+)
+def test_invoice_total(quantity, unit_cents, total):
+    assert InvoiceItem(quantity, unit_cents).total_cents == total
+
+@pytest.mark.parametrize("quantity,unit_cents", [(0, 100), (1, -1)])
+def test_invalid_item(quantity, unit_cents):
+    with pytest.raises(ValueError, match="Invalid invoice item"):
+        InvoiceItem(quantity, unit_cents)
+
+if __name__ == "__main__":
+    report = subprocess.check_output(
+        [sys.executable, "-m", "pytest", "-q", __file__], text=True,
+    )
+    print(re.search(r"\d+ passed", report)[0])
+
+=== output
+5 passed
+
+=== walkthrough
+- `InvoiceItem` هو صنف درس Dataclasses نفسه: كمية وسعر بالسنت و`__post_init__` يرفض الكمية الأقل من 1 والسعر السالب. نُسخ إلى الملف ليعمل وحده، وفي مشروع حقيقي تستورده من حزمة التطبيق.
+- `@pytest.mark.parametrize(("quantity", "unit_cents", "total"), [...], ids=[...])` يعلن ثلاثة معاملات وثلاثة صفوف، ويسمّي الصفوف `minimum` و`free` و`multiple`. الصف الصفري هو الحدّ.
+- `test_invoice_total` تستقبل المعاملات بأسمائها وتؤكد `total_cents == total`. يُشغَّل جسمها ثلاث مرات.
+- `parametrize("quantity,unit_cents", [(0, 100), (1, -1)])` جدول الرفض. صفّان بحدّين مختلفين: كمية أقل من 1 وسعر سالب.
+- `pytest.raises(ValueError, match="Invalid invoice item")` يتوقع الاستثناء ونصه معاً. يفشل الاختبار إن لم يُرفع استثناء، أو رُفع استثناء برسالة أخرى.
+- كتلة `__main__` تشغّل pytest في عملية فرعية وتطبع عدد الحالات الناجحة، فيعمل المثال بأمر واحد ويطبع `5 passed`.
+
+=== practice
+ثبّت `pytest` من ملف `requirements.txt`. ادخل إلى `examples/pytest-parametrize` في نسخة محلية من المستودع، وشغّل `python3 -m pytest -q example.py` لترى الحالات الخمس. عند الفشل يظهر اسم الصف في التقرير، مثل `test_invoice_total[free]`. أعد تشغيله وحده بـ `-k free`. سمِّ صفوف الحالات الحدّية بأسماء أعمال، واجعل جداول النجاح والرفض منفصلة. وفي مشروع ثابت استورد الصنف من حزمة التطبيق ولا تعدّل `sys.path`.
+
+=== mistake
+العَرَض: خطأ أثناء الجمع collection بدل تشغيل الاختبارات، ورسالته تبدأ بـ `In test_invalid_item: function uses no argument`. السبب أن اسماً في `parametrize` لا يطابق معاملاً في توقيع الدالة. طابق الأسماء وعددها مع الأعمدة في كل صف. عَرَض آخر: فشل اختبار الرفض لأن الرسالة تغيّرت، فافحص نص `match` واذكر في الصيغة النمطية ما يميّز الرسالة.
+
+=== comparison
+الأسلوب الهش يكتب `assert` متتالية داخل حلقة في اختبار واحد، فيتوقف عند أول فشل ولا يظهر أي صف فشل. الأسلوب المعروض يعطي كل حالة نتيجة مستقلة واسماً ثابتاً مثل `free`، فتُعاد حالة الانحدار وحدها، ويظهر المدخل الذي كسر القاعدة في التقرير.
+
+=== bridge
+المقابل في PHPUnit هو data provider: دالة تعيد مصفوفة صفوف، يُشغَّل الاختبار على كل صف منها، ويمكن تسمية كل صف. الفكرة واحدة: جدول قيم لاختبار واحد. الفرق المهم في موضع الجدول. في pytest يُعلن الجدول بجانب الاختبار نفسه عبر `parametrize`، وفي PHPUnit يُعلن في دالة منفصلة يشير إليها الاختبار، فتقرأ القيم بعيداً عن التأكيد. وفي pytest تكتب `ids` وتختار الحالة بـ `-k`.
+
+=== exercise
+شغّل حالة `free` وحدها بالأمر `python3 -m pytest -q example.py -k free`. كم حالة تنجح وكم تُستبعد؟
+--- solution
+شغّل `python3 -m pytest -q example.py -k free`. يطبع pytest `1 passed, 4 deselected`. المعامل `-k` يرشّح الحالات بالاسم، و`free` هو المعرّف الذي كتبناه في `ids`.
+
+=== exercise
+أضف صفاً بكمية `4` وسعر `125` ومجموع `500`، مع اسم `four-units`. كم حالة ناجحة تتوقع؟
+--- solution
+أضف `(4, 125, 500)` إلى صفوف النجاح و`"four-units"` إلى `ids`، فتصير القائمتان بالطول نفسه. يطبع pytest `6 passed`. وإن غيّرت المجموع إلى `501` فشلت حالة `test_invoice_total[four-units]` وحدها وبقيت الباقية ناجحة.
+
+=== exercise
+أضف حالة رفض بكمية سالبة `(-1, 100)`. أين تضعها، وما الذي يتحقق منه `pytest.raises`؟
+--- solution
+أضف `(-1, 100)` إلى صفوف `test_invalid_item` فيطبع pytest `6 passed`. يتحقق `pytest.raises(ValueError, match="Invalid invoice item")` من نوع الاستثناء ومن نصه معاً، ويحيط بإنشاء `InvoiceItem` وحده، فلا ينجح الاختبار بسبب استثناء من خطوة أخرى.
+
+=== quiz
+q: لماذا تُفصل حالات الرفض عن حالات المجموع في جدولين؟
+correct: لأن الأولى تتوقع قيمة والثانية تتوقع استثناءً، فخطواتها وتأكيدها مختلفان
+wrong: لأن pytest لا يقبل أكثر من صف واحد لكل دالة
+wrong: لأن الكمية لا يجوز استعمالها في دالتين
+why: الجدول يصلح عندما تتشارك الصفوف التأكيد نفسه. pytest يسمح بتعدد الجداول، والأسماء نفسها تصلح في أكثر من دالة.
+
+=== quiz
+q: ماذا يفعل `match` في `pytest.raises`؟
+correct: يطابق نمطاً نصياً مع رسالة الاستثناء المرفوع
+wrong: يختار صف الاختبار من الجدول
+wrong: يتحقق من قيمة `total_cents`
+why: بدون `match` ينجح الاختبار مع أي `ValueError` حتى لو كان من سبب آخر. المطابقة تثبت أن الرفض جاء من القاعدة المقصودة.
+
+=== quiz
+q: ما أثر الخيار `-k free`؟
+correct: يشغّل الحالات التي يطابق اسمها التعبير `free` فقط
+wrong: يحوّل نتيجة الحالة `free` إلى فشل
+wrong: يحذف الصفوف الأخرى من الملف
+why: `-k` يرشّح ما يُشغَّل في تلك المرة ولا يغيّر الملف ولا نتيجة أي صف. لذلك تفيد أسماء `ids` الثابتة في إعادة حالة بعينها.
+
+=== interview
+ما فائدة `parametrize` مقارنة بحلقة داخل اختبار واحد؟
+--- answer
+يجعل `parametrize` كل صف حالة مستقلة باسمها ونتيجتها. فإذا انكسرت قاعدة واحدة عرفت أي صف فشل، وتبقى نتائج الصفوف الأخرى ظاهرة. وأعطي الحالات الحدّية أسماء أعمال، فأعيد تشغيلها وحدها بـ `-k`. أما الحلقة فتتوقف عند أول فشل ولا تقول أي مدخل كسرها.
+
+=== terms
+Parametrization | تشغيل اختبار واحد على جدول قيم، فتصير كل صف حالة مستقلة.
+Boundary case | قيمة عند طرف المجال المسموح مثل أقل كمية أو سعر صفر.
+pytest.raises | سياق يتحقق أن الكود يرفع استثناءً من نوع محدد، ويفحص رسالته بـ `match`.
+Test id | اسم الحالة الظاهر في التقرير، ويمكن تحديده بـ `ids`.
+
+=== takeaways
+- استعمل `parametrize` عندما تتشارك الحالات الخطوات والتأكيد نفسه، وافصل النجاح عن الرفض.
+- سمِّ الحالات الحدّية بأسماء أعمال لتعيد تشغيلها بـ `-k`.
+- اربط `pytest.raises` بـ `match` حتى لا ينجح الاختبار باستثناء من سبب آخر.
+
+=== file requirements.txt
+pytest==8.4.2

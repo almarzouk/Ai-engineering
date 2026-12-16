@@ -1,0 +1,28 @@
+{
+  "version": "grounded-answers-v1",
+  "splits": {
+    "development": {
+      "passages": [
+        {"id": "returns", "file": "return-policy.txt", "page": 1, "text": "Returns require a receipt and original packaging."},
+        {"id": "warehouse", "file": "collection-hours.txt", "page": 2, "text": "Warehouse collection hours are Monday through Friday."}
+      ],
+      "questions": [
+        {"id": "D-1", "question": "returns receipt", "reference": "returns", "required": "require a receipt"},
+        {"id": "D-2", "question": "warehouse collection hours", "reference": "warehouse", "required": "Monday through Friday"},
+        {"id": "D-3", "question": "refund credit card", "reference": null}
+      ]
+    },
+    "holdout": {
+      "passages": [
+        {"id": "battery", "file": "battery-transport.txt", "page": 2, "text": "Battery returns require a protective case and prior contact."},
+        {"id": "labels", "file": "shipping-labels.txt", "page": 4, "text": "Shipping labels must show the destination address."}
+      ],
+      "questions": [
+        {"id": "H-1", "question": "battery protective case", "reference": "battery", "required": "protective case"},
+        {"id": "H-2", "question": "shipping labels destination address", "reference": "labels", "required": "destination address"},
+        {"id": "H-3", "question": "battery warranty replacement", "reference": null},
+        {"id": "H-4", "question": "warehouse Sunday hours", "reference": null}
+      ]
+    }
+  }
+}

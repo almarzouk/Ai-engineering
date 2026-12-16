@@ -1,0 +1,127 @@
+=== meta
+id: langgraph-routing
+title: LangGraph State & Conditional Routing
+objective: ابنِ مسار حالة ينتقل إلى عقدة قراءة أو ينتهي بطلب مراجعة وفق مدخل معروف.
+reference: https://docs.langchain.com/oss/python/langgraph/graph-api
+minutes: 25
+
+=== concept
+حين يكبر سير العمل، تتحول الشروط المتفرقة `if` داخل الدوال إلى متاهة لا يعرف أحد أين تذهب الطلبات فيها. LangGraph مكتبة بايثون تعالج ذلك بأن تجعل المسار رسماً graph معلناً: عُقد nodes تؤدي الخطوات، وحواف edges تحدد أي عقدة تليها.
+
+الحالة state هي البيانات المشتركة بين العقد. تُعرَّف بمخطط `TypedDict` يعلن مفاتيحها. كل عقدة دالة تقرأ الحالة وتعيد تحديثات جزئية فقط، والمكتبة تدمجها في الحالة. والحافة الشرطية conditional edge تأخذ دالة توجيه تقرأ الحالة الحالية وتعيد اسم العقدة التالية، ويمكن تمرير قاموس يربط ما تعيده الدالة بأسماء العقد. وتمثّل `START` نقطة دخول الرسم، و`END` نهاية المسار. ويجب استدعاء `compile()` قبل التشغيل.
+
+المثال يوجّه طلب القراءة إلى عقدة `read_status` وغيره إلى `request_review`. هكذا يظهر القرار في مكان واحد، ويمكن اختبار كل فرع وحده. وفي نظام ذكاء اصطناعي يفيد هذا لأن مسارات الوكيل تتفرع كثيراً، ويلزم أن يكون كل فرع، ومنه طلب المراجعة البشرية، ظاهراً ومحدداً مسبقاً.
+
+=== use
+يقرأ مساعد الفواتير حدثاً موجوداً عند طلب الحالة. وإذا كان الطلب قرار موافقة، يوجّهه التطبيق إلى المراجعة البشرية ولا يقرأ شيئاً. كل عقدة تُختبر بمدخلها، ويستطيع اختبار الرسم أن يثبت أن عقدة القراءة لا تُلمس في مسار المراجعة.
+
+=== code
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+class State(TypedDict, total=False):
+    request: str
+    event_id: str
+    result: str
+
+def choose(state: State) -> str:
+    return "read_status" if state["request"] == "read" else "request_review"
+
+def read_status(state: State) -> dict:
+    return {"result": "pending_review" if state["event_id"] == "E-1" else "unavailable"}
+
+def request_review(state: State) -> dict:
+    return {"result": "human_review"}
+
+def build():
+    graph = StateGraph(State)
+    graph.add_node("read_status", read_status)
+    graph.add_node("request_review", request_review)
+    graph.add_conditional_edges(START, choose, {
+        "read_status": "read_status", "request_review": "request_review",
+    })
+    graph.add_edge("read_status", END)
+    graph.add_edge("request_review", END)
+    return graph.compile()
+
+if __name__ == "__main__":
+    graph = build()
+    read = graph.invoke({"request": "read", "event_id": "E-1"})
+    approval = graph.invoke({"request": "approve"})
+    assert graph.invoke({"request": "read", "event_id": "E-9"})["result"] == "unavailable"
+    print(read["result"], approval["result"])
+
+=== output
+pending_review human_review
+
+=== walkthrough
+- `State` هو `TypedDict` بالخيار `total=False`، فكل مفتاح اختياري. العقدة تعيد المفاتيح التي غيّرتها فقط.
+- `choose` دالة التوجيه: تقرأ `state["request"]` وتعيد اسم العقدة `read_status` للقراءة، و`request_review` لأي طلب آخر. فالافتراضي لما لا تعرفه هو المراجعة.
+- `read_status` و`request_review` عقدتان تعيدان تحديثاً جزئياً `{"result": ...}`، ولا تعرفان شيئاً عن العقدة الأخرى.
+- في `build` يسجّل `add_node` كل عقدة باسم، ثم `add_conditional_edges(START, choose, {...})` يوصل نقطة البداية بدالة التوجيه وقاموس يربط الاسم بالعقدة.
+- `add_edge(..., END)` تنهي كلا الفرعين، ثم `graph.compile()` تعيد رسماً قابلاً للتشغيل بـ `invoke`.
+- كتلة التشغيل تجرّب الفرعين وحدث غير معروف `E-9`، وتتحقق بـ `assert` من `unavailable`، ثم تطبع `pending_review human_review`.
+
+=== practice
+عرّف `TypedDict` للحالة، ثم ضع `START` و`END` وحافة شرطية تعيد أسماء العقد. اجعل كل عقدة تعيد تحديثاً جزئياً ولا تمرّر التفاصيل بين الدوال يدوياً. اختبر كل فرع على حدة بمدخل يخصه، واختبر أن الطلب غير المعروف يذهب إلى مسار المراجعة لا إلى القراءة. ثبّت تبعية المثال في `requirements.txt` بإصدار محدد.
+
+=== mistake
+العَرَض: طلب القراءة يصل إلى عقدة المراجعة، أو يفشل الرسم بسبب اسم عقدة غير مطابق. السبب أن ما تعيده `choose` لا يطابق مفاتيح القاموس، أو أن الاسم المكتوب في القاموس لا يطابق الاسم الذي سُجّل في `add_node`. التشخيص: استدع `choose` وحدها بحالة تجريبية واطبع ما تعيده، ثم قارنه حرفاً بحرف بأسماء العقد.
+
+=== comparison
+الأسلوب الهش يوزّع الشروط في دوال متفرقة يصعب تتبع المسار فيها. الأسلوب المعروض يعلن المسارات في رسم واحد قابل للاختبار، وتكون الحالة المشتركة معرّفة المفاتيح. وفصل عقدة القرار عن عقدة القراءة يجعل لكل منهما مدخلاً واضحاً.
+
+=== exercise
+شغّل الرسم بطلب `read` وحدث `E-1` وتحقق من `pending_review`.
+--- solution
+نفّذ `build().invoke({"request": "read", "event_id": "E-1"})`. يكون `result` في الناتج `pending_review`.
+
+=== exercise
+جرّب `approve` دون `event_id` وتأكد من `human_review`.
+--- solution
+نفّذ `build().invoke({"request": "approve"})`. يكون `result` هو `human_review` رغم غياب `event_id`، لأن عقدة المراجعة لا تقرؤه ولم تُستدعَ عقدة القراءة.
+
+=== exercise
+أضف عقدة `audit` تُنفَّذ بعد `read_status` فقط، وأثبت أنها لا تظهر في مسار المراجعة.
+--- solution
+أضف `audit: str` إلى `State`، وعقدة `audit` تعيد `{"audit": "read"}`، ثم سجّلها بـ `add_node` وبدّل `add_edge("read_status", END)` بحافتين `read_status` إلى `audit` و`audit` إلى `END`. تعيد قراءة `E-1` المفتاحين `result` و`audit`، أما `{"request": "approve"}` فتعيد `result` فقط دون `audit`.
+
+=== quiz
+q: ماذا تفعل الدالة `choose` في المثال؟
+correct: تقرأ الحالة وتعيد اسم العقدة التالية
+wrong: تنفّذ القراءة وتعيد حالة الفاتورة
+wrong: تنهي الرسم عند أول استدعاء
+why: القراءة تحدث في `read_status`. دالة التوجيه تقرر المسار فقط، والنتيجة تأتي من العقدة.
+
+=== quiz
+q: لماذا تعيد العقد `{"result": ...}` بدل الحالة كلها؟
+correct: لأن العقدة تعيد تحديثاً جزئياً تدمجه المكتبة في الحالة المشتركة
+wrong: لأن `TypedDict` يمنع إعادة أكثر من مفتاح
+wrong: لأن الحالة تُحذف بعد كل عقدة
+why: التحديث الجزئي يقلل ما تعرفه كل عقدة عن غيرها. `TypedDict` وصف للمفاتيح لا قيد على الإعادة، والحالة تبقى طول الرسم.
+
+=== quiz
+q: هل يمنع `TypedDict` وصول طلب `approve` إلى القراءة؟
+correct: لا، فهو وصف لمفاتيح الحالة، والتوجيه تقرره `choose` والحواف
+wrong: نعم، فهو يتحقق من هوية المستخدم تلقائياً
+wrong: نعم، لأنه يحدد الحالات المسموحة في كل عقدة
+why: المخطط يعلن شكل الحالة للمطور وللأدوات. قواعد الصلاحيات والتوجيه تكتبها أنت في الدوال والحواف.
+
+=== interview
+متى تستعمل الحافة الشرطية في رسم LangGraph؟
+--- answer
+عندما تتوقف الخطوة التالية على قيمة في الحالة، مثل نوع الطلب. أكتب دالة صغيرة تقرأ الحالة وتعيد اسم العقدة، وأربطها بقاموس أسماء، فيظهر القرار في مكان واحد ويُختبر وحده. وأضع لكل مسار نهاية صريحة، وأجعل الافتراضي لما لا أعرفه مساراً آمناً مثل المراجعة.
+
+=== terms
+StateGraph | رسم يمثل سير العمل بعقد تحدّث حالة مشتركة وحواف تحدد التالية.
+Node | دالة تقرأ الحالة وتعيد تحديثاً جزئياً لها.
+Conditional edge | حافة تستدعي دالة توجيه تقرأ الحالة وتعيد اسم العقدة التالية.
+
+=== takeaways
+- عرّف الحالة بـ `TypedDict` واجعل كل عقدة تعيد تحديثاً جزئياً.
+- اجعل القرار في دالة توجيه واحدة، وطابق أسماءها مع `add_node`.
+- اختبر كل فرع وحده، وأعطِ المدخل غير المعروف مساراً آمناً.
+
+=== file requirements.txt
+langgraph==0.6.11

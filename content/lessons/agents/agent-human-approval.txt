@@ -1,0 +1,184 @@
+=== meta
+id: agent-human-approval
+title: Human Approval Before Side Effects
+objective: أوقف حلقة الوكيل قبل أداة ذات أثر، واحفظ الاستدعاء المصدّق عليه ببصمته، ولا تستأنف إلا بموافقة مطابقة.
+reference: https://docs.langchain.com/oss/python/langgraph/interrupts
+minutes: 35
+
+=== concept
+قراءة حالة طلب لا تضر إن أخطأ النموذج فيها. إرجاع مبلغ أو تغيير عنوان شحن أو إرسال بريد أثر لا يُسترد. لذلك تصنّف كل أداة بدرجة خطر: قراءة read، أو كتابة write، أو لا رجعة فيها irreversible. أدوات القراءة تعمل مباشرة. أدوات الكتابة وما لا رجعة فيه تتوقف الحلقة قبلها وتنتظر قرار إنسان.
+
+التوقف له تفاصيل. احفظ الاستدعاء المعلّق كما صدّق عليه كودك: اسم الأداة والمعاملات بعد التحقق، مع بصمة hash محسوبة منهما، ومهلة انتهاء. المراجع يرى هذه المعاملات ويوافق على بصمتها. عند الاستئناف قارن البصمة المرسلة بالمحفوظة. إن اختلفت فارفض، فهذا يعني أن شيئاً تغير بين ما رآه المراجع وما سيُنفَّذ. لا تعتمد على أن الواجهة ستُرجع المعاملات نفسها.
+
+الرفض لا ينهي المحادثة. يعود إلى النموذج كنتيجة أداة فيها خطأ، فيشرح للمستخدم أنه لم ينفذ ما طلبه. وكذلك انتهاء المهلة: الموافقة المتأخرة تُعامل كأنها غير موجودة، لأن الظروف قد تغيرت. وتسجل كل خطوة في سجل تدقيق audit log: ما توقف، وما وُوفق عليه أو رُفض، وما نُفِّذ. تذكّر أن رسالة المساعد ذات `tool_calls` تحتاج نتيجة لكل استدعاء قبل طلب النموذج التالي، فيحفظ الاستدعاء المعلّق بقية الاستدعاءات التي لم تُعالج بعد.
+
+درس المراجعة البشرية في سير العمل يحمي مراجعات المستندات من القرارات القديمة. هذا الدرس يحمي استدعاءات الأدوات التي يقترحها النموذج.
+
+=== use
+وكيل دعم يقترح إرجاع 40 من قيمة طلب A-17. بدون توقف ينفذ الإرجاع فور اقتراحه، فخطأ في فهم رسالة العميل يخرج مالاً فعلاً. مع توقف بلا بصمة قد تُعدَّل المعاملات في الواجهة إلى 400 بعد أن رآها المراجع بـ 40 ثم تُنفَّذ كما هي. البصمة تجعل ما يُنفَّذ هو بالضبط ما وُوفق عليه.
+
+=== code
+import hashlib
+import json
+
+RISK = {"order_status": "read", "update_address": "write", "refund_order": "irreversible"}
+TTL = 10
+CALLS = [("c1", "order_status", {"order_id": "A-17"}), ("c2", "refund_order", {"order_id": "A-17", "amount": 40})]
+
+
+def fake_model(messages: list) -> dict:  # turn 1 asks for tools, turn 2 reads the last result
+    if messages[-1]["role"] == "user":
+        calls = [{"id": i, "type": "function", "function": {"name": n, "arguments": json.dumps(a)}} for i, n, a in CALLS]
+        return {"role": "assistant", "content": None, "tool_calls": calls}
+    failed = "error" in messages[-1]["content"]
+    return {"role": "assistant", "content": "No refund was made." if failed else "The refund was made."}
+
+
+def args_hash(name: str, args: dict) -> str:
+    return hashlib.sha256(json.dumps([name, args], sort_keys=True).encode()).hexdigest()[:12]
+
+
+def execute(name: str, args: dict) -> dict:
+    return {"status": "shipped"} if name == "order_status" else {"refunded": args["amount"]}
+
+
+def process(state: dict, calls: list, now: int) -> dict:
+    for position, call in enumerate(calls):
+        name, args = call["function"]["name"], json.loads(call["function"]["arguments"])
+        if name not in RISK or not isinstance(args.get("order_id"), str):
+            result = {"error": "invalid call"}
+        elif RISK[name] == "read":
+            result = execute(name, args)
+        else:  # write or irreversible: stop and keep the exact validated call
+            state["pending"] = {"call_id": call["id"], "name": name, "args": args, "hash": args_hash(name, args),
+                                "expires": now + TTL, "rest": calls[position + 1:]}
+            state["audit"].append(f"paused {name} {state['pending']['hash']}")
+            return {"status": "awaiting_approval", "tool": name, "args": args, "hash": state["pending"]["hash"]}
+        state["messages"].append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result)})
+        state["audit"].append(f"ran {name}")
+    reply = fake_model(state["messages"])
+    state["messages"].append(reply)
+    return {"status": "done", "answer": reply["content"]}
+
+
+def start(question: str, now: int = 0) -> tuple:
+    state = {"messages": [{"role": "user", "content": question}], "pending": None, "audit": []}
+    state["messages"].append(fake_model(state["messages"]))
+    return state, process(state, state["messages"][-1]["tool_calls"], now)
+
+
+def resume(state: dict, decision: str, approved_hash: str, now: int) -> dict:
+    pending = state["pending"]
+    if pending is None or approved_hash != pending["hash"]:
+        state["audit"].append("refused: no matching pending call")
+        raise PermissionError("No pending call matches the approved hash")
+    state["pending"] = None
+    if now > pending["expires"]:
+        result, note = {"error": "approval expired"}, "expired"
+    elif decision == "approve":
+        result, note = execute(pending["name"], pending["args"]), "approved"
+    else:
+        result, note = {"error": "rejected by reviewer"}, "rejected"
+    state["audit"].append(f"{note} {pending['name']}")
+    state["messages"].append({"role": "tool", "tool_call_id": pending["call_id"], "content": json.dumps(result)})
+    return process(state, pending["rest"], now)
+
+
+if __name__ == "__main__":
+    state, paused = start("Refund order A-17")
+    print(paused["status"], paused["tool"], paused["args"], paused["hash"])
+    try:
+        resume(state, "approve", args_hash("refund_order", {"order_id": "A-17", "amount": 400}), now=5)
+    except PermissionError as error:
+        print("refused:", error)
+    print("approve:", resume(state, "approve", paused["hash"], now=5)["answer"])
+    print(state["audit"])
+    state, paused = start("Refund order A-17")
+    print("reject:", resume(state, "reject", paused["hash"], now=5)["answer"])
+    state, paused = start("Refund order A-17")
+    print("late:", resume(state, "approve", paused["hash"], now=11)["answer"])
+
+=== output
+awaiting_approval refund_order {'order_id': 'A-17', 'amount': 40} aaa58869c772
+refused: No pending call matches the approved hash
+approve: The refund was made.
+['ran order_status', 'paused refund_order aaa58869c772', 'refused: no matching pending call', 'approved refund_order']
+reject: No refund was made.
+late: No refund was made.
+
+=== walkthrough
+- `RISK` تصنف الأدوات. `TTL` مهلة الموافقة بوحدات الزمن المستعملة في المثال. `CALLS` ما يقترحه النموذج المسجّل: قراءة ثم إرجاع.
+- `args_hash` تحسب بصمة SHA-256 من اسم الأداة والمعاملات مرتبة المفاتيح، وتأخذ 12 خانة منها للعرض. المعاملات نفسها تعطي البصمة نفسها دائماً.
+- `process` تعالج الاستدعاءات بالترتيب. الأداة غير المعروفة تعطي خطأ، والقراءة تُنفَّذ، وما سواهما يوقف الحلقة: تحفظ `state["pending"]` بالاسم والمعاملات والبصمة والمهلة وباقي الاستدعاءات `rest`، وتعيد `awaiting_approval`. بعد آخر استدعاء تطلب من النموذج الرد النهائي.
+- `start` تبدأ المحادثة وتعيد الحالة ونتيجة المعالجة. الحالة قاموس JSON، فيصلح حفظه في قاعدة بيانات بين التوقف والاستئناف.
+- `resume` تستأنف. إن لم تطابق البصمة المحفوظة أو لم يوجد استدعاء معلّق رفعت `PermissionError` وسجلت الرفض. وإلا حسمت: انتهت المهلة، أو تمت الموافقة فتنفذ الأداة، أو الرفض فتضيف خطأ. في كل الأحوال تضيف رسالة `tool`، ثم تكمل بقية الاستدعاءات.
+- الخرج: التوقف بالبصمة، ثم رفض محاولة موافقة على معاملات مختلفة بمبلغ 400، ثم الموافقة الصحيحة ومعها سجل التدقيق، ثم الرفض، ثم موافقة جاءت متأخرة فعوملت كغير موجودة.
+
+=== practice
+صنّف كل أداة عند تسجيلها، واجعل الأداة غير المصنفة ترفض لا أن تعمل. الافتراضي الآمن هو الإيقاف.
+
+احفظ الاستدعاء المعلّق مع معاملاته بعد التحقق، ولا تحفظ النص الذي ولّده النموذج. بصمة تُحسب من القيم المنقحة هي ما يراه المراجع.
+
+اطلب البصمة مع كل موافقة وقارنها قبل التنفيذ. لا تنفذ من معاملات تأتي مع طلب الموافقة.
+
+أضف مهلة انتهاء، وأعد الرفض والانتهاء إلى النموذج كنتيجة أداة ليكمل المحادثة.
+
+سجّل كل حدث في سجل تدقيق: من وافق، ومتى، وعلى أي بصمة. وتأكد أن أداة غير القراءة لا تُنفَّذ إلا عبر `resume`.
+
+=== mistake
+العَرَض: الوكيل ينفذ إرجاعاً لم يرَه المراجع بهذه القيمة، أو يبقى النموذج بلا جواب بعد رفض. السبب الأول أن التنفيذ يقرأ المعاملات من الطلب القادم من الواجهة. والثاني أن الرفض لا يُسجَّل كنتيجة أداة فتبقى رسالة `tool_calls` بلا رد. التحقق: اكتب اختباراً يرسل بصمة معاملات مختلفة ويتوقع `PermissionError` وأن الأداة لم تُنفَّذ، وآخر يرفض ويتأكد أن عدد رسائل `tool` يساوي عدد الاستدعاءات.
+
+=== comparison
+الأسلوب الهش يضع سؤال "هل أنت متأكد؟" في موجّه النظام ويثق أن النموذج سيسأل. الأسلوب المعروض يوقف الحلقة بالكود قبل أداة الأثر، ويحفظ ما صدّق عليه الكود، ويربط الموافقة ببصمته، ويحد الموافقة بمهلة، ويسجل كل شيء.
+
+=== exercise
+استدعِ `resume` مرتين متتاليتين بالبصمة نفسها. ماذا يحدث في الثانية؟
+--- solution
+في الثانية يكون `state["pending"]` فارغاً، فيكون الشرط `pending is None` صحيحاً وترفع `resume` الخطأ `PermissionError` ويُضاف إلى السجل `refused: no matching pending call`. موافقة واحدة لا تنفذ الأثر مرتين.
+
+=== exercise
+اجعل `TTL = 3` ثم وافق عند `now=5`. ما الرد النهائي وما آخر عنصرين في السجل؟
+--- solution
+بعد `ap.TTL = 3` تكون المهلة `expires = 3` والوقت 5 أكبر منها، فتصير النتيجة `approval expired`. الرد `No refund was made.` وآخر عنصرين `paused refund_order aaa58869c772` و`expired refund_order`. لم يُنفَّذ الإرجاع.
+
+=== exercise
+اعكس ترتيب `CALLS` ليأتي الإرجاع أولاً ثم قراءة الحالة. ما الذي يتوقف أولاً، وماذا يحدث لاستدعاء القراءة؟
+--- solution
+اجعل `CALLS = CALLS[::-1]`. يتوقف `refund_order` أولاً وتُحفظ القراءة في `rest`. بعد الموافقة تنفذ `resume` الإرجاع ثم تعالج `rest` فتُنفَّذ القراءة، ويصير السجل `paused` و`approved` و`ran order_status`. أدوار الرسائل `user` و`assistant` و`tool` و`tool` و`assistant`، فلكل استدعاء نتيجة قبل رد النموذج.
+
+=== quiz
+q: لماذا تقارن بصمة الموافقة بالبصمة المحفوظة عند الاستئناف؟
+correct: لأن ما يُنفَّذ يجب أن يطابق بالضبط ما رآه المراجع ووافق عليه
+wrong: لأن البصمة تسرّع التنفيذ
+wrong: لأن النموذج يحتاج البصمة ليكمل
+why: البصمة تكشف أي تغيير في المعاملات بعد المراجعة. لا علاقة لها بالسرعة، والنموذج لا يراها أصلاً.
+
+=== quiz
+q: رفض المراجع الإرجاع. ما الذي يعود إلى النموذج؟
+correct: رسالة `tool` بمعرّف الاستدعاء نفسه فيها خطأ رفض
+wrong: لا شيء، تنتهي المحادثة
+wrong: رسالة `user` تقول إن الأداة غير موجودة
+why: كل استدعاء من المساعد يحتاج نتيجة، فالرفض نتيجة. بهذا يشرح النموذج للمستخدم ما حدث. إنهاء المحادثة يترك الجلسة معلقة، ورسالة `user` تضيع الربط بالاستدعاء.
+
+=== quiz
+q: وصلت موافقة بعد مرور المهلة. ما التصرف المناسب؟
+correct: تُعامل كغير موجودة وتُعاد خطأ انتهاء إلى النموذج
+wrong: تُنفَّذ لأن المراجع وافق فعلاً
+wrong: تُنفَّذ إن كانت البصمة صحيحة
+why: الموافقة مربوطة بوقتها، فقد تتغير الظروف بعد المهلة، كرصيد الطلب أو حالته. صحة البصمة وحدها لا تكفي.
+
+=== interview
+كيف تضمن أن وكيلاً لا ينفذ إرجاع مال إلا بموافقة صحيحة؟
+--- answer
+أصنّف الأدوات بدرجة خطر، وأوقف الحلقة بالكود قبل أي أداة غير قراءة. أحفظ الاستدعاء المعلّق بمعاملاته المتحقق منها وبصمة محسوبة منها ومهلة انتهاء. المراجع يرى المعاملات ويوافق على البصمة، وعند الاستئناف أقارنها بالمحفوظة وأرفض عند الاختلاف. الرفض وانتهاء المهلة يعودان للنموذج كنتيجة أداة. وأسجل كل حدث في سجل تدقيق.
+
+=== terms
+Risk Class | تصنيف الأداة إلى قراءة أو كتابة أو ما لا رجعة فيه، وعليه يتحدد التوقف للموافقة.
+Pending Action | استدعاء أداة موقوف ينتظر قراراً، محفوظ باسمه ومعاملاته المتحقق منها وبصمته.
+Approval Hash | بصمة تُحسب من اسم الأداة ومعاملاتها، وتربط الموافقة بالاستدعاء المحدد الذي رآه المراجع.
+Audit Log | سجل مرتب لكل ما توقف ووُوفق عليه ورُفض ونُفِّذ.
+
+=== takeaways
+- أوقف الحلقة بالكود قبل أي أداة ليست قراءة، ولا تتكل على موجّه النظام.
+- اربط الموافقة ببصمة المعاملات المحفوظة، وارفض عند اختلافها أو انتهاء المهلة.
+- أعد الرفض إلى النموذج كنتيجة أداة، وسجّل كل حدث.

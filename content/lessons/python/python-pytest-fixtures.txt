@@ -1,0 +1,116 @@
+=== meta
+id: python-pytest-fixtures
+title: Pytest Fixtures & Isolated Resources
+objective: أنشئ مستنداً مؤقتاً في fixture وأثبت أن اختباراً لا يرث تغييرات اختبار آخر.
+reference: https://docs.pytest.org/en/stable/how-to/fixtures.html
+minutes: 25
+
+=== concept
+الاختبار الجيد يبدأ من حالة معروفة. الـ fixture دالة تحضّر هذه الحالة: ملفاً أو بيانات أو اتصالاً. يطلبها الاختبار بكتابة اسمها معاملاً، فيستدعيها pytest قبله ويمرر نتيجتها. لا ينشئ الاختبار مورده بنفسه، ولا يستدعي الـ fixture يدوياً.
+
+النطاق scope يحدد كم مرة تُنشأ الـ fixture. الافتراضي `function`، أي مورد جديد لكل اختبار، فلا يرى اختبار تغييرات اختبار آخر. و`tmp_path` fixture جاهزة في pytest تعطي كل اختبار مجلداً مؤقتاً خاصاً به. هذا مهم في أنظمة الذكاء الاصطناعي لأن اختباراتها تكتب ملفات وفهارس وسجلات، وأي اختبار يعتمد على بقايا غيره ينجح مرة ويفشل مرة حسب الترتيب.
+
+المثال يعرّف `report` تنشئ ملف تقرير نصه `fresh`، ويعدّله `test_mutation` إلى `changed`. ثم يقرأ `test_fresh_resource` الملف فيجده `fresh`، لأنه حصل على نسخة جديدة. ويشغّل الكود pytest على نفسه بـ `subprocess` ويطبع النتيجة إذا نجح.
+
+=== use
+تكتب خدمة استيراد المستندات تقريراً إلى ملف عند كل تشغيل. يريد الفريق اختبار حالة تكتب فيها الخدمة التقرير، وحالة تبدأ فيها بلا تقرير سابق، دون أن يعتمد أحد الاختبارين على ترتيب التنفيذ. الـ fixture تعطي كل اختبار ملفه في مجلد مؤقت، فيمكن تشغيل أي اختبار وحده أو بترتيب عشوائي ويبقى الناتج نفسه.
+
+=== code
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+@pytest.fixture
+def report(tmp_path: Path) -> Path:
+    path = tmp_path / "report.txt"
+    path.write_text("fresh", encoding="utf-8")
+    return path
+
+def test_mutation(report):
+    report.write_text("changed", encoding="utf-8")
+    assert report.read_text(encoding="utf-8") == "changed"
+
+def test_fresh_resource(report):
+    assert report.read_text(encoding="utf-8") == "fresh"
+
+if __name__ == "__main__":
+    subprocess.run([sys.executable, "-m", "pytest", "-q", __file__], check=True, capture_output=True)
+    print("fixture tests passed")
+
+=== output
+fixture tests passed
+
+=== walkthrough
+- `@pytest.fixture` يسجّل `report` على أنها fixture. اسم الدالة هو الاسم الذي تطلبه الاختبارات.
+- `report(tmp_path)` تطلب fixture أخرى هي `tmp_path`. تبني مساراً داخل المجلد المؤقت وتكتب فيه `fresh` بترميز `utf-8` صريح، وتعيد المسار.
+- `test_mutation(report)` يغيّر الملف إلى `changed` ويتحقق منه. هذا التغيير محصور في مجلد هذا الاختبار.
+- `test_fresh_resource(report)` لا يعدّل شيئاً، ويثبت أن الملف عنده `fresh`. لو شاركه اختبار آخر الملف لقرأ `changed`.
+- كتلة `if __name__ == "__main__":` تشغّل `python -m pytest -q` على الملف نفسه بالمفسر الحالي. `check=True` يجعل أي فشل استثناءً، فلا تُطبع الرسالة إلا عند النجاح.
+
+=== practice
+سمِّ معامل الاختبار باسم الـ fixture بالضبط. اكتب الملفات المؤقتة بترميز صريح. اترك النطاق `function` إلا عندما يكون إنشاء المورد مكلفاً والمشاركة آمنة. شغّل `python3 -m pytest -q example.py` لترى نتيجة كل حالة، وأضف `-v` لتظهر أسماؤها. أثبت الحالة الابتدائية صراحة في اختبار، قبل أي تعديل عليها.
+
+=== mistake
+العَرَض: اختبار ينجح وحده ويفشل مع المجموعة، أو ينجح مرة ويفشل مرة. شغّله وحده بـ `-k اسم_الاختبار` ثم مع غيره. ابحث عن مورد مشترك: ملف ثابت خارج `tmp_path`، أو fixture نطاقها `module` أو `session` تعيد كائناً قابلاً للتعديل. رسالة الفشل ستُظهر قيمة تركها اختبار سابق، مثل `changed` بدل `fresh`.
+
+=== comparison
+الأسلوب الهش يكتب في ملف ثابت داخل المستودع، فتعتمد الاختبارات على الترتيب وعلى بقايا التشغيل السابق. الأسلوب المعروض يطلب مورداً جديداً من fixture في مجلد مؤقت لكل اختبار، فكل اختبار يعلن ما يحتاجه ويبدأ من حالة واحدة معروفة.
+
+=== bridge
+المقابل في PHPUnit هو الدالة `setUp` التي تُنفَّذ قبل كل اختبار في الصنف، وتهيّئ الحالة الابتدائية. الفكرة واحدة: حالة جديدة لكل اختبار. الفرق أن `setUp` تعمل ضمنياً لكل اختبار في الصنف، أما الـ fixture فيطلبها الاختبار باسمها، فيتضح من توقيعه ما يعتمد عليه. ويمكن أن تعتمد fixture على أخرى، كما اعتمدت `report` على `tmp_path`.
+
+=== exercise
+شغّل المثال بـ `python3 -m pytest -q example.py` وتأكد من نجاح اختبارين.
+--- solution
+الأمر يطبع `2 passed`. ثم شغّل `python3 -m pytest -q example.py -k fresh_resource` فيعمل `test_fresh_resource` وحده وينجح، ويظهر `1 passed, 1 deselected`. هذا يثبت أنه لا يعتمد على `test_mutation`.
+
+=== exercise
+اعكس ترتيب الدالتين في ملف نسخة، ثم أضف اختباراً ثالثاً `test_no_sibling(tmp_path)` يتأكد أن `report.txt` غير موجود في `tmp_path`.
+--- solution
+ضع `test_fresh_resource` قبل `test_mutation` وشغّل الملف، فينجح الاثنان بأي ترتيب. أضف `def test_no_sibling(tmp_path): assert not (tmp_path / "report.txt").exists()`. ينجح الاختبار الثالث، فكل اختبار يملك `tmp_path` خاصاً به ولم يرث ملف التقرير. النتيجة `3 passed`.
+
+=== exercise
+غيّر الـ fixture لتصبح `@pytest.fixture(scope="module")` وتستعمل `tmp_path_factory.mktemp("r")` بدل `tmp_path`. ماذا يحدث، ولماذا؟
+--- solution
+اجعل المعامل `tmp_path_factory` والمسار `tmp_path_factory.mktemp("r") / "report.txt"`. يفشل `test_fresh_resource` بالرسالة `assert 'changed' == 'fresh'`، لأن نطاق `module` ينشئ الملف مرة واحدة ويشاركه الاختباران، فيقرأ الثاني ما كتبه الأول. أعد النطاق إلى الافتراضي فينجح الاثنان.
+
+=== quiz
+q: كيف يحصل الاختبار على الملف الذي تحضّره `report`؟
+correct: يضع `report` اسماً لمعامل الاختبار فيمرر pytest نتيجتها
+wrong: يستدعي `report()` يدوياً داخل جسم الاختبار
+wrong: يستورد `report` من ملف آخر قبل التشغيل
+why: pytest يطابق اسم المعامل باسم الـ fixture ويستدعيها قبل الاختبار. الاستدعاء اليدوي يمنع pytest من إدارتها.
+
+=== quiz
+q: لماذا ينجح `test_fresh_resource` رغم أن `test_mutation` غيّر الملف؟
+correct: لأن النطاق الافتراضي `function` ينشئ ملفاً جديداً في مجلد مؤقت لكل اختبار
+wrong: لأن pytest يعيد الملف إلى `fresh` بعد كل اختبار تلقائياً
+wrong: لأن `test_fresh_resource` يعمل دائماً قبل `test_mutation`
+why: الملفان مختلفان أصلاً، فلا شيء يُستعاد. ولو كان الترتيب هو السبب لانهار الاختبار عند عكسه.
+
+=== quiz
+q: اختبار يفشل ضمن المجموعة وينجح عند تشغيله وحده. ما أرجح سبب في مثل هذا الدرس؟
+correct: مورد مشترك بين اختبارين، مثل fixture بنطاق واسع تعيد كائناً يُعدَّل
+wrong: pytest لا يشغّل أكثر من اختبار في الملف الواحد
+wrong: `tmp_path` يُحذف قبل نهاية الاختبار الأول
+why: النجاح منفرداً يعني أن المنطق سليم، والفشل مع غيره يعني أثراً متبقياً من اختبار آخر. المثال في الدرس يعيد إنتاجه بنطاق `module`.
+
+=== interview
+لماذا تستعمل `tmp_path` والنطاق `function` لاختبار يكتب ملفات؟
+--- answer
+لأنهما يعطيان كل اختبار مجلداً جديداً ومعزولاً. لا يرث الاختبار شيئاً من اختبار سبقه، ولا يتوقف نجاحه على الترتيب. أستطيع تشغيل أي اختبار وحده والحصول على النتيجة نفسها. ولا أوسّع النطاق إلا عندما يكون إنشاء المورد مكلفاً والمشاركة آمنة، أي حين لا يعدّله أحد.
+
+=== terms
+Fixture | دالة في pytest تحضّر مورداً أو حالة للاختبار ويطلبها الاختبار بكتابة اسمها معاملاً.
+Scope | نطاق يحدد كم مرة تُنشأ الـ fixture، والافتراضي `function` أي مرة لكل اختبار.
+`tmp_path` | fixture جاهزة تعطي كل اختبار مجلداً مؤقتاً خاصاً به.
+
+=== takeaways
+- الـ fixture تحضّر الحالة الابتدائية، والاختبار يطلبها باسمها ولا ينشئ المورد بنفسه.
+- النطاق `function` يعني حالة جديدة لكل اختبار، فلا اعتماد على الترتيب.
+- اختبار يفشل ضمن المجموعة فقط يدل على مورد مشترك، فشغّله وحده بـ `-k` وابحث عنه.
+
+=== file requirements.txt
+pytest==8.4.2

@@ -1,26 +1,41 @@
-"""Check static records, routes, prerequisites and runnable local examples."""
+"""Check the roadmap: records, prerequisites, lab files, runnable examples and the built index.html.
+
+    python3 scripts/validate.py                      full check of the published roadmap
+    python3 scripts/validate.py --draft              the same, while listed lessons are still unwritten
+    python3 scripts/validate.py --lesson FILE...     check lesson files on their own, before publishing them
+
+Environment:
+    ACADEMY_EXAMPLE_PYTHON  interpreter with the examples' third-party packages installed
+    ACADEMY_LARAVEL_APP     path of a Laravel application used to run the Laravel lessons
+    ACADEMY_LIVE=1          also run the live commands of lessons whose provider variables are set
+"""
 import ast
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
 import subprocess
 import sys
 import venv
 from tempfile import TemporaryDirectory
 from urllib.parse import urlparse
 
-from build import PAGES, ROOT
+import content
+from build import OUTPUT, ROOT, bundle, referenced_files
+
+TEXT_KEYS = ('title', 'concept', 'practice', 'objective', 'use', 'question', 'answer')
 
 
 def unique(items):
-    ids = {item['id'] for item in items}
-    assert len(ids) == len(items), 'Duplicate IDs in records'
-    return ids
+    ids = [item['id'] for item in items]
+    assert len(set(ids)) == len(ids), 'Duplicate IDs in records'
+    return set(ids)
 
 
 def route(url):
     path = (ROOT / urlparse(url).path).resolve()
-    assert ROOT in path.parents and path.is_file(), f'Missing route: {url}'
+    assert ROOT in path.parents and path.is_file(), f'Missing file: {url}'
     return path
 
 
@@ -43,55 +58,157 @@ def verify_graph(nodes):
         visit(node)
 
 
-def check():
-    data = json.loads(route('data/curriculum.json').read_text())
-    stages, lessons, projects = (data[key] for key in ('stages', 'lessons', 'projects'))
+def arguments(lesson):
+    """Arguments after the example file in the lesson command, e.g. "python3 example.py 125 375"."""
+    prefix = content.LANGUAGES[lesson['language']][1] + ' '
+    return shlex.split(lesson['command'][len(prefix):]) if lesson['command'].startswith(prefix) else []
+
+
+def compare(lesson, output):
+    expected, actual = lesson['output'].strip(), output.strip()
+    matches = expected in actual if lesson.get('match') == 'contains' else expected == actual
+    assert matches, f'Unexpected output from {lesson["id"]}:\n--- expected\n{expected}\n--- actual\n{actual}'
+
+
+def execute(command, **options):
+    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180, **options)
+    assert result.returncode == 0, f'{" ".join(map(str, command))} exited with {result.returncode}:\n{result.stderr.strip()[-2000:]}'
+    return result.stdout
+
+
+def run_lesson(lesson, folder):
+    """Run the lesson example found in folder. Returns the reason it was skipped, or None when it ran."""
+    example = Path(folder) / lesson['filename']
+    files = [example] + [Path(folder) / file['label'] for file in lesson.get('companion_files', [])]
+    php = shutil.which('php')
+    for path in files:
+        if path.suffix == '.py':
+            ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        elif path.suffix == '.php' and php:
+            execute([php, '-l', str(path)])
+    if lesson.get('runner') == 'laravel':
+        app = os.environ.get('ACADEMY_LARAVEL_APP')
+        if not app:
+            return 'ACADEMY_LARAVEL_APP'
+        for path in files:
+            target = Path(app) / path.relative_to(folder)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target)
+        # New Laravel apps ship laravel/pao, which replaces the test summary with JSON when it detects a coding
+        # agent. PAO_DISABLE keeps the summary a learner sees in a terminal.
+        env = {**os.environ, 'PAO_DISABLE': '1'}
+        compare(lesson, execute(shlex.split(lesson['command']), cwd=app, env=env))
+        live = lesson.get('live')
+        if live and os.environ.get('ACADEMY_LIVE') == '1' and all(os.environ.get(name) for name in live['env']):
+            execute(shlex.split(live['command']), cwd=app, env=env)
+        return None
+    if lesson['language'] == 'php':
+        if not php:
+            return 'php'
+        interpreter = php
+    else:
+        interpreter = sys.executable
+        if 'requirements' in lesson:
+            interpreter = os.environ.get('ACADEMY_EXAMPLE_PYTHON')
+            if not interpreter:
+                return 'ACADEMY_EXAMPLE_PYTHON'
+    if lesson.get('required_env') and not os.environ.get(lesson['required_env']):
+        return lesson['required_env']
+    if lesson['id'] == 'venv':
+        with TemporaryDirectory() as temp:
+            venv.EnvBuilder().create(temp)
+            output = execute([Path(temp) / 'bin/python', example])
+    else:
+        output = execute([interpreter, example, *arguments(lesson)], cwd=ROOT)
+    compare(lesson, output)
+    live = lesson.get('live')
+    if live and os.environ.get('ACADEMY_LIVE') == '1' and all(os.environ.get(name) for name in live['env']):
+        prefix = content.LANGUAGES[lesson['language']][1] + ' '
+        assert live['command'].startswith(prefix), f'Live command must start with "{prefix}"'
+        execute([interpreter, example, *shlex.split(live['command'][len(prefix):])], cwd=ROOT)
+    return None
+
+
+def check_record(lesson):
+    for key in TEXT_KEYS:
+        assert lesson[key].strip(), f'Empty {key}: {lesson["id"]}'
+    assert len(lesson['exercises']) == 3
+    assert urlparse(lesson['reference']).scheme == 'https'
+    for question in lesson.get('quiz', []):
+        assert question['label'].strip() and question['explanation'].strip()
+
+
+def check_files(paths, strict):
+    """Check lesson files on their own. Nothing in the repository is written."""
+    failed = 0
+    for name in paths:
+        try:
+            lesson = content.parse_lesson(name, strict=strict)
+            check_record(lesson)
+            with TemporaryDirectory() as temp:
+                for relative, text in lesson['_files'].items():
+                    target = Path(temp) / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(text, encoding='utf-8')
+                skipped = run_lesson(lesson, temp)
+            print(f'OK   {lesson["id"]}' + (f'  (example not run: needs {skipped})' if skipped else ''))
+        except (AssertionError, content.ContentError, SyntaxError, subprocess.TimeoutExpired) as error:
+            failed += 1
+            print(f'FAIL {name}\n     {error}')
+    return failed
+
+
+def check(strict=True):
+    data = content.load(strict=strict)
+    missing = data.pop('missing')
+    files = {lesson['id']: lesson.pop('_files') for lesson in data['lessons']}
+    published = json.loads(route('data/curriculum.json').read_text(encoding='utf-8'))
+    assert published == data, 'data/curriculum.json is out of date. Run python3 scripts/author.py'
+    levels, stages, lessons, projects = (data[key] for key in ('levels', 'stages', 'lessons', 'projects'))
     stage_ids, lesson_ids, _ = map(unique, (stages, lessons, projects))
     unique([exercise for lesson in lessons for exercise in lesson['exercises']])
-    verify_graph({stage['id']: [stage['prerequisite']] if stage['prerequisite'] else [] for stage in stages})
+    assert {stage for level in levels for stage in level['stages']} == stage_ids
+    verify_graph({stage['id']: stage['requires'] for stage in stages})
     verify_graph({lesson['id']: lesson['prerequisites'] for lesson in lessons})
-    pages = {route(f'{name}.html') for name in PAGES}
-    for item in stages + lessons + projects:
-        path = route(item['url'])
-        assert path not in pages, f'Duplicate page: {path}'
-        pages.add(path)
-    assert pages == set(ROOT.glob('*.html')) | set(ROOT.glob('curriculum/**/*.html')) | set(ROOT.glob('projects/**/*.html'))
+    for path in referenced_files(data):
+        route(path)
+    assert OUTPUT.is_file() and OUTPUT.read_text(encoding='utf-8') == bundle(), \
+        'index.html is out of date. Run python3 scripts/build.py'
     for project in projects:
         for milestone in project['milestones']:
-            assert milestone['lesson'] in lesson_ids and milestone['task'].strip()
+            assert milestone['lesson'] in lesson_ids and milestone['task'].strip(), f'Project milestone: {project["id"]}'
+            for item in milestone.get('files', []):
+                assert item['label'].strip()
+                route(item['url'])
         for key in ('starter', 'implementation', 'tests', 'sample'):
             if key in project:
                 route(project[key])
-    skipped = []
+    skipped = {}
     for lesson in lessons:
         assert lesson['stage'] in stage_ids
-        for key in ('title', 'concept', 'practice', 'objective', 'use', 'question', 'answer', 'solution'):
-            assert lesson[key].strip(), f'Empty {key}: {lesson["id"]}'
-        assert len(lesson['exercises']) == 3
-        assert urlparse(lesson['reference']).scheme == 'https'
-        example = route(lesson['example'])
-        assert example.read_text() == lesson['code']
-        ast.parse(lesson['code'], filename=str(example))
-        interpreter = sys.executable
-        if 'requirements' in lesson:
-            route(lesson['requirements'])
-            interpreter = os.environ.get('ACADEMY_EXAMPLE_PYTHON')
-            if not interpreter:
-                skipped.append(lesson['id'])
-                continue
-        if lesson['id'] == 'venv':
-            with TemporaryDirectory() as temp:
-                venv.EnvBuilder().create(temp)
-                output = subprocess.check_output([Path(temp) / 'bin/python', example], text=True)
-        else:
-            args = ['125', '375'] if lesson['id'] == 'python' else []
-            output = subprocess.check_output([interpreter, example, *args], text=True)
-        assert output.strip() == lesson['output'], f'Unexpected output: {example}'
-    print(f'{len(pages)} routes, {len(stages)} stages, {len(lessons) - len(skipped)} executed examples, {len(projects)} project pages passed')
-
-    if skipped:
-        print('Set ACADEMY_EXAMPLE_PYTHON to run dependency examples:', ', '.join(skipped))
+        check_record(lesson)
+        folder = ROOT / 'examples' / lesson['id']
+        for relative, text in files[lesson['id']].items():
+            assert (folder / relative).read_text(encoding='utf-8') == text, \
+                f'examples/{lesson["id"]}/{relative} is out of date. Run python3 scripts/author.py'
+        reason = run_lesson(lesson, folder)
+        if reason:
+            skipped.setdefault(reason, []).append(lesson['id'])
+    ran = len(lessons) - sum(map(len, skipped.values()))
+    print(f'index.html is current: {len(levels)} levels, {len(stages)} stages, {len(lessons)} lessons, {len(projects)} projects, '
+          f'{len(referenced_files(data))} embedded files, {ran} executed examples passed')
+    for reason, ids in skipped.items():
+        print(f'Not run, needs {reason} ({len(ids)}):', ', '.join(ids))
+    if missing:
+        print(f'Draft: {len(missing)} listed lessons are not written yet')
 
 
 if __name__ == '__main__':
-    check()
+    arguments_ = sys.argv[1:]
+    if '--lesson' in arguments_:
+        names = [name for name in arguments_ if not name.startswith('--')]
+        sys.exit(1 if check_files(names, strict='--legacy' not in arguments_) else 0)
+    try:
+        check(strict='--draft' not in arguments_)
+    except (AssertionError, content.ContentError) as error:
+        sys.exit(f'Validation failed: {error}')

@@ -1,0 +1,114 @@
+=== meta
+id: python-timeouts-cancellation
+title: Async Deadlines, Cancellation & Cleanup
+objective: أوقف عملية لا تنتهي عند المهلة وتحقق من تنفيذ تحرير المورد.
+reference: https://docs.python.org/3/library/asyncio-task.html#asyncio.wait_for
+minutes: 25
+
+=== concept
+الانتظار بلا حد يعني أن طلباً واحداً قد يبقى معلقاً للأبد إذا لم يرد المزوّد. المهلة timeout تضع حداً أقصى لهذا الانتظار. الدالة `asyncio.wait_for` تنتظر coroutine مدة محددة، فإن انقضت المدة ألغت المهمة ورفعت `asyncio.TimeoutError` للمستدعي.
+
+الإلغاء cancellation في asyncio طلب لا قطع. يصل الطلب إلى المهمة على هيئة الاستثناء `CancelledError` عند نقطة `await` التي تنتظرها. فيعمل كتلة `finally` وتحرر المورد: اتصالاً مفتوحاً أو قفلاً أو ملفاً. والدالة `wait_for` تنتظر حتى ينتهي الإلغاء فعلاً، فقد يتجاوز زمن الاستدعاء الكلي قيمة `timeout` إن احتاجت المهمة وقتاً لتنظيف نفسها.
+
+هذا مهم في أنظمة الذكاء الاصطناعي لأن استدعاءات النماذج والأدوات الخارجية قد تتوقف دون رد، ومورد لا يُحرَّر عند المهلة يتراكم حتى ينفد المخزون. يعلّق المثال مهمة على `Event` لا يُضبط أبداً، ويضع مهلة `0.01` ثانية، ثم يثبت أن `finally` ضبطت `released` قبل أن تصل المهلة إلى المستدعي.
+
+=== use
+تنتظر مهمة خلفية إشارة من مزوّد مستندات. إذا لم تصل الإشارة في المهلة، يُعلَن فشل ذلك الطلب وحده، ويُحرَّر الاتصال الذي كان محجوزاً له. وإذا أُلغي الطلب الرئيسي أثناء ذلك، يجب أن يصل الإلغاء إلى الأعمال التابعة. تجاهله وإعادة نجاح مزيف يترك مهاماً تعمل لعميل لم يعد ينتظر.
+
+=== code
+import asyncio
+
+async def main():
+    released = asyncio.Event()
+    stalled = asyncio.Event()
+
+    async def wait_on_source():
+        try:
+            await stalled.wait()
+        finally:
+            released.set()
+
+    try:
+        await asyncio.wait_for(wait_on_source(), timeout=0.01)
+    except asyncio.TimeoutError:
+        assert released.is_set()
+        print("timeout released")
+    else:
+        raise AssertionError("Expected the stalled task to time out")
+
+if __name__ == "__main__":
+    asyncio.run(main())
+
+=== output
+timeout released
+
+=== walkthrough
+- `released` و`stalled` حدثان `asyncio.Event`. `stalled` لا يُضبط أبداً، فتعلق عليه المهمة، و`released` يثبت أن التحرير حدث.
+- `wait_on_source` تنتظر `stalled.wait()` داخل `try`. وفي `finally` تضبط `released.set()`، فيعمل هذا السطر سواء انتهى الانتظار أو أُلغي.
+- `asyncio.wait_for(wait_on_source(), timeout=0.01)` يشغّل المهمة ويحدد لها 10 ميلي ثانية. لا يصل أحد إلى `stalled.set()`، فتنتهي المهلة.
+- عند انتهاء المهلة يلغي `wait_for` المهمة، فيصلها `CancelledError`، وتعمل `finally`، ثم يرفع `wait_for` الاستثناء `asyncio.TimeoutError`.
+- في `except` يتحقق `assert released.is_set()` أن التحرير سبق وصول الاستثناء. وإن لم يحدث timeout فيرفع فرع `else` الخطأ، حتى لا ينجح الاختبار بالخطأ.
+
+=== practice
+علّق المهمة على `Event` لا يُضبط، ثم ضع مهلة قصيرة وتحقق من `finally` بعد وصول الاستثناء. لا تلتقط `CancelledError` ثم تعيد قيمة نجاح. إن احتجت لتسجيل حدث فاحرر المورد ثم أعد رفع الاستثناء بـ `raise`. وضع المهلة عند كل استدعاء خارجي، وتأكد أن كل مورد يُفتح داخل `try` له تحرير في `finally`.
+
+=== mistake
+العَرَض: بقي المورد محجوزاً بعد انتهاء المهلة، أو تجاوز الاستدعاء المهلة بوقت واضح. السبب إما أن المهمة التقطت `CancelledError` وتجاهلته، وإما أنها تنفذ عملاً حاجباً blocking لا يمر بـ `await` فلا يصلها الإلغاء. افحص جسم المهمة بحثاً عن `except` واسعة أو استدعاءات متزامنة، وقِس الزمن الكلي للاستدعاء لا المهلة المعلنة فقط.
+
+=== comparison
+الأسلوب الهش ينتظر المزوّد بلا حد، فيحبس الطلب والمورد معه. الأسلوب المعروض يحدد مهلة ويضمن بـ `finally` أن المورد يُحرَّر عند الإلغاء. وتبقى مهلة `wait_for` حداً للانتظار لا ضماناً للزمن الكلي، فالضمان يحتاج مهمة تستجيب للإلغاء.
+
+=== bridge
+المقابل في Laravel هو `Http::timeout(3)->get(...)`، وهو يرمي `Illuminate\Http\Client\ConnectionException` عند تجاوز المهلة. الفكرة واحدة: لا ينتظر الكود بلا حد، ويعامل التجاوز فشلاً يعالجه المستدعي. الفرق أن مهلة Laravel تخص طلب HTTP واحداً يديره العميل. أما `wait_for` فتحدّ أي coroutine، وتلغيها بإرسال `CancelledError` إليها لتنفذ `finally` وتحرر ما فتحته.
+
+=== exercise
+شغّل المثال وتحقق من أن `finally` نُفّذت بعد انتهاء المهلة.
+--- solution
+شغّل `python3 example.py` فيطبع `timeout released`. السطر `assert released.is_set()` داخل `except asyncio.TimeoutError` يثبت أن `finally` عملت قبل وصول الاستثناء. احذف `released.set()` مؤقتاً فيفشل `assert`.
+
+=== exercise
+اضبط `stalled.set()` قبل `wait_for` في تجربة مستقلة وتأكد من غياب المهلة.
+--- solution
+أضف `stalled.set()` قبل `await asyncio.wait_for(...)`. تنتهي `wait_on_source` فوراً فلا يُرفع `TimeoutError`، ويعمل فرع `else` فيرفع `AssertionError: Expected the stalled task to time out`. وتبقى `released` مضبوطة لأن `finally` تعمل في كل الحالات.
+
+=== exercise
+أنشئ `Task` للمهمة وألغِها صراحة بعد أن تبدأ، ثم تحقق أن `CancelledError` تظهر لمن ينتظرها وأن `released` مضبوطة.
+--- solution
+أضف `started = asyncio.Event()` واجعل المهمة تضبط `started.set()` داخل `try` قبل `await stalled.wait()`. أنشئ `task = asyncio.create_task(wait_on_source())` ثم `await started.wait()` ثم `task.cancel()`. بعدها `await task` داخل `try` يلتقط `asyncio.CancelledError`، ويكون `released.is_set()` صحيحاً و`task.cancelled()` صحيحاً. إشارة `started` تمنع إلغاء المهمة قبل دخولها `try`.
+
+=== quiz
+q: كيف يصل الإلغاء إلى المهمة؟
+correct: تظهر `CancelledError` داخل المهمة عند نقطة `await` التي تنتظرها
+wrong: يوقف المفسر كل المهام فوراً
+wrong: يتحول كل `await` إلى نتيجة ناجحة
+why: الإلغاء طلب تتعاون معه المهمة. يصلها استثناء عند `await`، فتعمل `finally` ثم تنتهي.
+
+=== quiz
+q: لماذا يفحص المثال `released.is_set()` ولا يكتفي بطباعة `timeout`؟
+correct: لأن طباعة `timeout` لا تثبت أن `finally` عملت وحررت المورد
+wrong: لأن `asyncio.TimeoutError` لا يُرفع إلا بعد ضبط الحدث
+wrong: لأن `released` تحدد طول المهلة
+why: انتهاء المهلة وتحرير المورد أمران مختلفان. `released` علامة تثبت أن مسار التحرير نُفّذ.
+
+=== quiz
+q: هل يمكن أن يستغرق `wait_for(..., timeout=1)` أكثر من ثانية؟
+correct: نعم، إذا احتاجت المهمة وقتاً لإنهاء الإلغاء وتنفيذ `finally`
+wrong: لا، فالمهلة تقطع المهمة في اللحظة نفسها
+wrong: نعم، لكن فقط إذا لم تكن المهمة coroutine
+why: `wait_for` تنتظر اكتمال الإلغاء. مهمة تغلق اتصالات في `finally` قد تضيف وقتاً فوق المهلة.
+
+=== interview
+هل تضمن `wait_for` أن يعود الاستدعاء عند انقضاء المهلة بالضبط؟
+--- answer
+لا. تضع `wait_for` حداً للانتظار ثم تلغي المهمة وتنتظر انتهاء الإلغاء. فإن كانت المهمة تغلق اتصالات في `finally` أو تتجاهل `CancelledError` أو تنفذ عملاً حاجباً، تأخر الرجوع. لذلك أصمم المهام لتستجيب للإلغاء بسرعة، وأحرر مواردها في `finally`، وأقيس الزمن الكلي لا المهلة المعلنة فقط.
+
+=== terms
+Timeout | حد أقصى لزمن الانتظار، وبعده يُعدّ الاستدعاء فاشلاً.
+Cancellation | طلب إيقاف مهمة يصلها في asyncio على هيئة الاستثناء `CancelledError`.
+Coroutine | دالة `async def` يمكنها أن تتوقف عند `await` وتستأنف لاحقاً.
+Blocking call | استدعاء متزامن يمسك الخيط ولا يسلّم التحكم لحلقة الأحداث، فلا يصله الإلغاء.
+
+=== takeaways
+- ضع مهلة على كل انتظار خارجي، وحرّر الموارد في `finally`.
+- الإلغاء طلب يصل عند `await` وهو استثناء، فلا تبتلع `CancelledError` ولا تحوله إلى نجاح.
+- `wait_for` يحد الانتظار فقط، وقد يتأخر الرجوع حتى ينتهي الإلغاء.

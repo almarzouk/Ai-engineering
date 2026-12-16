@@ -1,0 +1,101 @@
+=== meta
+id: python-decorator-wraps
+title: Decorators, Metadata & Wrapped Calls
+objective: أضف ملاحظة تشغيل حول دالة مع حفظ سلوكها وتوقيعها الظاهر.
+reference: https://docs.python.org/3/library/functools.html#functools.wraps
+
+=== concept
+Decorator يأخذ دالة ويعيد قيمة تُستعمل مكانها، غالباً دالة وسيطة تضيف سلوكاً قبل الاستدعاء أو بعده. يحافظ functools.wraps على اسم الدالة ووثائقها ويضيف رابط __wrapped__ لتستطيع أدوات الفحص الرجوع إلى الأصل. ينبغي أن يعيد الغلاف نفس القيمة ويترك للأخطاء مسارها المقصود.
+
+=== use
+يسجل عامل الفواتير اسم العملية التي استُدعيت لتشخيص تعطل دفعة. إذا فقدت الخدمة اسم الدالة وتوقيعها بعد التغليف، قد تعجز أداة التوثيق أو التوجيه عن تقديم وصف صحيح. تجنب تغليف كل وظيفة إذا كان الحد التشغيلي الأنسب هو المسار HTTP أو مهمة العامل.
+
+=== code
+from functools import wraps
+from inspect import signature
+
+def trace_calls(events):
+    def decorate(function):
+        @wraps(function)
+        def wrapper(*args, **kwargs):
+            try:
+                return function(*args, **kwargs)
+            finally:
+                events.append(function.__name__)
+        return wrapper
+    return decorate
+
+if __name__ == "__main__":
+    calls = []
+
+    @trace_calls(calls)
+    def invoice_total(amount: int, *, quantity: int) -> int:
+        if quantity < 1:
+            raise ValueError("Invalid quantity")
+        return amount * quantity
+
+    total = invoice_total(50, quantity=3)
+    try:
+        invoice_total(50, quantity=0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Wrapped exception was lost")
+    assert list(signature(invoice_total).parameters) == ["amount", "quantity"]
+    print(invoice_total.__name__, total, len(calls))
+
+=== output
+invoice_total 150 2
+
+=== practice
+مرّر *args و**kwargs للدالة الأصلية وأعد القيمة الناتجة منها. استعمل finally لتسجيل المحاولة حتى عند الفشل في هذه العينة. اختبر حفظ اسم الدالة ومعاملاتها وانتقال استثناء الدالة إلى المستدعي.
+
+=== mistake
+إذا ظهر wrapper عوضاً عن invoice_total في السجل أو التوثيق، راجع وضع @wraps(function). ثم تأكد من أن الغلاف يعيد نتيجة العمل ويعيد تمرير المعاملات.
+
+=== comparison
+غلاف بدون wraps يغيّر بيانات الدالة المرئية. wraps تحفظ الاسم والتوثيق ورابط الفحص. اختبار النتيجة والخطأ يضمن أن إضافة القياس لم تغير عقد العمل.
+
+=== exercise
+استدع الدالة بعد التغليف وتأكد من بقاء الاسم ونتيجة الحساب.
+--- solution
+استعمل invoice_total(50,quantity=3) وتحقق من 150 و__name__ يساوي invoice_total.
+
+=== exercise
+افحص توقيع الدالة باستعمال inspect.signature قبل حذف wraps وبعد حذفه في نسخة المختبر.
+--- solution
+قارن list(signature(invoice_total).parameters) قبل إزالة wraps وبعدها في نسخة محلية. بدونها سترى معاملات الغلاف.
+
+=== exercise
+ارفع ValueError داخل الدالة وتأكد من وصول الخطأ إلى المستدعي مع تسجيل المحاولة.
+--- solution
+استعمل invoice_total(50,quantity=0) وتوقع ValueError بعد تسجيل اسم العملية مرة إضافية.
+
+=== quiz
+q: ما فائدة finally هنا؟
+correct: يسجل المحاولة حتى عند فشل الدالة
+wrong: يكتم الاستثناء تلقائياً
+wrong: يغير كمية الفاتورة
+why: تنفّذ finally قبل انتقال الاستثناء إلى المستدعي. التسجيل لا يغير الكمية ولا يمنع الاستثناء.
+
+=== quiz
+q: ما الذي يتيح الرجوع إلى توقيع الدالة الأصلية؟
+correct: الرابط __wrapped__ الذي يضيفه wraps
+wrong: معامل الكمية
+wrong: إغلاق الدالة داخل Python دائماً
+why: أداة inspect تستفيد من الرابط. الكمية نفسها لا تربط التوقيع، ولا توفر كل دالة الرابط تلقائياً.
+
+=== quiz
+q: ماذا تعيد الدالة المغلفة عندما ينجح الحساب؟
+correct: نتيجة الحساب الأصلية
+wrong: قائمة أسماء الاستدعاءات
+wrong: None دائماً
+why: الغلاف يعيد function(*args, **kwargs). تسجل finally الأثر الجانبي دون استبدال القيمة.
+
+=== interview
+لماذا نستعمل wraps؟
+--- answer
+للحفاظ على معلومات الدالة الأصلية ولتمكين أدوات الفحص من الوصول إليها.
+
+=== hint
+اختبر القيمة والخطأ والاسم كعقود مختلفة.

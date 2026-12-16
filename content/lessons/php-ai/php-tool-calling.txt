@@ -1,0 +1,181 @@
+=== meta
+id: php-tool-calling
+title: Tool Calling in PHP
+objective: نفّذ حلقة أدوات Chat Completions في PHP بسجل أدوات يتحقق من المعاملات ويحوّل كل خطأ إلى نتيجة يقرؤها النموذج، مع حد للخطوات.
+reference: https://developers.openai.com/api/docs/guides/function-calling
+minutes: 35
+language: php
+live_command: php example.php --live
+live_env: LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+
+=== concept
+النموذج لا ينفذ شيئاً. ترسل معه في الطلب قائمة `tools`، لكل أداة `{"type": "function", "function": {...}}` فيها الاسم والوصف ومخطط JSON للمعاملات `parameters`. إذا قرر النموذج استعمال أداة يعيد رسالة `assistant` فيها `tool_calls`، و`finish_reason` قيمته `tool_calls`. لكل استدعاء `id`، واسم في `function.name`، ومعاملات في `function.arguments`. المعاملات نص JSON داخل JSON، لا مصفوفة جاهزة.
+
+كودك ينفذ الأداة ثم يكمل المحادثة. أضف رسالة المساعد كما وصلت، ثم رسالة `{"role": "tool", "tool_call_id": ..., "content": ...}` لكل استدعاء، وأرسل الطلب من جديد. المعرّف يربط كل نتيجة باستدعائها، فقد يطلب النموذج أكثر من أداة في دور واحد. تتكرر الحلقة حتى يعيد النموذج إجابة نصية.
+
+النموذج قد يطلب أداة غير موجودة أو يرسل معاملات ناقصة. في Chat Completions الالتزام بالمخطط غير صارم افتراضياً. هذه ليست أعطالاً في برنامجك، بل ردود يجب أن يعرفها النموذج ليصحح نفسه. لذلك تتحول إلى نتيجة أداة فيها `error` بدل استثناء يوقف الحلقة. والحلقة نفسها لها حد للخطوات، حتى لا يدور نموذج مرتبك بلا نهاية على حسابك.
+
+=== use
+وكيل دعم الفواتير يملك أداة قراءة واحدة: `get_invoice`. عميل يكتب: هل دُفعت الفاتورة A-17، وألغِ الطلب O-9. النموذج يطلب الأداتين معاً، والثانية غير موجودة. لو رمى الكود استثناء لضاعت إجابة السؤال الأول. ولو نفّذ أي اسم يصله لصار النموذج يستدعي ما لم تسمح به. السجل يجيب عن الأولى ويقول للنموذج بوضوح إن الثانية غير متاحة.
+
+=== code
+<?php
+
+declare(strict_types=1);
+
+// Two recorded model turns: first it asks for tools, then it answers from their results.
+const RECORDED = <<<'JSON'
+[{"finish_reason": "tool_calls", "message": {"role": "assistant", "content": null, "tool_calls": [
+   {"id": "call_1", "type": "function", "function": {"name": "get_invoice", "arguments": "{\"invoice_id\": \"A-17\"}"}},
+   {"id": "call_2", "type": "function", "function": {"name": "cancel_order", "arguments": "{\"order_id\": \"O-9\"}"}}]}},
+ {"finish_reason": "stop", "message": {"role": "assistant", "content": "Invoice A-17 was paid on 2026-03-02. I cannot cancel orders."}}]
+JSON;
+
+final readonly class Tool
+{
+    public function __construct(public string $description, public array $parameters, public Closure $handler) {}
+}
+
+final readonly class ToolRegistry
+{
+    /** @param array<string, Tool> $tools tool name => tool */
+    public function __construct(private array $tools) {}
+
+    public function schemas(): array
+    {
+        return array_map(fn (string $name, Tool $tool): array => ['type' => 'function', 'function' => [
+            'name' => $name, 'description' => $tool->description, 'parameters' => $tool->parameters]], array_keys($this->tools), $this->tools);
+    }
+
+    public function call(string $name, string $arguments): string
+    {
+        $tool = $this->tools[$name] ?? null;
+        $args = json_decode($arguments, true);
+        $result = match (true) {
+            $tool === null => ['error' => "unknown tool: {$name}"],
+            !is_array($args) => ['error' => 'arguments are not a JSON object'],
+            ($missing = array_diff($tool->parameters['required'], array_keys($args))) !== [] => ['error' => 'missing: ' . implode(', ', $missing)],
+            default => ($tool->handler)($args),
+        };
+        return json_encode($result, JSON_THROW_ON_ERROR);
+    }
+}
+
+function runAgent(Closure $model, ToolRegistry $tools, string $question, int $maxSteps = 4): string
+{
+    $messages = [['role' => 'system', 'content' => 'You are a billing support agent.'], ['role' => 'user', 'content' => $question]];
+    for ($step = 1; $step <= $maxSteps; $step++) {
+        $choice = $model($messages, $tools->schemas())['choices'][0];
+        $messages[] = $choice['message'];
+        if ($choice['finish_reason'] !== 'tool_calls') {
+            echo "step {$step}: answer after " . count($messages) . ' messages', PHP_EOL;
+            return $choice['message']['content'];
+        }
+        foreach ($choice['message']['tool_calls'] as $call) {
+            $result = $tools->call($call['function']['name'], $call['function']['arguments']);
+            echo "step {$step}: {$call['function']['name']} {$call['function']['arguments']} -> {$result}", PHP_EOL;
+            $messages[] = ['role' => 'tool', 'tool_call_id' => $call['id'], 'content' => $result];
+        }
+    }
+    throw new RuntimeException("No answer within {$maxSteps} steps");
+}
+
+function liveModel(array $messages, array $tools): array
+{
+    $curl = curl_init(rtrim((string) getenv('LLM_BASE_URL'), '/') . '/chat/completions');
+    curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 60,
+        CURLOPT_POSTFIELDS => json_encode(['model' => getenv('LLM_MODEL'), 'messages' => $messages, 'tools' => $tools], JSON_THROW_ON_ERROR),
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . getenv('LLM_API_KEY'), 'Content-Type: application/json']]);
+    $raw = curl_exec($curl);
+    if ($raw === false || curl_getinfo($curl, CURLINFO_RESPONSE_CODE) !== 200) {
+        fwrite(STDERR, 'Request failed: ' . ($raw === false ? curl_error($curl) : trim(substr($raw, 0, 300))) . PHP_EOL);
+        exit(1);
+    }
+    return json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+}
+
+$invoices = ['A-17' => ['status' => 'paid', 'paid_on' => '2026-03-02']];
+$tools = new ToolRegistry(['get_invoice' => new Tool('Look up an invoice by its id.',
+    ['type' => 'object', 'properties' => ['invoice_id' => ['type' => 'string']], 'required' => ['invoice_id']],
+    fn (array $args): array => $invoices[$args['invoice_id']] ?? ['error' => 'invoice not found'])]);
+$turns = json_decode(RECORDED, true, flags: JSON_THROW_ON_ERROR);
+$model = in_array('--live', $argv, true) ? liveModel(...)
+    : function (array $messages, array $tools) use (&$turns): array { return ['choices' => [array_shift($turns)]]; };
+echo 'answer: ' . runAgent($model, $tools, 'Is invoice A-17 paid? Also cancel order O-9.'), PHP_EOL;
+
+=== output
+step 1: get_invoice {"invoice_id": "A-17"} -> {"status":"paid","paid_on":"2026-03-02"}
+step 1: cancel_order {"order_id": "O-9"} -> {"error":"unknown tool: cancel_order"}
+step 2: answer after 6 messages
+answer: Invoice A-17 was paid on 2026-03-02. I cannot cancel orders.
+
+=== walkthrough
+- `RECORDED` دوران مسجّلان بشكل الرد الحقيقي. لاحظ `"arguments": "{\"invoice_id\": \"A-17\"}"`: المعاملات نص يحتاج `json_decode` ثانياً. و`content` قيمته `null` في رسالة تطلب أدوات.
+- `Tool` صنف `readonly` يجمع الوصف ومخطط المعاملات والدالة المنفذة `Closure`. `ToolRegistry` يربط الأسماء بالأدوات، و`schemas` تبني منها قائمة `tools` بالشكل الذي يطلبه الـ API.
+- `call` هي البوابة الوحيدة للتنفيذ. `match (true)` يفحص بالترتيب: الاسم معروف، ثم المعاملات كائن JSON، ثم المفاتيح المطلوبة في `required` موجودة. أول فشل يصير `{"error": ...}`، والتنفيذ يحدث فقط إذا نجحت الفحوص.
+- `runAgent` تضيف رسالة المساعد إلى `$messages` كما هي، ثم رسالة `tool` لكل استدعاء بالمعرّف نفسه. لذلك وصلت الإجابة بعد 6 رسائل: `system` و`user` و`assistant` ونتيجتان ثم الإجابة.
+- `$maxSteps` يحد عدد طلبات النموذج. إذا انتهى دون إجابة ترمي الحلقة `RuntimeException`. الوضع الحي يرسل الرسائل والأدوات نفسها إلى `LLM_BASE_URL`، والنموذج الذي لا يدعم الأدوات يرد بخطأ يُطبع في سطر واحد.
+
+=== practice
+أعطِ النموذج أقل عدد من الأدوات يحتاجه للمهمة، واجعل أوصافها تقول متى تُستعمل. تحقق من المعاملات في الكود حتى مع مخطط دقيق. أعد الأخطاء نصوصاً قصيرة يفهمها النموذج، بلا تتبع أخطاء ولا تفاصيل داخلية. ضع حداً للخطوات وسجّل كل استدعاء مع معاملاته ونتيجته. الأدوات التي تغيّر بيانات، مثل الإلغاء والاسترداد، تحتاج موافقة قبل التنفيذ.
+
+=== mistake
+عَرَض شائع: يرد المزوّد في الدور الثاني بـ `400` ورسالة تذكر `tool_call_id` أو رسالة `tool` لا تتبع طلباً. السبب أن الكود أضاف نتائج الأدوات دون رسالة المساعد التي تحمل `tool_calls`، أو نسي نتيجة أحد الاستدعاءات. للتحقق اطبع أدوار `$messages` قبل كل طلب: كل رسالة `assistant` فيها `tool_calls` تتبعها رسالة `tool` لكل `id` فيها.
+
+=== comparison
+الأسلوب الهش ينفذ `$name(...json_decode($arguments, true))` مباشرة: أي اسم دالة في PHP يصير قابلاً للاستدعاء، والمعاملات الناقصة ترمي `ArgumentCountError` يوقف المحادثة. الأسلوب المعروض لا ينفذ إلا ما في السجل، ويفحص المعاملات قبل التنفيذ، ويعيد كل فشل نتيجة يقرؤها النموذج.
+
+=== bridge
+في المرحلة التالية تعرّف Laravel AI SDK الأداة صنفاً يطبق `Laravel\Ai\Contracts\Tool` بالدوال `description` و`schema` و`handle`، وتدير الحلقة نيابة عنك، والسمة `#[MaxSteps]` تضع حد الخطوات. ما يبقى قرارك هو ما بنيته هنا: أي الأدوات تُعطى للوكيل، وكيف تُفحص معاملاتها، وما النص الذي يعود للنموذج عند الفشل.
+
+=== exercise
+غيّر معاملات الاستدعاء الأول في `RECORDED` إلى `{\"invoice\": \"A-17\"}`. ما نتيجة الأداة؟
+--- solution
+السطر الأول يصبح `step 1: get_invoice {"invoice": "A-17"} -> {"error":"missing: invoice_id"}`. فحص `required` منع تنفيذ الدالة بمفتاح خاطئ. النموذج الحقيقي يقرأ هذه النتيجة في الدور التالي ويعيد الاستدعاء بالاسم الصحيح غالباً.
+
+=== exercise
+غيّر المعاملات إلى `{\"invoice_id\": 17}`، أي رقماً. ماذا تعيد الأداة؟ ثم أضف إلى `call` فحصاً يرفض القيم غير النصية للخصائص التي نوعها `string` في المخطط.
+--- solution
+دون الفحص تعيد الأداة `{"error":"invoice not found"}`، وهي رسالة مضللة لأن الفاتورة موجودة. أضف قبل `default` ذراعاً يحسب `$bad = array_keys(array_filter($tool->parameters['properties'], fn (array $spec, string $key): bool => $spec['type'] === 'string' && isset($args[$key]) && !is_string($args[$key]), ARRAY_FILTER_USE_BOTH))` ويعيد `['error' => 'must be strings: ' . implode(', ', $bad)]` عندما لا تكون فارغة. النتيجة تصبح `{"error":"must be strings: invoice_id"}`.
+
+=== exercise
+اجعل النموذج المسجّل يعيد الدور الأول دائماً، بتغيير `array_shift($turns)` إلى `$turns[0]`. ماذا يحدث؟
+--- solution
+تتكرر أسطر الاستدعاءين في الخطوات 1 إلى 4، ثم ترمي الحلقة `RuntimeException: No answer within 4 steps`. هذا نموذج عالق يطلب الأدوات نفسها، والحد هو ما يوقف التكلفة. في الإنتاج التقط الاستثناء وأعد للمستخدم رسالة واضحة أو أحل المحادثة إلى موظف.
+
+=== quiz
+q: ما نوع `function.arguments` في رد Chat Completions؟
+correct: نص يحمل JSON ويحتاج `json_decode` قبل الاستعمال
+wrong: مصفوفة جاهزة بعد فك ترميز الرد
+wrong: قائمة قيم بترتيب معاملات الدالة
+why: بعد فك ترميز الرد يبقى `arguments` نصاً، لأن الـ API يرسله سلسلة JSON. لهذا قد يكون تالفاً أو ناقصاً ويجب فحصه. وهو كائن بأسماء مفاتيح لا قائمة مرتبة.
+
+=== quiz
+q: طلب النموذج أداة غير موجودة. ما التصرف الصحيح؟
+correct: إعادة نتيجة أداة فيها خطأ واضح بالمعرّف نفسه ومتابعة الحلقة
+wrong: رمي استثناء وإنهاء المحادثة
+wrong: تجاهل الاستدعاء وإرسال الطلب التالي دون نتيجة له
+why: النتيجة تخبر النموذج فيصحح خطته أو يعتذر للمستخدم، وتبقى الاستدعاءات الأخرى في الدور نفسه صالحة. الاستثناء يضيع عمل الدور كله. وحذف النتيجة يجعل المزوّد يرفض الطلب التالي لأن استدعاء بلا نتيجة.
+
+=== quiz
+q: لماذا تُضاف رسالة المساعد التي تحمل `tool_calls` إلى `$messages` قبل نتائج الأدوات؟
+correct: لأن كل رسالة `tool` يجب أن تتبع الرسالة التي طلبتها، والمعرّف يربط بينهما
+wrong: لأن النموذج يحتاج نص الإجابة الموجود فيها
+wrong: لأنها تقلل عدد الرموز في الطلب التالي
+why: الواجهة عديمة الحالة، فالطلب التالي يحمل السجل كاملاً، ورسالة `tool` لا معنى لها دون الطلب الذي ترد عليه. `content` في تلك الرسالة غالباً `null`، وإضافتها تزيد الرموز ولا تقللها.
+
+=== interview
+كيف تمنع وكيلاً يستدعي أدوات من تنفيذ ما لم تسمح به؟
+--- answer
+أنفذ الأدوات عبر سجل صريح فقط، فالاسم الذي يرسله النموذج مفتاح في السجل لا اسم دالة يُستدعى مباشرة. أفك ترميز المعاملات وأتحقق منها بالمخطط في الكود، وأعيد كل فشل نتيجة خطأ يقرؤها النموذج. الأدوات التي تغيّر بيانات تمر بموافقة قبل التنفيذ. وأضع حداً للخطوات، وأسجّل كل استدعاء ومعاملاته ونتيجته للمراجعة.
+
+=== terms
+Tool call | طلب من النموذج تنفيذ أداة باسم ومعاملات ومعرّف، يصل في `tool_calls`.
+tool_call_id | معرّف الاستدعاء الذي تحمله رسالة النتيجة لتربطها بالطلب الذي ترد عليه.
+Tool registry | قائمة صريحة بالأدوات المسموحة، تربط كل اسم بمخطط ودالة تنفيذ.
+Step budget | أقصى عدد لطلبات النموذج في حلقة واحدة قبل أن يتوقف الوكيل.
+
+=== takeaways
+- النموذج يطلب الأداة والكود ينفذها، ثم تعود النتيجة برسالة `tool` بالمعرّف نفسه.
+- نفّذ من سجل صريح فقط، وافحص المعاملات، وحوّل كل فشل إلى نتيجة يقرؤها النموذج.
+- حد الخطوات يوقف النموذج العالق قبل أن يستهلك الميزانية.

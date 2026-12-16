@@ -1,0 +1,127 @@
+=== meta
+id: sqlite-schema-migrations
+title: Versioned SQLite Schema Migrations
+objective: طوّر مخطط قاعدة مستندات قائمة بترحيل ذي إصدار يحفظ الصفوف ويمكن إعادة تشغيله بأمان.
+reference: https://www.sqlite.org/pragma.html#pragma_user_version
+minutes: 30
+
+=== concept
+المخطط schema هو شكل الجداول والأعمدة. حين يحتاج التطبيق عموداً جديداً، لا يمكنك حذف الجدول وإنشاءه من جديد، فستضيع البيانات. الترحيل migration خطوة مرقّمة تنقل المخطط من إصدار إلى التالي مع بقاء الصفوف القائمة. وهو مرقّم ليعرف التطبيق على أي إصدار هو ملف القاعدة، فلا يكرر خطوة نُفّذت.
+
+يوفّر SQLite رقماً مخزّناً في ملف القاعدة نفسه يقرؤه ويكتبه `PRAGMA user_version`، ويحدد التطبيق معناه. المثال يستعمله رقم إصدار للمخطط. يقرأ `migrate` الرقم ثم ينفّذ الخطوات الناقصة فقط، وكل خطوة تزيد الرقم. هذا يجعل الترحيل قابلاً للإعادة idempotent: تشغيله على قاعدة محدّثة لا يغيّر شيئاً.
+
+شرطان يجعلان الأمر آمناً. الأول أن تغيير الجداول وتسجيل الرقم يحدثان في معاملة واحدة، فلا يبقى رقم يقول إن العمود موجود وهو غير موجود. والثاني أن الترحيل يرفض القاعدة الأحدث من التطبيق، فلا يعمل تطبيق قديم على مخطط لا يفهمه. يهم هذا في أنظمة الذكاء الاصطناعي لأن مخازن المستندات والتضمينات تتغير أعمدتها باستمرار، وبياناتها لا تُعوَّض.
+
+=== use
+فريق الأرشفة يضيف حقل حالة إلى فهرس مستندات يستعمله الموظفون. السجلات القديمة تأخذ الحالة `pending` فتظهر في طابور التدقيق ولا تضيع. وعندما يصل تطبيق قديم إلى ملف قاعدة بإصدار أحدث، يرفض البدء برسالة واضحة، بدل أن يكتب بيانات على مخطط لا يفهمه.
+
+=== code
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+
+def migrate(path: Path) -> None:
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version > 2:
+            raise ValueError("Database schema is newer than this application")
+        if version == 0:
+            connection.execute("CREATE TABLE documents (id TEXT PRIMARY KEY NOT NULL)")
+            connection.execute("PRAGMA user_version = 1")
+        if version < 2:
+            connection.execute(
+                "ALTER TABLE documents ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'"
+            )
+            connection.execute("PRAGMA user_version = 2")
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "legacy.db"
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute("CREATE TABLE documents (id TEXT PRIMARY KEY NOT NULL)")
+            connection.execute("INSERT INTO documents VALUES (?)", ("D-1",))
+            connection.execute("PRAGMA user_version = 1")
+        migrate(path)
+        migrate(path)
+        with closing(sqlite3.connect(path)) as connection:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            rows = connection.execute("SELECT id, state FROM documents").fetchall()
+        assert rows == [("D-1", "pending")]
+        print(version, rows[0][1])
+
+=== output
+2 pending
+
+=== walkthrough
+- `sqlite3.connect(path, isolation_level=None)` يعطّل البدء التلقائي للمعاملات في المكتبة، فيتحكم الكود بـ `BEGIN` بنفسه.
+- `BEGIN IMMEDIATE` يبدأ المعاملة ويطلب قفل الكتابة فوراً. وبعده فقط يُقرأ الإصدار، فلا تتسابق عمليتا ترحيل على رقم قديم.
+- `PRAGMA user_version` يعيد رقم الإصدار، وفي ملف جديد يساوي `0`. إذا كان أكبر من `2` يرفع `ValueError` فتتراجع المعاملة ولا يتغير الملف.
+- `if version == 0` ينشئ الجدول ويسجّل الإصدار `1`. و`if version < 2` يضيف العمود `state` بقيمة افتراضية `pending` ويسجّل `2`. الشرطان يُقاسان على الرقم الذي قُرئ في البداية، فيمر ملف جديد على الخطوتين.
+- `with connection` يثبّت المعاملة عند الخروج السليم ويتراجع عند الاستثناء. وكتابة الإصدار داخل المعاملة نفسها تجعل الرقم يعكس ما تحقق.
+- في `__main__` يُبنى ملف بإصدار `1` وفيه `D-1`، ثم يُستدعى `migrate` مرتين. الاستدعاء الثاني لا يفعل شيئاً. والنتيجة `2 pending` بعد قراءة من اتصال جديد.
+
+=== practice
+اقرأ الإصدار بعد `BEGIN IMMEDIATE` لا قبله. اكتب تغييرات المخطط وتسجيل الرقم في معاملة واحدة. شغّل كل عبارة على الاتصال نفسه، ولا تستعمل `executescript` في مسار معاملة قائمة دون أن تدرس أثره على حدود المعاملة. اختبر ثلاثة مسارات: ملف جديد، وملف بإصدار قديم فيه بيانات، وإعادة تشغيل الترحيل على ملف محدّث. واختبر رفض الإصدار الأحدث.
+
+=== mistake
+العَرَض: يفشل الترحيل بخطأ `duplicate column name` عند إعادة التشغيل. السبب أن الخطوة نُفّذت بلا تتبّع للحالة، أو أن رقم الإصدار لا يطابق شكل الجداول الفعلي، مثلاً بعد تعديل يدوي. اقرأ `PRAGMA user_version` و`PRAGMA table_info(documents)` وقارنهما قبل أي إصلاح.
+
+=== comparison
+الأسلوب الهش حذف الجداول وإنشاؤها من جديد، وهذا يمحو البيانات. وأسلوب آخر هش تنفيذ `ALTER` بلا رقم إصدار، فيفشل عند الإعادة. الأسلوب المعروض يربط كل تغيير برقم، ويشغّل الخطوات الناقصة فقط، ويجعل التغيير والرقم معاً في معاملة واحدة.
+
+=== bridge
+المقابل في Laravel هو ملفات الترحيل في `database/migrations` وأمر `php artisan migrate`. كل ملف فيه دالتان `up` و`down`، ويسجّل Laravel ما نُفّذ في جدول `migrations` بدفعات batch، فيشغّل الأمر الملفات التي لم تُنفَّذ فقط. وهذا يعادل رقم الإصدار هنا. الفرق المهم أن Laravel يسجّل أسماء ملفات متعددة، أما هذا المثال فيحتفظ برقم واحد داخل ملف القاعدة نفسه ولا يعرف `down`. وأنت من يكتب هنا المنطق الذي يمنع تطبيقاً قديماً من العمل على مخطط أحدث.
+
+=== exercise
+ابدأ بملف غير موجود وتحقق من الوصول إلى الإصدار `2`.
+--- solution
+داخل `TemporaryDirectory` استدعِ `migrate(Path(directory) / "new.db")` ثم اقرأ `PRAGMA user_version` من اتصال جديد. تجده `2`، لأن `version` تبدأ بـ `0` فتنفَّذ الخطوتان.
+
+=== exercise
+أضف `D-2` إلى النسخة القديمة قبل الترحيل، وتحقق من بقاء المعرّفين بعده.
+--- solution
+أدرج `D-2` بجانب `D-1` في الملف ذي الإصدار `1` ثم استدعِ `migrate`. القراءة `SELECT id, state FROM documents ORDER BY id` تعيد `[('D-1', 'pending'), ('D-2', 'pending')]` والإصدار `2`.
+
+=== exercise
+اضبط `PRAGMA user_version = 3` على ملف مؤقت واستدعِ `migrate`. ماذا يحدث للإصدار؟
+--- solution
+يرفع `migrate` الخطأ `ValueError: Database schema is newer than this application` داخل `try`. وبعد ذلك يبقى الإصدار `3` عند قراءته من اتصال جديد، لأن المعاملة تراجعت ولم يُغيَّر الملف.
+
+=== quiz
+q: ما قيمة `state` للسجلات القديمة بعد إضافة العمود؟
+correct: `pending`، من القيمة الافتراضية المعلنة في `ALTER TABLE`
+wrong: `NULL`
+wrong: لا تبقى السجلات القديمة
+why: العمود `NOT NULL` ومعه `DEFAULT 'pending'`، فيأخذ كل صف قديم القيمة الافتراضية. والإضافة لا تحذف أي صف.
+
+=== quiz
+q: لماذا يُقرأ `user_version` بعد `BEGIN IMMEDIATE` وليس قبله؟
+correct: حتى لا تقرأ عمليتان رقماً قديماً وتنفّذان الخطوة نفسها معاً
+wrong: لأن `PRAGMA` لا يعمل خارج معاملة
+wrong: لأن القراءة قبل `BEGIN` تحذف الجداول
+why: القفل يُطلب عند `BEGIN IMMEDIATE`، فلا تبدأ عملية ثانية كتابتها قبل أن تنتهي الأولى، وحين تبدأ ترى الرقم الجديد. الأمر `PRAGMA` يعمل خارج معاملة ولا يحذف شيئاً.
+
+=== quiz
+q: ماذا يحدث عند استدعاء `migrate` على ملف إصداره `2`؟
+correct: لا يتغير شيء، فلا شرط من الخطوتين ينطبق
+wrong: يضاف العمود `state` مرة ثانية
+wrong: يعود الإصدار إلى `0`
+why: الخطوتان مشروطتان بـ `version == 0` و`version < 2`. وملف بالإصدار `2` يخرج منهما، فلا يتكرر `ALTER` ولا يتغير الرقم.
+
+=== interview
+لماذا تسجّل رقم إصدار المخطط داخل معاملة التغيير نفسها؟
+--- answer
+حتى يعكس الرقم ما تحقق فعلاً. إن فشلت خطوة في المنتصف تراجع تغيير الجدول ورقم الإصدار معاً، فلا يبقى ملف يقول إنه على الإصدار 2 وعموده ناقص. وهذا يجعل إعادة تشغيل الترحيل آمنة، لأن الخطوات الناقصة فقط تُنفَّذ. وأضيف رفضاً لأي ملف إصداره أحدث من التطبيق.
+
+=== terms
+Schema migration | خطوة مرقّمة تنقل مخطط القاعدة من إصدار إلى التالي مع حفظ البيانات.
+user_version | رقم يخزّنه SQLite في ملف القاعدة ويحدد التطبيق معناه، ويُقرأ بـ `PRAGMA`.
+Idempotent | عملية يعطي تكرارها النتيجة نفسها كتشغيلها مرة واحدة.
+BEGIN IMMEDIATE | بدء معاملة في SQLite مع طلب قفل الكتابة فوراً.
+
+=== takeaways
+- اربط كل تغيير مخطط برقم إصدار، ونفّذ الخطوات الناقصة فقط.
+- اكتب التغيير والرقم في معاملة واحدة، واقرأ الرقم بعد `BEGIN IMMEDIATE`.
+- ارفض ملفاً إصداره أحدث من التطبيق، ولا تعدّل مخططاً لا تفهمه.

@@ -1,0 +1,165 @@
+=== meta
+id: chunking-strategies
+title: Chunking Strategies: Size, Overlap & Structure
+objective: قارن التقطيع بحجم ثابت مع تداخل بالتقطيع على بنية المستند، وقِس أيهما يُبقي جملة الجواب كاملة ويسترجعها أولاً.
+reference: https://platform.openai.com/docs/guides/embeddings
+minutes: 30
+
+=== concept
+المقتطف chunk هو الوحدة التي تُحوَّل إلى متجه وتُسترجع. المتجه الواحد يلخّص كل نص المقتطف، فحجمه مفاضلة. مقتطف صغير يعطي تطابقاً دقيقاً لكنه يقطع الجملة عن سياقها. مقتطف كبير يحمل السياق لكن متجهه يخلط موضوعات كثيرة فيضعف التطابق، ويستهلك مساحة أكبر من نافذة النموذج عند الاسترجاع.
+
+أبسط تقطيع نافذة ثابتة من الكلمات أو الرموز. حدود النافذة لا تعرف الجمل ولا العناوين، فقد تنقسم جملة الجواب بين مقتطفين فلا يحملها أيٌّ منهما كاملة. التداخل overlap يكرر آخر كلمات كل مقتطف في أول التالي، فتبقى الجملة القريبة من الحد كاملة في أحدهما. لكنه يزيد عدد المقتطفات والتكرار، ولا يمنع اختلاط نص قسمين في المقتطف نفسه.
+
+التقطيع على البنية يبدأ من حدود وضعها كاتب المستند: العناوين ثم الفقرات ثم الجمل. تقسم المستند إلى أقسام، وتجمع جمل كل قسم في مقتطف حتى تبلغ ميزانية حجم ثابتة، ثم تبدأ مقتطفاً جديداً دون قطع جملة. وتكتب عنوان القسم في أول كل مقتطف، فجملة مثل "تُقبل فقط مع العبوة الأصلية" تعرف أنها عن الإرجاع. وتحفظ مع كل مقتطف `source` و`section` و`position`، فيعرض التطبيق المصدر، ويحذف مستنداً واحداً أو يحدّثه دون إعادة فهرسة الباقي.
+
+لا يوجد حجم صحيح بالمطلق. اختر الاستراتيجية والحجم بالقياس: جهّز أسئلة وجملة الجواب لكل منها، ثم قس كم مرة تظهر الجملة كاملة في مقتطف، وكم مرة يكون أعلى مقتطف مسترجع هو الذي يحملها. المثال يفعل ذلك بمطابقة كلمات بسيطة بدل المتجهات، ليبقى الاختبار حتمياً. النتيجة هنا على مستند صغير جداً، وفي مستنداتك قد تختلف، فأعد القياس على بياناتك.
+
+=== use
+مساعد الدعم يجيب عن سؤال "هل أُرجع منتجاً مفتوحاً؟". السياسة تقول إن المنتج المفتوح يُقبل فقط مع العبوة الأصلية. مع تقطيع بحجم ثابت قد تقع هذه الجملة نصفين، فيسترجع النظام نصفها الأول ويجيب بنعم دون الشرط. يرسل العميل المنتج بلا عبوة ويُرفض طلبه. التقطيع الخاطئ لا يظهر خطأً في الخرج، بل جواباً ناقصاً.
+
+=== code
+import re
+
+DOC = """# Returns
+## Eligibility
+Items can be returned within 30 days of delivery. Opened items are accepted only with the original packaging.
+## Refunds
+Refunds go to the original payment method. They arrive within 5 business days after we receive the item.
+## Shipping
+Standard shipping takes 3 to 5 business days. Express shipping takes 1 to 2 business days."""
+CASES = [  # (question, sentence that holds the answer)
+    ("Are opened items accepted?", "Opened items are accepted only with the original packaging."),
+    ("When do refunds arrive?", "They arrive within 5 business days after we receive the item."),
+    ("How long does express shipping take?", "Express shipping takes 1 to 2 business days."),
+]
+
+
+def sections(text: str) -> list:
+    found, heading = [], ""
+    for line in text.splitlines():
+        if line.startswith("##"):
+            heading = line.lstrip("# ").strip()
+            found.append([heading, []])
+        elif not line.startswith("#"):
+            found[-1][1].append(line)
+    return [(heading, " ".join(lines)) for heading, lines in found]
+
+
+def fixed_chunks(text: str, size: int, overlap: int) -> list:
+    words = text.split()
+    step = size - overlap
+    return [{"text": " ".join(words[i:i + size]), "section": "", "position": n}
+            for n, i in enumerate(range(0, len(words), step))]
+
+
+def structure_chunks(text: str, budget: int, source: str = "returns.md") -> list:
+    chunks = []
+    for heading, body in sections(text):
+        sentences = re.findall(r"[^.]+\.", body)
+        current = []
+        for sentence in sentences:
+            if current and len(" ".join(current + [sentence]).split()) > budget:
+                chunks.append((heading, current))
+                current = []
+            current.append(sentence.strip())
+        chunks.append((heading, current))
+    return [{"text": f"{h}: " + " ".join(s), "section": h, "source": source, "position": n}
+            for n, (h, s) in enumerate(chunks)]
+
+
+def words(text: str) -> set:
+    return {w.rstrip("s") for w in re.findall(r"[a-z0-9]+", text.lower())}
+
+
+def evaluate(chunks: list) -> tuple:
+    whole = top1 = 0
+    for question, answer in CASES:
+        whole += any(answer in c["text"] for c in chunks)
+        best = max(chunks, key=lambda c: (len(words(question) & words(c["text"])), -c["position"]))
+        top1 += answer in best["text"]
+    return whole, top1
+
+
+if __name__ == "__main__":
+    structured = structure_chunks(DOC, 25)
+    for name, chunks in [("fixed 14/0", fixed_chunks(DOC, 14, 0)), ("fixed 14/4", fixed_chunks(DOC, 14, 4)),
+                         ("structure 25", structured)]:
+        whole, top1 = evaluate(chunks)
+        print(f"{name:13} chunks {len(chunks)} answer whole {whole}/{len(CASES)} top1 {top1}/{len(CASES)}")
+    first = structured[0]
+    print(first["source"], first["section"], first["position"], "|", first["text"])
+
+=== output
+fixed 14/0    chunks 5 answer whole 1/3 top1 0/3
+fixed 14/4    chunks 6 answer whole 3/3 top1 1/3
+structure 25  chunks 3 answer whole 3/3 top1 3/3
+returns.md Eligibility 0 | Eligibility: Items can be returned within 30 days of delivery. Opened items are accepted only with the original packaging.
+
+=== walkthrough
+- `DOC` سياسة قصيرة بعناوين، وفيها نحو 60 كلمة. `CASES` ثلاثة أسئلة، ومع كل سؤال الجملة التي تحمل جوابه. هذه مجموعة القياس.
+- `sections` تقسم المستند عند عناوين `##` وتعيد أزواج عنوان ونص. لا تعالج Markdown كاملاً، وهذا يكفي لبنية المثال.
+- `fixed_chunks` تقطع كلمات المستند نوافذ بطول `size` وتتقدم بـ `size - overlap`. العناوين فيها كلمات عادية، فتدخل مقتطفاً لا يخصها.
+- `structure_chunks` تقسم كل قسم إلى جمل، وتضيفها إلى المقتطف ما دام حجمه تحت `budget`، وتبدأ مقتطفاً جديداً حين تتجاوزه. تكتب العنوان في أول النص، وتضيف `source` و`section` و`position`.
+- `evaluate` تقيس لكل سؤال أمرين: هل توجد جملة الجواب كاملة في مقتطف ما `whole`، وهل أعلى مقتطف بعدد الكلمات المشتركة مع السؤال يحملها `top1`. الدالة `words` تحذف حرف `s` الأخير فقط لتتطابق صيغتا المفرد والجمع، وهي بديل خشن للمتجهات.
+- النتيجة: النوافذ بلا تداخل تُبقي جملة واحدة من ثلاث كاملة. التداخل 4 يُبقي الثلاث لكنه لا يضع أعلى مقتطف صحيحاً إلا مرة واحدة، لأن المقتطف يحمل عناوين وجملاً من أقسام مجاورة. التقطيع على البنية يحقق الاثنين، وكل مقتطف يعرف قسمه.
+
+=== practice
+ابدأ بالتقطيع على البنية إن كان للمستند عناوين أو فقرات، وارجع إلى النوافذ الثابتة عند النصوص بلا بنية. حدد الحجم بالرموز حين يكون لنموذج التضمين حد على المدخل، لا بالكلمات. خزّن مع كل مقتطف مصدره وقسمه وموضعه، وضع العنوان داخل النص المضمَّن. أعد القياس عند كل تغيير في الحجم أو التداخل على أسئلة حقيقية من مستخدميك، ولا تعتمد على مثال واحد. لا تقطع جدولاً ولا قائمة شروط بين مقتطفين.
+
+=== mistake
+يجيب النظام جواباً ناقصاً رغم وجود الجواب في المستند. اطبع أعلى مقتطف مسترجع للسؤال وابحث فيه عن جملة الجواب كاملة. إن لم تكن فيه كاملة فالمشكلة في التقطيع لا في النموذج، فكبّر الميزانية أو أضف تداخلاً أو قطّع على الجمل. وإن كانت كاملة ولم يسترجعه النظام أولاً فالمقتطف يخلط موضوعات، فصغّره أو اقطعه على الأقسام.
+
+=== comparison
+الأسلوب الهش يختار 500 كلمة وتداخل 50 لأنه رآهما في مثال، ولا يقيس. الأسلوب المعروض يقطع على حدود المعنى، ويسجل لكل مقتطف مصدره وموضعه، ويحكم بأسئلة وأجوبة مرجعية يعيد تشغيلها عند كل تغيير.
+
+=== exercise
+جرّب `fixed_chunks(DOC, 8, 2)` و`fixed_chunks(DOC, 30, 10)` ومرّر كلاً منهما إلى `evaluate`. ماذا تلاحظ؟ ولماذا لا يكفي أن تستنتج أن 30 أفضل؟
+--- solution
+مع `8` و`2` ينتج 10 مقتطفات والنتيجة `whole 0` و`top1 0`، فالجمل لا تتسع في النافذة. مع `30` و`10` ينتج 3 مقتطفات والنتيجة 3 من 3 في المقياسين. المستند كله نحو 60 كلمة، فالنافذة الكبيرة تقارب أن تحمله كاملاً. على مستند حقيقي بآلاف الكلمات يضعف تطابق المقتطفات الكبيرة، فلا تعمّم من مستند صغير.
+
+=== exercise
+غيّر `structure_chunks(DOC, 25)` إلى ميزانية `10` وشغّل `evaluate`. كم مقتطفاً تحصل عليه وماذا تحمل النصوص؟
+--- solution
+ينتج 6 مقتطفات، في كل منها جملة واحدة مسبوقة بعنوان قسمها، مثل `Refunds: They arrive within 5 business days after we receive the item.`. النتيجة تبقى 3 من 3 في المقياسين. تكرار العنوان في كل مقتطف يزيد النص المخزن قليلاً، لكنه يحفظ السياق عند عزل الجملة.
+
+=== exercise
+أضف إلى `CASES` السؤال `("How many days for standard shipping?", "Standard shipping takes 3 to 5 business days.")` وأعد المقارنة بين `fixed_chunks(DOC, 14, 4)` و`structure_chunks(DOC, 25)`.
+--- solution
+أضف الزوج إلى القائمة وشغّل. النوافذ ذات التداخل تعطي `whole 4/4` و`top1 2/4`، والتقطيع على البنية يعطي 4 من 4 في المقياسين. الاختلاف في `top1` يعود إلى أن مقتطف النافذة يحمل أجزاء من قسمين متجاورين فيشارك كلماتهما. أضفنا حالة واحدة فقط، والقياس الجاد يحتاج عشرات الأسئلة.
+
+=== quiz
+q: ما فائدة التداخل بين مقتطفين متتاليين؟
+correct: يُبقي الجملة القريبة من حد النافذة كاملة في أحد المقتطفين
+wrong: يمنع اختلاط أقسام المستند في مقتطف واحد
+wrong: يقلل عدد المقتطفات فتقل التكلفة
+why: التداخل يكرر كلمات الحد فتظهر الجملة كاملة في أحدهما. لكنه يزيد المقتطفات والتكرار، ولا يمنع اختلاط الأقسام، فذلك عمل التقطيع على البنية.
+
+=== quiz
+q: لماذا نكتب عنوان القسم في أول كل مقتطف؟
+correct: ليحمل نص المقتطف موضوعه، فيبقى المعنى واضحاً حين يُسترجع وحده
+wrong: لأن نموذج التضمين يرفض نصاً بلا عنوان
+wrong: لأن العنوان يرفع درجة كل المقتطفات تلقائياً
+why: المقتطف يُسترجع منفصلاً عن جيرانه، فالعنوان هو ما يخبره بموضوعه. النموذج لا يشترط عنواناً، والعنوان لا يرفع الدرجة تلقائياً بل يضيف كلمات ومعنى للمطابقة.
+
+=== quiz
+q: كيف تختار حجم المقتطف والتداخل لمستنداتك؟
+correct: تجرّب قيماً على أسئلة حقيقية لها جمل جواب معروفة، وتقيس أيها يسترجع الجواب كاملاً
+wrong: تأخذ القيم الأكثر شيوعاً في الأمثلة
+wrong: تختار أكبر حجم يسمح به نموذج التضمين
+why: النتيجة تعتمد على شكل مستنداتك وأسئلتك. القيم الشائعة قد لا تناسبها، وأكبر حجم يخلط الموضوعات ويضعف التطابق، فالقياس هو المرجع.
+
+=== interview
+عندك أدلة منتجات بعناوين وجداول. كيف تقطّعها لنظام استرجاع؟
+--- answer
+أقطّع على العناوين والفقرات وأجمع الجمل حتى ميزانية حجم، ولا أقطع جملة ولا صف جدول. أكتب عنوان القسم في بداية كل مقتطف وأخزن معه المصدر والقسم والموضع. أبني مجموعة أسئلة وأجوبة مرجعية، وأقيس عليها الحجم والتداخل بنسبة ظهور الجواب كاملاً وبترتيب المقتطف الصحيح. وأعيد القياس كلما تغير شكل المستندات.
+
+=== terms
+Chunk | وحدة نص تُضمَّن وتُخزَّن وتُسترجع كوحدة واحدة.
+Overlap | عدد الكلمات المكررة بين نهاية مقتطف وبداية التالي.
+Chunk budget | الحد الأقصى لحجم المقتطف، تُجمع فيه الجمل حتى بلوغه.
+Chunk metadata | بيانات تحفظ مع المقتطف مثل المصدر والقسم والموضع، ولا تدخل في المتجه.
+
+=== takeaways
+- الحجم مفاضلة بين دقة التطابق وكفاية السياق، والتداخل يحمي الجملة القريبة من الحد.
+- قطّع على العناوين والفقرات والجمل، وضع العنوان في المقتطف وبيانات المصدر مع كل مقتطف.
+- اختر الاستراتيجية بقياس الاسترجاع على أسئلة حقيقية لا بالذوق.

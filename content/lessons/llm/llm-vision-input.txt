@@ -1,0 +1,168 @@
+=== meta
+id: llm-vision-input
+title: Image Inputs
+objective: أرسل صورة فاتورة جزءاً من رسالة المستخدم بجانب نص التعليمات، بعد فحص حجمها، ثم تحقق من الحقول المستخرجة قبل استعمالها.
+reference: https://developers.openai.com/api/docs/guides/images-vision
+minutes: 30
+live_command: python3 example.py --live
+live_env: LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+
+=== concept
+النموذج الذي يدعم الصور يقرؤها جزءاً من رسالة المستخدم. في Chat Completions يصبح `content` قائمة أجزاء بدل نص واحد: جزء `{"type": "text", "text": ...}` للتعليمات، وجزء `{"type": "image_url", "image_url": {"url": ...}}` للصورة. الرابط إما عنوان عام للصورة، أو data URL يحمل الصورة نفسها بالشكل `data:image/png;base64,...`. في Anthropic الجزء المقابل كتلة `{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": ...}}`.
+
+ترميز base64 يحول كل 3 بايتات إلى 4 حروف، فيكبر حجم الطلب بنحو الثلث. والصورة تُحاسب رموزاً تعتمد على أبعادها ومستوى التفاصيل المطلوب، فصورة هاتف كاملة الدقة قد تكلف أكثر من النص كله. صغّر الصورة واقتصها إلى الجزء المهم قبل الإرسال، وضع حداً للحجم في الكود.
+
+صور المستندات تحمل بيانات شخصية: أسماء وعناوين وأرقام حسابات. أرسل ما تحتاجه المهمة فقط، ولا تحفظ الصورة في السجلات. والحقول المستخرجة من صورة مخرجات نموذج مثل غيرها، بل أضعف: دليل OpenAI يذكر أن قراءة النص الصغير والمدوّر والمكتوب بحروف غير لاتينية قد تكون أقل دقة. تحقق من كل حقل في الكود قبل أن يصل إلى نظام الحسابات.
+
+=== use
+الموردون يرسلون فواتير مصورة بالهاتف، وموظف يدخل رقمها وإجماليها يدوياً. النموذج يستطيع قراءتها، لكن أول تجربة أرسلت صوراً بدقة كاملة فارتفعت التكلفة وزمن الرد، وأدخلت إجمالياً بفاصلة آلاف `1,150.00` كسر الاستيراد في النظام المحاسبي. الحل حد للحجم قبل الإرسال وتحقق من شكل كل حقل بعد الرد.
+
+=== code
+import base64
+import json
+import os
+import re
+import struct
+import sys
+import urllib.error
+import urllib.request
+import zlib
+
+MAX_IMAGE_BYTES = 200_000  # example limit; resize before sending anything larger
+RECORDED = {"choices": [{"message": {"role": "assistant", "content": '{"invoice_id": "INV-2041", "total": "1150.00"}'}, "finish_reason": "stop"}]}
+
+
+def png_bytes(width: int, height: int) -> bytes:
+    """A valid grayscale PNG: white page with a dark band, built without image libraries."""
+    rows = b"".join(b"\x00" + bytes(40 if 10 <= y < 14 else 255 for _ in range(width)) for y in range(height))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+def build_request(image: bytes) -> dict:
+    if len(image) > MAX_IMAGE_BYTES:
+        raise ValueError(f"image is {len(image)} bytes, resize it below {MAX_IMAGE_BYTES}")
+    data_url = "data:image/png;base64," + base64.b64encode(image).decode("ascii")
+    content = [
+        {"type": "text", "text": 'Read the invoice. Reply with JSON: {"invoice_id": "...", "total": "..."}.'},
+        {"type": "image_url", "image_url": {"url": data_url}},
+    ]
+    return {"model": os.environ.get("LLM_MODEL", "demo-model"), "messages": [{"role": "user", "content": content}]}
+
+
+def parse_fields(response: dict) -> dict:
+    fields = json.loads(response["choices"][0]["message"]["content"])
+    if not re.fullmatch(r"INV-\d+", str(fields.get("invoice_id"))):
+        raise ValueError(f"bad invoice_id: {fields.get('invoice_id')!r}")
+    if not re.fullmatch(r"\d+\.\d{2}", str(fields.get("total"))):
+        raise ValueError(f"bad total: {fields.get('total')!r}")
+    return fields
+
+
+def send(body: dict) -> dict:
+    url = os.environ["LLM_BASE_URL"].rstrip("/") + "/chat/completions"
+    headers = {"Authorization": "Bearer " + os.environ["LLM_API_KEY"], "Content-Type": "application/json"}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode(), headers), timeout=60) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        sys.exit(f"HTTP {error.code}: {error.read().decode('utf-8')[:200].strip()}")
+    except (urllib.error.URLError, TimeoutError) as error:
+        sys.exit(f"request failed: {error}")
+
+
+if __name__ == "__main__":
+    image = png_bytes(120, 40)
+    body = build_request(image)
+    payload = json.dumps(body).encode("utf-8")
+    url = body["messages"][0]["content"][1]["image_url"]["url"]
+    print("png bytes:", len(image))
+    print("base64 chars:", len(url.split(",", 1)[1]), f"(x{len(url.split(',', 1)[1]) / len(image):.2f})")
+    print("parts:", [part["type"] for part in body["messages"][0]["content"]])
+    print("payload bytes:", len(payload))
+    response = send(body) if "--live" in sys.argv else RECORDED
+    try:
+        print("fields:", parse_fields(response))
+    except ValueError as error:  # json.JSONDecodeError is a ValueError too
+        sys.exit(f"rejected: {error}")
+
+=== output
+png bytes: 112
+base64 chars: 152 (x1.36)
+parts: ['text', 'image_url']
+payload bytes: 402
+fields: {'invoice_id': 'INV-2041', 'total': '1150.00'}
+
+=== walkthrough
+- `png_bytes` تبني صورة PNG صالحة في الذاكرة بالمكتبة القياسية: توقيع الملف ثم ثلاث قطع `IHDR` و`IDAT` و`IEND`، ولكل قطعة طولها و`crc32`. هكذا يعمل المثال دون ملف صورة ودون مكتبة صور.
+- `build_request` ترفض الصورة الأكبر من `MAX_IMAGE_BYTES` قبل أي ترميز، ثم تبني data URL وتضع جزأين في رسالة المستخدم: نص التعليمات ثم الصورة.
+- سطر `base64 chars` يُظهر النمو: 112 بايتاً صارت 152 حرفاً. سطر `payload bytes` هو حجم جسم الطلب الحقيقي الذي يُرسل.
+- `parse_fields` تحلل JSON وتتحقق من شكل رقم الفاتورة والإجمالي بتعبيرين منتظمين. أي حقل بشكل آخر يوقف المسار برسالة واضحة.
+- في الوضع الحي يرسل المثال الطلب نفسه. النموذج الذي لا يدعم الصور يعيد خطأ HTTP، والدالة `send` تطبعه في سطر واحد.
+
+=== practice
+صغّر الصورة واقتصها قبل الإرسال، وضع حداً للحجم يرفض ما يتجاوزه بخطأ واضح. استعمل رابطاً لملف مخزن عندك بدل base64 عندما تكون الصورة متاحة عبر عنوان آمن، فيصغر الطلب. لا تكتب الصورة ولا data URL في السجلات، وسجّل حجمها ونوعها فقط. تأكد من أن النموذج يدعم الصور قبل الإرسال. وتحقق من كل حقل مستخرج كما تتحقق من أي مخرجات نموذج.
+
+=== mistake
+العَرَض: خطأ 400 فيه عبارة مثل `does not support multimodal` أو رسالة عن نوع المحتوى. السبب نموذج لا يقبل الصور، أو جزء صورة بشكل خاطئ مثل وضع `url` مباشرة في الجزء بدل داخل `image_url`. للتحقق اطبع أنواع الأجزاء كما في سطر `parts`، وراجع قائمة قدرات النموذج. عَرَض آخر: الفاتورة الكبيرة تفشل وحدها، وسببها غالباً حجم الطلب، فاطبع `payload bytes`.
+
+=== comparison
+الأسلوب الهش يقرأ صورة الهاتف كما هي، ويرسلها base64 بأقصى دقة، ويحفظ ما يعيده النموذج مباشرة. التكلفة مرتفعة، والطلبات الكبيرة تفشل، والقيم الخاطئة تصل إلى الحسابات. الأسلوب المعروض يفحص الحجم قبل الترميز، ويرسل جزأين واضحين، ويتحقق من كل حقل قبل استعماله.
+
+=== bridge
+في Laravel تتحقق من الملف المرفوع بقاعدة مثل `'invoice' => 'required|image|max:2048'` قبل معالجته، ثم تقرؤه بـ `$request->file('invoice')->get()` وترمّزه بـ `base64_encode`. الفحص قبل الإرسال هو الفكرة نفسها. الفرق أن قاعدة Laravel تحمي خادمك، أما هنا فالحد يحمي أيضاً فاتورة المزوّد، لأن كل بكسل زائد يتحول إلى رموز مدفوعة.
+
+=== exercise
+احسب طول base64 المتوقع للصورة من حجمها بالقاعدة `4 * ceil(n / 3)`، وقارنه بالرقم المطبوع.
+--- solution
+مع `n = 112` تكون النتيجة `4 * math.ceil(112 / 3) = 152`، وهي القيمة المطبوعة في `base64 chars`. النسبة `x1.36` أعلى قليلاً من الثلث بسبب الحشو في آخر الترميز، وتقترب من 1.33 كلما كبرت الصورة.
+
+=== exercise
+اكتب كتلة الصورة نفسها بشكل Anthropic Messages API من البايتات `image`.
+--- solution
+`{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.standard_b64encode(image).decode("ascii")}}`. الحقل `data` يحمل base64 وحده دون البادئة `data:image/png;base64,`، ونوع الصورة في `media_type`. طول `data` هنا 152 حرفاً أيضاً.
+
+=== exercise
+عدّل `RECORDED` ليعيد الإجمالي `1,150.00` وشغّل المثال. ماذا يحدث؟
+--- solution
+ينتهي المثال بالرسالة `rejected: bad total: '1,150.00'`. التعبير `\d+\.\d{2}` لا يقبل فاصلة الآلاف، فيتوقف الحقل قبل أن يصل إلى الاستيراد. القرار هنا: هل تحوّل الشكل في الكود أم ترسله إلى مراجعة بشرية، لا أن تمرره كما هو.
+
+=== quiz
+q: كيف ترسل صورة مع نص في رسالة واحدة في Chat Completions؟
+correct: `content` قائمة فيها جزء `text` وجزء `image_url`
+wrong: رسالة `user` للنص ورسالة `system` فيها base64
+wrong: حقل `image` في أعلى جسم الطلب بجانب `messages`
+why: الصورة جزء من محتوى رسالة المستخدم بنوع `image_url`. لا يوجد حقل صورة في أعلى الطلب، ورسالة `system` لتعليمات المطوّر.
+
+=== quiz
+q: صورة حجمها 3 ميغابايت ستُرسل base64. كم يصبح حجمها في الطلب تقريباً؟
+correct: نحو 4 ميغابايت
+wrong: 3 ميغابايت بالضبط
+wrong: نحو 1.5 ميغابايت لأن base64 يضغط البيانات
+why: base64 يحول كل 3 بايتات إلى 4 حروف فيزيد الحجم بالثلث تقريباً. هو ترميز نصي لا ضغط.
+
+=== quiz
+q: النموذج أعاد رقم الفاتورة والإجمالي من الصورة بشكل JSON صحيح. هل تحفظهما مباشرة؟
+correct: لا، تتحقق من شكل كل حقل وقيمته أولاً
+wrong: نعم، لأن قراءة الصورة أدق من قراءة النص
+wrong: نعم، إذا كانت الصورة عالية الدقة
+why: القراءة من صورة قد تخطئ في الأرقام والفواصل والحروف غير اللاتينية. الدقة العالية تقلل الخطأ ولا تلغيه، والتحقق يبقى في الكود.
+
+=== interview
+ما الذي تنتبه له عند إضافة استخراج بيانات من صور المستندات؟
+--- answer
+أتأكد أن النموذج يدعم الصور، وأرسل الصورة جزءاً في رسالة المستخدم بجانب التعليمات. أصغر الصورة وأقتصها لأن الرموز تعتمد على الأبعاد، وأضع حداً للحجم لأن base64 يزيده بالثلث. أعامل الصورة كبيانات شخصية فلا أسجلها ولا أرسل أكثر مما تحتاجه المهمة. وأتحقق من كل حقل مستخرج قبل استعماله، وأحيل ما يفشل إلى مراجعة بشرية.
+
+=== terms
+Data URL | عنوان يحمل الملف نفسه داخله بالشكل `data:<type>;base64,<data>`.
+Base64 | ترميز يحول البايتات إلى حروف نصية، ويزيد الحجم بنحو الثلث.
+Multimodal | نموذج يقبل أكثر من نوع دخل، مثل النص والصور.
+
+=== takeaways
+- الصورة جزء `image_url` في رسالة المستخدم بجانب جزء نصي.
+- base64 يزيد الحجم والصورة تُحاسب رموزاً، فصغّرها وضع حداً قبل الإرسال.
+- الحقول المستخرجة من الصورة مخرجات نموذج، فتحقق منها وعاملها كبيانات شخصية.

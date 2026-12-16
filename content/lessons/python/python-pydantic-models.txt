@@ -1,0 +1,139 @@
+=== meta
+id: python-pydantic-models
+title: Pydantic Models for Untrusted Data
+objective: عرّف نموذج Pydantic كعقد لبيانات لم تكتبها، وافحص أخطاء التحقق، وولّد منه JSON Schema.
+reference: https://docs.pydantic.dev/latest/concepts/models/
+minutes: 30
+
+=== concept
+كل بيان يأتي من خارج برنامجك غير موثوق: حمولة طلب HTTP، ملف رفعه مستخدم، ورد نموذج لغوي. شكله قد يختلف عمّا وعدت به الوثيقة، وقد يحمل حقلاً زائداً أو نوعاً خاطئاً. درس `type-contracts` علّمك التلميحات، لكن Python لا يفحصها وقت التشغيل. نموذج Pydantic يفحصها: تعرّف صنفاً يرث من `BaseModel` بحقول وأنواع وقيود، فيتحول إدخالك إلى كائن صالح أو إلى `ValidationError`، ولا يوجد طريق ثالث.
+
+القيود تُكتب بـ `Field`: `ge` و`le` للحدود العددية، و`min_length` و`max_length` للنصوص. والنوع `Literal` يحصر القيمة في قائمة. عند استقبال نص JSON استعمل `model_validate_json`، فهو يفك الترميز ويتحقق في خطوة واحدة. الخطأ يحمل القائمة `errors()`، وكل عنصر فيها فيه `loc` مسار الحقل و`type` رمز ثابت للخطأ و`msg` رسالة مقروءة. اعتمد في الكود على `type` لا على نص الرسالة.
+
+الوضع الافتراضي lax، أي أن Pydantic يحوّل ما يمكن تحويله بأمان: النص `"0.9"` يصبح الرقم 0.9. الوضع `strict=True` يرفض التحويل ويطلب النوع الدقيق. والإعداد `extra="forbid"` يرفض أي حقل غير معرّف، وإلا تجاهله Pydantic بصمت. وأخيراً `model_json_schema()` تعيد وصف النموذج بصيغة JSON Schema. المزوّدون يقبلون هذا الوصف لتحديد شكل الرد المنظّم ولتعريف الأدوات، فيكون النموذج المصدر الوحيد للحقيقة: ما تتحقق منه هو ما تطلبه.
+
+=== use
+يطلب تطبيق الدعم من نموذج لغوي أن يعيد JSON فيه الفئة ودرجة الثقة وملخصاً. ينجح الطلب بـ HTTP 200 ثم يعيد النموذج `"confidence": "high"`، أو يضيف حقلاً لم تطلبه. إن مرّرت هذا الكائن مباشرة فسينهار الكود الذي يقارن الثقة بالعدد في مكان بعيد عن سبب الخطأ. التحقق عند الحدّ، قبل دخول الكائن إلى منطقك، يحوّل المشكلة إلى رفض واضح يمكن تسجيله أو إعادة المحاولة فيه.
+
+=== code
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+
+class Triage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: Literal["billing", "shipping", "other"]
+    confidence: float = Field(ge=0, le=1)
+    summary: str = Field(min_length=1, max_length=200)
+
+
+class StrictTriage(Triage):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+def check(model_class, raw: str) -> str:
+    try:
+        triage = model_class.model_validate_json(raw)
+    except ValidationError as error:
+        problems = [".".join(map(str, e["loc"])) + "=" + e["type"] for e in error.errors()]
+        return "invalid: " + ", ".join(problems)
+    return "ok: %s %s" % (triage.category, triage.confidence)
+
+
+SAMPLES = [
+    '{"category": "billing", "confidence": 0.9, "summary": "Refund request"}',
+    '{"category": "billing", "confidence": "high", "summary": "Refund request"}',
+    '{"category": "shipping", "confidence": 0.8, "summary": "Late parcel", "note": "hi"}',
+]
+
+if __name__ == "__main__":
+    for raw in SAMPLES:
+        print(check(Triage, raw))
+    quoted = '{"category": "other", "confidence": "0.5", "summary": "Thanks"}'
+    print("lax:", check(Triage, quoted))
+    print("strict:", check(StrictTriage, quoted))
+    schema = Triage.model_json_schema()
+    print(sorted(schema["properties"]), schema["required"], schema["additionalProperties"])
+
+=== output
+ok: billing 0.9
+invalid: confidence=float_parsing
+invalid: note=extra_forbidden
+lax: ok: other 0.5
+strict: invalid: confidence=float_type
+['category', 'confidence', 'summary'] ['category', 'confidence', 'summary'] False
+
+=== walkthrough
+- `Triage` هو العقد. `category` محصورة بثلاث قيم، و`confidence` عدد بين 0 و1، و`summary` نص بطول بين 1 و200. كل حقل بلا قيمة افتراضية إلزامي.
+- `extra="forbid"` تجعل الحقل الزائد خطأ. العينة الثالثة تحمل `note` فترفضها بالرمز `extra_forbidden`.
+- `check` تعمل كحدّ بين العالم الخارجي ومنطقك: تستدعي `model_validate_json` وتحوّل `ValidationError` إلى سطر قصير من `loc` و`type`. العينة الثانية تفشل بالرمز `float_parsing` لأن `"high"` لا يتحول إلى عدد.
+- العينة المقتبسة `"0.5"` تنجح في النموذج العادي لأن الوضع lax يحوّل النص إلى عدد، وتفشل في `StrictTriage` بالرمز `float_type`. اختر strict عندما يكون النوع الدقيق جزءاً من العقد.
+- السطر الأخير يقرأ الوصف المولّد: أسماء الحقول، والحقول الإلزامية، و`additionalProperties` بقيمة `False`. هذا الوصف نفسه يمكن إرساله إلى مزوّد ليطلب رداً بهذا الشكل.
+
+=== practice
+عرّف نموذجاً لكل حدّ تستقبل منه بيانات خارجية، ومرّر كل إدخال خارجي عبره قبل أن يبلغ بقية الكود. استعمل `Literal` أو `Enum` لما له قائمة مغلقة، ولا تقبل `str` حرة. ضع `extra="forbid"` على نماذج الردود المنظّمة حتى يظهر أي انحراف فوراً. اختر strict عندما تكون الدقة مطلوبة، واترك lax لواجهات تقبل `"5"` عمداً. اعتمد على `type` في معالجة الخطأ، وسجّل `loc` مع الإدخال الخام عند الرفض. لا تكتب مخطط JSON يدوياً بجانب النموذج، بل ولّده بـ `model_json_schema()`.
+
+=== mistake
+يمر رد يبدو خاطئاً دون خطأ. السبب غالباً أن الوضع lax حوّله بصمت: `"0.5"` صار 0.5، أو حقل زائد تُجوهل لأن `extra` لم تُضبط. اطبع `model_dump()` وقارنه بالنص الخام لترى ما تغيّر. خطأ آخر: التقاط `Exception` حول `model_validate_json`، فيُخفى الفرق بين رد غير صالح وعطل في الكود. التقط `ValidationError` وحده.
+
+=== comparison
+الأسلوب الهش يفك JSON إلى قاموس ثم يقرأ `data["confidence"]` ويفترض أنه عدد. الأسلوب المعروض يمرر النص إلى نموذج فيعيد كائناً مضموناً أو خطأً بمسار ورمز، ويولّد منه الوصف الذي يُرسل للمزوّد.
+
+=== bridge
+أقرب مقابل في Laravel هو `FormRequest` الذي تعرّف قواعده في الدالة `rules()`. الفرق المهم أن قواعد Laravel تتحقق من مصفوفة وتبقى البيانات مصفوفة، أما نموذج Pydantic فيعيد كائناً له أنواع، وهو في هذا أقرب إلى كائن DTO، فيجمع التحقق وشكل البيانات في صنف واحد. ولكل منهما قواعده في قبول القيم المحوّلة مثل `"0.9"`، فاقرأ ما يقبله كل منهما ولا تفترض تطابقه. وPydantic يولّد JSON Schema من النموذج، وقواعد `FormRequest` نفسها لا تُنتج مخططاً.
+
+=== exercise
+اطلب `check(Triage, ...)` على `{"category": "refunds", "confidence": 0.9, "summary": "x"}`. ما الرمز الذي يظهر؟
+--- solution
+شغّل الاستدعاء بهذه العينة. يطبع `invalid: category=literal_error` لأن `refunds` خارج القائمة `Literal`.
+
+=== exercise
+مرّر نصاً مقطوعاً مثل `'{"category": '` وجرّب أيضاً `{"category": "other", "confidence": 1.5, "summary": ""}`. صف الخرجين.
+--- solution
+النص المقطوع يعطي `invalid: =json_invalid` ومسار الحقل فارغ لأن الخطأ في الترميز لا في حقل. العينة الثانية تعطي خطأين معاً: `invalid: confidence=less_than_equal, summary=string_too_short`، فـ Pydantic يجمع كل الأخطاء ولا يتوقف عند أولها.
+
+=== exercise
+عرّف صنفاً يرث من `Triage` ويعيد تعريف `summary` بـ `Field(min_length=1, max_length=200, description="One sentence")`. اقرأ مخططه وابحث عن الوصف.
+--- solution
+عرّف `class T2(Triage): summary: str = Field(min_length=1, max_length=200, description="One sentence")` ثم اقرأ `T2.model_json_schema()["properties"]["summary"]`. تظهر فيه `'description': 'One sentence'` مع `maxLength` و`minLength`. الوصف يصل إلى النموذج اللغوي حين يُرسل المخطط، فيفهم الحقل.
+
+=== quiz
+q: ما الفرق بين الوضع lax والوضع strict في Pydantic؟
+correct: lax يحوّل ما يمكن تحويله بأمان مثل "0.5" إلى 0.5، وstrict يرفضه
+wrong: lax يتجاهل القيود، وstrict يطبقها
+wrong: lax للإدخال من JSON، وstrict للإدخال من قواميس Python
+why: القيود تُطبق في الوضعين. الاختلاف في قبول تحويل الأنواع. وكلا الوضعين يصلحان لـ JSON أو للقواميس.
+
+=== quiz
+q: لماذا تضع `extra="forbid"` على نموذج رد منظّم من نموذج لغوي؟
+correct: ليظهر أي حقل لم تطلبه فوراً بدل أن يُتجاهل بصمت
+wrong: لتسريع التحقق
+wrong: لأن Pydantic يرفض الحقول الزائدة افتراضياً وعليك إيقاف ذلك
+why: الافتراضي هو تجاهل الحقل الزائد بلا خطأ، فقد لا تلاحظ أن النموذج غيّر شكل رده. الرفض الصريح يكشف ذلك مبكراً.
+
+=== quiz
+q: لماذا يفيد `model_json_schema()` عند بناء ميزة بنموذج لغوي؟
+correct: يولّد من النموذج نفسه الوصف الذي يُرسل للمزوّد، فيتطابق المطلوب مع المفحوص
+wrong: يتحقق من رد المزوّد بدل `model_validate_json`
+wrong: يضمن أن النموذج اللغوي لن يخطئ في الشكل
+why: المخطط وصف يُرسل ولا يتحقق من شيء. التحقق يبقى عند استلام الرد، ولا ضمان أن النموذج يلتزم حرفياً بالوصف.
+
+=== interview
+لماذا تستعمل Pydantic لرد نموذج لغوي بدل `json.loads` وقاموس؟
+--- answer
+`json.loads` يتحقق من صحة الترميز فقط، لا من الأنواع ولا القيود ولا الحقول الزائدة. نموذج Pydantic يفرض العقد عند الحدّ ويعيد كائناً مضمون الشكل أو خطأً بمسار ورمز يمكن تسجيله وإعادة المحاولة بسببه. ويولّد المخطط الذي أرسله للمزوّد من النموذج نفسه، فلا ينفصل المطلوب عن المفحوص.
+
+=== terms
+Validation | فحص بيانات واردة مقابل نوع وقيود قبل استعمالها.
+Coercion | تحويل قيمة إلى النوع المطلوب تلقائياً، مثل النص "0.5" إلى عدد، ويحدث في الوضع lax.
+JSON Schema | وصف قياسي بصيغة JSON لشكل بيانات: حقولها وأنواعها وقيودها.
+
+=== takeaways
+- مرّر كل بيان خارجي عبر نموذج قبل أن يدخل منطقك، فيعود كائناً صالحاً أو `ValidationError`.
+- اعتمد على `type` في `errors()`، واختر `strict` و`extra="forbid"` حين يكون العقد صارماً.
+- ولّد المخطط من النموذج بـ `model_json_schema()` ولا تكتبه يدوياً.
+
+=== file requirements.txt
+pydantic==2.13.5

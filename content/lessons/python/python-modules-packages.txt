@@ -1,0 +1,129 @@
+=== meta
+id: python-modules-packages
+title: Modules, Packages & Supported Entry Points
+objective: قسّم أداة فاتورة إلى حزمة واستورد منطقها دون تشغيل سطر الأوامر.
+reference: https://docs.python.org/3/tutorial/modules.html
+minutes: 25
+
+=== concept
+الوحدة module ملف Python واحد يمكن استيراده بـ `import`. الحزمة package مجلد وحدات تُستورد بمسار منقّط مثل `invoice_tools.totals`. يعلّم الملف `__init__.py` المجلد بأنه حزمة، ويُنفَّذ عند استيرادها. وعند تشغيل `python -m invoice_tools` ينفّذ Python الملف `__main__.py` داخل الحزمة، فيصبح هذا الملف نقطة الدخول entry point لسطر الأوامر.
+
+الفصل بين الحساب ونقطة الدخول مهم في أنظمة الذكاء الاصطناعي لأن المنطق الواحد يُستدعى من أكثر من جهة: أداة سطر أوامر، وواجهة HTTP، واختبارات، ومهمة تقييم. إذا قرأ ملف الحساب معاملات الطرفية عند الاستيراد فسيتعطل كل من يستورده. لذلك يبقى الحساب في `totals.py` دالة نقية لا تعرف الطرفية، ويتولى `__main__.py` قراءة المعاملات وطباعة النتيجة.
+
+المثال يستورد `total_cents` مباشرة ويختبرها دون أي طرفية. ثم يشغّل الحزمة نفسها بـ `subprocess` وبالمفسر الحالي `sys.executable`، ويقارن ما يطبعه الأمر `python -m invoice_tools 125 375` بالنتيجة المتوقعة `500`.
+
+=== use
+خدمة فواتير تحسب المجموع داخل ملف أمر واحد يقرأ `argparse` في أعلاه. حين يستورد الاختبار هذا الملف تنفَّذ قراءة معاملات الطرفية فوراً، فيفشل الاختبار برسالة استخدام لا علاقة لها بالحساب. عندما تنتقل الدالة إلى وحدة مستقلة، يستوردها الاختبار وواجهة HTTP التي تُضاف لاحقاً دون أن يتأثر أحد بسطر الأوامر.
+
+=== code
+from pathlib import Path
+import subprocess
+import sys
+
+from invoice_tools.totals import total_cents
+
+if __name__ == "__main__":
+    assert total_cents([50, 20]) == 70
+    output = subprocess.check_output(
+        [sys.executable, "-m", "invoice_tools", "125", "375"],
+        cwd=Path(__file__).parent, text=True,
+    )
+    assert output.strip() == "500"
+    print(output.strip())
+
+=== output
+500
+
+=== walkthrough
+- `invoice_tools/totals.py` فيه `total_cents` فقط. لا يقرأ ملفات ولا طرفية، فيمكن اختباره بسطر واحد.
+- `invoice_tools/__init__.py` يعلن المجلد حزمة. محتواه هنا وصف قصير فقط.
+- `invoice_tools/__main__.py` يقرأ المبالغ بـ `ArgumentParser` ويستدعي `total_cents`. الاستيراد `from .totals import ...` نسبي، فيعمل لأن الملف يُشغَّل وهو جزء من الحزمة.
+- الشرط `if __name__ == "__main__": main()` يمنع تنفيذ `main` إن استُورد الملف من مكان آخر.
+- في `example.py` يثبت `assert total_cents([50, 20]) == 70` أن الاستيراد وحده لا يطبع شيئاً.
+- `subprocess.check_output([sys.executable, "-m", "invoice_tools", "125", "375"], cwd=...)` يشغّل الحزمة كما يشغّلها مستخدم، بالمفسر نفسه ومن المجلد الذي يحتوي `invoice_tools`.
+
+=== practice
+ضع الحساب في وحدة لا تعرف الطرفية، وضع قراءة المعاملات والطباعة في `__main__.py` فقط. شغّل الحزمة بـ `sys.executable -m` في الاختبارات حتى يُستعمل المفسر نفسه. شغّل `python3 -m invoice_tools 125 375` من المجلد الذي يحتوي `invoice_tools`، وقارن النتيجة باستيراد `invoice_tools.totals`. هذا المثال لا يحتاج إلى تثبيت الحزمة.
+
+=== mistake
+العَرَض: `ModuleNotFoundError: No module named 'invoice_tools'` عند تشغيل الحزمة. السبب الشائع أن مجلد العمل ليس المجلد الذي يحتوي الحزمة، فلا يجدها Python في مسار البحث. شغّل `pwd` وتأكد أن `ls` يُظهر `invoice_tools`، ثم أعد التشغيل من هناك. ولا تحل المشكلة بتعديل `sys.path` داخل الكود.
+
+=== comparison
+الأسلوب الهش يضع الحساب وقراءة المعاملات في ملف واحد، فيشغّل الاستيراد الطرفية ولا يُختبر الحساب منفرداً. الأسلوب المعروض يفصل وحدة الحساب عن نقطة الدخول، ويختبر نقطة الدخول بتشغيلها فعلاً في عملية فرعية، فيُكشف خطأ توزيع الملفات قبل أن يصل إلى المستخدم.
+
+=== bridge
+المقابل في PHP هو مساحات الأسماء namespaces مع التحميل التلقائي autoloading عبر Composer، ومعها ملف أمر مثل نقطة دخول artisan في Laravel يستدعي الأصناف نفسها. التشابه أن المنطق يعيش في صنف يستعمله أكثر من مدخل. الفرق المهم أن Python لا تحتاج إعداد تحميل تلقائي: ما يوجد في مسار البحث يُستورد حسب مساره، ومن هنا خطأ `ModuleNotFoundError` حين يكون مجلد العمل خطأً.
+
+=== exercise
+استورد `total_cents` من مفسر Python تفاعلي أو من سطر `python3 -c`، وتأكد أن الاستيراد لا يطبع شيئاً.
+--- solution
+من المجلد الذي يحتوي `invoice_tools` اكتب `python3 -c "from invoice_tools.totals import total_cents; print(total_cents([50, 20]))"`. الخرج `70` فقط، فالاستيراد لم يشغّل قراءة المعاملات.
+
+=== exercise
+شغّل `python3 -m invoice_tools 50 20` وقارن النتيجة باستدعاء الدالة.
+--- solution
+الأمر يطبع `70`، وهو يساوي `total_cents([50, 20])`. الحزمة تنفّذ `__main__.py` الذي يستدعي الدالة نفسها.
+
+=== exercise
+مرّر المعامل `x` من سطر الأوامر وافحص رمز الخروج. ثم أثبت أن الاستيراد لا يتأثر بمعاملات الطرفية.
+--- solution
+شغّل `subprocess.run([sys.executable, "-m", "invoice_tools", "x"], capture_output=True, text=True)`. قيمة `returncode` تكون `2`، وتصف `stderr` أن `x` ليس عدداً صحيحاً، لأن `type=int` في `argparse` يرفضه. وبعدها `from invoice_tools.totals import total_cents` تنجح كما هي، فالطرفية لا تُقرأ إلا داخل `main`.
+
+=== quiz
+q: أي ملف ينفّذه Python عند الأمر `python -m invoice_tools`؟
+correct: `__main__.py` داخل الحزمة
+wrong: `totals.py` لأن فيه الدالة الوحيدة
+wrong: كل ملفات المجلد بالترتيب الأبجدي
+why: `-m` مع اسم حزمة يشغّل ملف `__main__.py`. `totals.py` يُحمَّل فقط لأن ذلك الملف يستورده.
+
+=== quiz
+q: لماذا يفشل اختبار يستورد ملف أمر فيه `parse_args()` على مستوى الوحدة؟
+correct: الاستيراد ينفّذ سطر قراءة المعاملات، وهي ليست معاملات الاختبار
+wrong: لأن `argparse` لا يعمل داخل الاختبارات
+wrong: لأن الوحدات لا تستورد ملفات تحتوي `import`
+why: أي سطر على مستوى الوحدة يُنفَّذ عند أول استيراد. وضعه داخل `main` يؤجله إلى أن يستدعيه أحد.
+
+=== quiz
+q: ظهر `ModuleNotFoundError` عند تشغيل `python3 -m invoice_tools` من مجلد داخل `invoice_tools`. ما أول إصلاح؟
+correct: التشغيل من المجلد الذي يحتوي `invoice_tools`
+wrong: نسخ `totals.py` إلى مجلد العمل
+wrong: إضافة `import sys` في `__main__.py`
+why: Python يبحث عن الحزمة انطلاقاً من مجلد العمل ومسار البحث. نسخ الملفات يخفي المشكلة ويكرر الكود.
+
+=== interview
+لماذا تفصل منطق الحساب عن ملف نقطة الدخول؟
+--- answer
+المنطق الواحد يُستدعى من أدوات وخدمات واختبارات، ولا يصح أن تقرأ كل منها معاملات طرفية لا تخصها. أضع الحساب في وحدة نقية، وأجعل `__main__.py` يقرأ المعاملات ويطبع فقط. بهذا أختبر الحساب باستيراد مباشر، وأختبر نقطة الدخول بتشغيل `python -m` فعلاً في عملية فرعية.
+
+=== terms
+Module | ملف Python واحد يمكن استيراده بـ `import`.
+Package | مجلد وحدات يُستورد بمسار منقّط، ويعلّمه ملف `__init__.py`.
+Entry point | الملف الذي يبدأ منه التنفيذ عند تشغيل الأداة، وهو هنا `__main__.py`.
+
+=== takeaways
+- الحساب في وحدة مستقلة، وقراءة الطرفية في `__main__.py` فقط.
+- `python -m package` ينفّذ `__main__.py`، ويجب أن يُشغَّل من المجلد الذي يحتوي الحزمة.
+- اختبر نقطة الدخول بتشغيلها بـ `sys.executable` في عملية فرعية، لا بالاستيراد وحده.
+
+=== file invoice_tools/__init__.py
+"""Invoice calculation package used by the modules lesson."""
+
+=== file invoice_tools/__main__.py
+from argparse import ArgumentParser
+
+from .totals import total_cents
+
+
+def main():
+    parser = ArgumentParser()
+    parser.add_argument("amounts", nargs="+", type=int)
+    args = parser.parse_args()
+    print(total_cents(args.amounts))
+
+
+if __name__ == "__main__":
+    main()
+
+=== file invoice_tools/totals.py
+def total_cents(amounts: list[int]) -> int:
+    return sum(amounts)

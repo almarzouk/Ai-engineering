@@ -1,0 +1,48 @@
+=== meta
+id: telemetry
+title: Privacy-Aware Telemetry
+objective: سجّل زمن الخدمة وحالتها بقائمة حقول تشغيل صريحة.
+reference: https://docs.python.org/3/library/time.html#time.perf_counter
+
+=== concept
+Telemetry بيانات تشغيلية تُستخدم لفهم أداء خدمة ومكان العطل. يكفي أحياناً تسجيل زمن الخطوة ورمز النتيجة ومعرف الطلب للتشخيص، مع استبعاد نص المستخدم والمخرجات من الحدث.
+
+=== use
+في خدمة بحث داخلية، سجّل قياس زمن الاسترجاع كي تميز بطء المحرك عن بطء التوليد. قد تحتوي الاستعلامات على أرقام عقود أو أسماء، لذلك يفيد تصميم مخطط الحدث على أساس الحقول المسموحة.
+
+=== code
+from time import perf_counter
+
+def observation(start: float, success: bool) -> dict:
+    return {
+        "operation": "retrieval",
+        "duration_ms": round((perf_counter() - start) * 1000),
+        "status": "ok" if success else "failed",
+    }
+
+event = observation(perf_counter(), True)
+assert event["duration_ms"] >= 0
+print(event["operation"])
+
+=== output
+retrieval
+
+=== practice
+تستعمل الدالة perf_counter لقياس مدة من ساعة رتيبة. اجمع القيم في نظام المراقبة على أساس اسم العملية وحالتها، واستخدم معرف الطلب للربط بين أحداث طلب واحد.
+
+=== exercise
+جرّب success=False وتحقق من status.
+
+=== exercise
+أكد أن الحدث يحوي ثلاثة حقول فقط.
+
+=== exercise
+أضف معرف طلب واختبر غياب أي مدخل حر من نموذج الحدث.
+
+=== interview
+كيف تقيس زمن API دون حفظ بيانات المستخدم؟
+--- answer
+قس الزمن المنقضي وسجّل العملية والحالة ومعرف الطلب وفق مخطط حقول محدود.
+
+=== hint
+حدد expected_keys كـ set وقارنه بـ set(event). مرر معرفاً داخلياً وامتنع عن إضافة حمولة الطلب إلى الدالة.

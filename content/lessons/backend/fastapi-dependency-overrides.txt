@@ -1,0 +1,119 @@
+=== meta
+id: fastapi-dependency-overrides
+title: FastAPI Dependencies & Request-Level Substitution
+objective: استبدل مصدر البيانات في اختبار HTTP دون تغيير شيفرة المسار.
+reference: https://fastapi.tiangolo.com/advanced/testing-dependencies/
+minutes: 20
+
+=== concept
+مسار الويب يحتاج أشياء من خارجه: اتصال بقاعدة بيانات، أو مستودع، أو عميل نموذج لغوي. إذا أنشأها المسار بنفسه فلا يمكن اختباره دون القاعدة والشبكة. حقن الاعتماد dependency injection يعكس الأمر: المسار يعلن ما يحتاجه، والإطار يجلبه ويسلمه جاهزاً.
+
+في FastAPI تعلن ذلك بـ `Depends(document_title)`. الدالة `document_title` هي اعتماد dependency: يستدعيها FastAPI عند كل طلب ويمرر نتيجتها إلى المسار. وفي الاختبار يتيح `app.dependency_overrides` استبدال الاعتماد ببديل، والمفتاح هو كائن الدالة الأصلية نفسه لا اسمها النصي. الاستبدال يخص التطبيق كله حتى تزيله، فتنظيفه جزء من الاختبار.
+
+هذا يحقق ما يحتاجه كل نظام فيه نماذج لغوية: يختبر الفريق شكل رد HTTP دون استدعاء مزوّد مكلف وبطيء وغير حتمي. المثال يستبدل `document_title` بدالة ترجع `"synthetic"`، ثم يزيلها ليعود الأصل.
+
+=== use
+يعرض تطبيق فهرساً للمستندات، ويريد الفريق التأكد من شكل الرد دون تجهيز قاعدة حقيقية لكل اختبار HTTP. يحقن اختبار المسار قائمة قصيرة، وتبقى اختبارات المستودع منفصلة للتحقق من الاستعلام والتخزين. وإن بقي الاستبدال مفعّلاً بعد الاختبار فسيرى اختبار آخر بيانات مزيفة ويفشل أو ينجح لسبب خاطئ.
+
+=== code
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
+
+app = FastAPI()
+
+def document_title() -> str:
+    return "original"
+
+@app.get("/document")
+def document(title: str = Depends(document_title)) -> dict:
+    return {"title": title}
+
+if __name__ == "__main__":
+    app.dependency_overrides[document_title] = lambda: "synthetic"
+    try:
+        with TestClient(app) as client:
+            replaced = client.get("/document").json()["title"]
+    finally:
+        app.dependency_overrides.pop(document_title)
+    with TestClient(app) as client:
+        original = client.get("/document").json()["title"]
+    print(replaced, original)
+
+=== output
+synthetic original
+
+=== walkthrough
+- `document_title()` هي الاعتماد: دالة بسيطة ترجع `"original"`، تقوم هنا مقام مستودع حقيقي.
+- `Depends(document_title)` في توقيع `document` تطلب من FastAPI استدعاء الدالة وتمرير نتيجتها إلى `title`. المسار لا يعرف من أين جاءت.
+- `app.dependency_overrides[document_title] = lambda: "synthetic"` تسجل البديل بالدالة الأصلية مفتاحاً. أي طلب بعد هذا يستعمل البديل.
+- `TestClient(app)` يرسل الطلب إلى التطبيق مباشرة، فيصل `replaced` بقيمة `synthetic`.
+- `finally: app.dependency_overrides.pop(document_title)` تزيل البديل حتى لو فشل الاختبار، فلا يتسرب إلى اختبار آخر.
+- الطلب الثاني بعد الإزالة يرجع `original`، وهذا يثبت أن الاستبدال مؤقت وأن المسار لم يتغير.
+
+=== practice
+سجّل البديل في بداية الاختبار وأزله في `finally`، أو في fixture تنظف بعد كل اختبار. اجعل المفتاح كائن الدالة نفسه. لا تستعمل البديل لإثبات سلوك المصدر الحقيقي، وأضف له اختباراً مستقلاً. اختبر الطلب مرتين، مع البديل وبعد إزالته، لتثبت العزل. وإذا لزم أن تثبت معالجة الفشل فاجعل البديل يرمي خطأ.
+
+=== mistake
+العَرَض الأول: يعيد الاختبار `original` مع أنك سجلت بديلاً. السبب أن المفتاح ليس الكائن الذي مرّرته إلى `Depends`، كأن تكتب `app.dependency_overrides["document_title"]`، فيمر الطلب إلى الاعتماد الأصلي دون خطأ. العَرَض الثاني: اختبار لا علاقة له يرى `synthetic`، لأن اختباراً سابقاً لم يزل البديل. اطبع `app.dependency_overrides` في بداية الاختبار الفاشل لترى ما بقي فيه.
+
+=== comparison
+الأسلوب الهش يقرأ متغيراً عاماً لمصدر البيانات ويعدّله كل اختبار، فتتأثر الاختبارات ببعضها وبترتيب تشغيلها. الأسلوب المعروض يعلن المسار اعتماده، ويبدّله الاختبار عند حدود التطبيق، ثم يزيله. المسار نفسه لا يتغير بين التشغيل والاختبار.
+
+=== bridge
+المقابل في Laravel هو حاوية الخدمات service container: تكتب نوع الاعتماد في المسار أو في المنشئ فتحقنه الحاوية. وفي الاختبار تستبدل الخدمة بـ `$this->instance(Service::class, $mock)`، وهو ما يوصي به توثيق Laravel لكائن يُحقن عبر الحاوية. الفكرة واحدة: الكود المختبَر لا يتغير ويتبدل ما يُحقن فيه. الفرق في المفتاح وفي الموضع. Laravel يربط بالصنف أو الواجهة، أما FastAPI فمفتاحه كائن دالة الاعتماد نفسه، ويُسجَّل البديل على كائن `app` ويبقى حتى تزيله. وبهذا يمكنك في FastAPI أن تبدّل اعتماداً واحداً لمسار دون أن تعرّف واجهة.
+
+=== exercise
+شغّل المثال وأكّد أنه يطبع `synthetic original`. أي سطر يجعل الطلب الأول يرجع `synthetic`؟
+--- solution
+المثال يطبع `synthetic original`. السطر الحاسم هو `app.dependency_overrides[document_title] = lambda: "synthetic"`، لأن FastAPI يبحث عن كائن `document_title` في القاموس قبل أن يستدعي الأصل.
+
+=== exercise
+غيّر القيمة المرجعة من البديل إلى `"fixture-title"`. ماذا يصل إلى الحمولة؟ وماذا يحدث لو كتبت المفتاح `"document_title"` نصاً؟
+--- solution
+استعمل `lambda: "fixture-title"` فيعيد `client.get("/document").json()` القيمة `{"title": "fixture-title"}` أثناء وجود البديل. ومع المفتاح النصي `"document_title"` يعيد الطلب `{"title": "original"}` بلا خطأ، لأن المفتاح لا يطابق كائن الدالة.
+
+=== exercise
+ارمِ `RuntimeError("boom")` داخل كتلة `with TestClient(app)` وأبقِ `finally` تزيل البديل. كيف تثبت أن التنظيف حدث؟
+--- solution
+لفّ الكتلة كلها بـ `try/except RuntimeError` خارجياً. بعد الالتقاط اطبع `document_title in app.dependency_overrides`، فتحصل على `False`. ولو حذفت `finally` لبقي البديل وأعاد الطلب التالي `{"title": "leak"}`، وهذا ما يسبب تأثر الاختبارات ببعضها.
+
+=== quiz
+q: سجّل فريق `app.dependency_overrides["document_title"] = lambda: "x"` وظل الرد `original`. ما السبب؟
+correct: المفتاح نص، والإطار يبحث عن كائن الدالة نفسه الذي مُرّر إلى `Depends`
+wrong: الاستبدال يعمل فقط مع `TestClient` بلا `with`
+wrong: الدالة البديلة يجب أن تكون `async`
+why: لا يرمي FastAPI خطأ هنا، بل يتجاهل المفتاح غير المطابق ويستعمل الأصل، ولذلك يصعب اكتشافه. `TestClient` بـ `with` أو بدونه يقبل الاستبدال، والبديل العادي مسموح.
+
+=== quiz
+q: اختباران يعملان على التطبيق نفسه، وأحدهما يفشل إذا شُغّل بعد الآخر. ما أرجح الأسباب؟
+correct: اختبار سابق لم يزل البديل، فبقيت بياناته المزيفة في `dependency_overrides`
+wrong: `TestClient` يحتفظ بذاكرة مؤقتة بين اختبارين
+wrong: FastAPI يعيد ترتيب المسارات عند كل طلب
+why: القاموس جزء من كائن `app`، فيبقى ما دام التطبيق حياً. وهذا ما يعالجه `finally` أو fixture تنظيف.
+
+=== quiz
+q: ما الذي لا يثبته اختبار يستبدل المستودع ببديل؟
+correct: أن الاستعلامات والتخزين الحقيقيين تعمل
+wrong: أن مسار `GET` موجود
+wrong: أن الرد يحمل حقل `title`
+why: البديل يزيل المستودع الحقيقي من التشغيل، فيبقى المسار وشكل الرد مختبَرين، أما سلوك المستودع فيحتاج اختباراً منفصلاً.
+
+=== interview
+ما الذي يعطيك `dependency_overrides`، وما الذي لا يعطيك؟
+--- answer
+يتيح لي استبدال مصدر البيانات في اختبار HTTP دون تغيير المسار، فأتحقق من شكل الرد ورمز الحالة وتعامل المسار مع القيم. أسجل البديل بكائن الدالة الأصلية مفتاحاً، وأزيله في `finally` حتى لا يتسرب. لكنه لا يثبت أن المصدر الحقيقي يعمل، فأكتب اختباراً منفصلاً للمستودع على قاعدة مؤقتة.
+
+=== terms
+Dependency | دالة يستدعيها FastAPI عند كل طلب ويمرر نتيجتها إلى المسار الذي طلبها بـ `Depends`.
+Dependency injection | أسلوب يعلن فيه الكود ما يحتاجه، ويسلمه إليه إطار خارجي بدل أن ينشئه بنفسه.
+dependency_overrides | قاموس في كائن `app` يربط دالة اعتماد أصلية ببديل، فيستعمل الإطار البديل.
+Test double | كائن بديل يحل محل مكوّن حقيقي في الاختبار.
+
+=== takeaways
+- ابنِ الأشياء الخارجية بـ `Depends` ليمكن استبدالها في الاختبار دون تعديل المسار.
+- مفتاح `dependency_overrides` هو كائن الدالة الأصلية، والمفتاح النصي يُتجاهل بصمت.
+- أزل البديل في `finally`، واختبر المستودع الحقيقي اختباراً مستقلاً.
+
+=== file requirements.txt
+fastapi==0.128.8
+httpx==0.28.1

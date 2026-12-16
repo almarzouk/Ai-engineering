@@ -1,0 +1,120 @@
+=== meta
+id: llm-schema-evidence
+title: Structured Evidence & Business Validation
+objective: عرّف عقد إخراج لقرار تصنيف، واختبر أن مرجع الدليل موجود في سياق الطلب.
+reference: https://developers.openai.com/api/docs/guides/structured-outputs
+minutes: 25
+
+=== concept
+تطلب من النموذج أن يصنّف وثيقة ويذكر معرّف المقتطف الذي بنى عليه قراره. تحدد شكل الرد بمخطط schema، وهو وصف للحقول وأنواعها والقيم المسموحة. توثيق المخرجات المهيكلة يقول إن المخطط يقيّد الرد المكتمل غير المرفوض، وإن تطبيقك يجب أن يتحقق من قواعد العمل التي لا يعبّر عنها المخطط.
+
+هذا الفرق جوهري. رد قد يكون سليم الشكل تماماً ومع ذلك يشير إلى مقتطف لم يُرسل في الطلب أصلاً، أو يدّعي فئة `unknown` مع دليل. الشكل شيء، والصحة بالنسبة لسياق هذا الطلب شيء آخر. لذلك يجري المثال تحققين: الأول بنيوي بمكتبة Pydantic في الوضع الصارم، والثاني قاعدة عمل تقارن المعرّف بمجموعة المعرّفات المتاحة في هذا الطلب.
+
+في المثال `extra="forbid"` يرفض الحقول غير المعلنة، و`strict=True` يرفض التحويل الضمني بين الأنواع، و`Literal` يحصر الفئة في ثلاث قيم. الحقل `evidence_id` مطلوب لكنه يقبل `None`. بعد نجاح التحقق البنيوي تُفحص القاعدة: الفئة `unknown` لا تدّعي دليلاً، وكل فئة أخرى تحمل معرّفاً موجوداً في `available`.
+
+=== use
+يصنّف نظام محاسبة وثيقة واردة على أنها فاتورة، ويحفظ معرّف المقتطف الذي بُني عليه القرار. قبل أن يسجّل المحاسب أثراً مالياً يفتح ذلك المقتطف ويراجعه. إن كان المعرّف غير موجود بين المقتطفات المرسلة، يرفض التطبيق التصنيف ويحوّل الوثيقة إلى مراجعة بشرية، ولا يسجّل شيئاً.
+
+=== code
+from typing import Literal, Optional
+
+from pydantic import BaseModel, ConfigDict
+
+class RoutingDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    category: Literal["invoice", "policy", "unknown"]
+    evidence_id: Optional[str]
+
+def validate_response(raw: str, available: set[str]) -> RoutingDecision:
+    result = RoutingDecision.model_validate_json(raw)
+    if result.category == "unknown":
+        if result.evidence_id is not None:
+            raise ValueError("Unknown classifications may not claim evidence")
+    elif result.evidence_id not in available:
+        raise ValueError("Evidence is not present in the request")
+    return result
+
+if __name__ == "__main__":
+    decision = validate_response('{"category":"invoice","evidence_id":"P-1"}', {"P-1"})
+    assert validate_response('{"category":"unknown","evidence_id":null}', set()).evidence_id is None
+    try:
+        validate_response('{"category":"invoice","evidence_id":"P-3"}', {"P-1"})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Ungrounded evidence accepted")
+    print(decision.category, decision.evidence_id)
+
+=== output
+invoice P-1
+
+=== walkthrough
+- `RoutingDecision` نموذج Pydantic بحقلين: `category` من `Literal` بثلاث قيم، و`evidence_id` من `Optional[str]` دون قيمة افتراضية، فمفتاحه مطلوب ويقبل `null`.
+- `ConfigDict(extra="forbid", strict=True)` يرفض المفاتيح الزائدة ويمنع تحويل نوع إلى آخر.
+- `model_validate_json(raw)` يحلل النص ويتحقق من البنية في خطوة واحدة، ويرفع `ValidationError` عند أي مخالفة.
+- الفرع `unknown` يرفض أي `evidence_id` غير `None`، فلا تدّعي الفئة المجهولة دليلاً.
+- الفرع الآخر يرفض معرّفاً ليس في `available`، وهذه هي قاعدة العمل التي لا يعرفها المخطط.
+- في `__main__` يمر التصنيف `invoice` مع `P-1`، ويمر `unknown` مع `null`، ويُرفض `P-3` لأنه خارج المجموعة، وتطبع الدالة `invoice P-1`.
+
+=== practice
+اجعل التحقق البنيوي صارماً، وحدد القيم المسموحة بـ `Literal`. اجعل الحقل الاختياري مطلوباً مع قيمة `None` حتى لا يضيع المفتاح بصمت. ابنِ `available` من الطلب الفعلي الذي أُرسل، لا من الرد. اختبر الحالتين معاً: رد سليم البنية بمرجع غريب، ورد خاطئ البنية.
+
+=== mistake
+العَرَض: يجتاز الرد التحقق البنيوي ثم يُرفض عند فحص المرجع، أو الأسوأ أن يُقبل وهو يشير إلى مقتطف لا وجود له. للتشخيص اطبع `available` وقارنه بما أُرسل فعلاً إلى النموذج. لا تضف المعرّف المقترح إلى `available` لتنجح المقارنة، فهذا يلغي القاعدة.
+
+=== comparison
+الأسلوب الهش يقبل أي JSON قابل للتحليل، أو يكتفي بمخطط الشكل. فتقبل مرجعاً وهمياً أو فئة مجهولة بدليل. الأسلوب المعروض يضيف إلى التحقق البنيوي قاعدة تقارن الدليل بسياق الطلب، فلا يعتمد التطبيق قراراً لا يستطيع أن يثبته.
+
+=== exercise
+اختبر فئة `invoice` بمرجع موجود.
+--- solution
+استدعِ `validate_response('{"category":"invoice","evidence_id":"P-1"}', {"P-1"})`. تعيد كائناً قيمته `invoice` و`P-1`.
+
+=== exercise
+أرسل `policy` بمرجع `P-4` والمجموعة `{"P-1"}`.
+--- solution
+يُرفع `ValueError` برسالة `Evidence is not present in the request`. البنية سليمة والقاعدة هي التي رفضت.
+
+=== exercise
+أضف مفتاح `confidence` إلى JSON، ثم أضف `unknown` مع `evidence_id` يساوي `P-1`.
+--- solution
+مع `confidence` يُرفع `ValidationError` من Pydantic بسبب `extra="forbid"`. مع `unknown` و`P-1` يُرفع `ValueError` برسالة `Unknown classifications may not claim evidence`. الخطأ الأول بنيوي والثاني قاعدة عمل.
+
+=== quiz
+q: هل يمكن حذف مفتاح `evidence_id` من الرد عندما تكون الفئة `unknown`؟
+correct: لا، المفتاح مطلوب ويُكتب `null`
+wrong: نعم، الحذف مسموح دائماً
+wrong: لا، ويجب أن يحمل نصاً غير فارغ
+why: الحقل `Optional[str]` بلا قيمة افتراضية، فالمفتاح مطلوب والقيمة قد تكون `null`. حذفه يُرفض ببنية خاطئة.
+
+=== quiz
+q: رد سليم البنية فيه `invoice` ومعرّف غير موجود في `available`. ما الحكم؟
+correct: يُرفض بقاعدة العمل رغم سلامة البنية
+wrong: يُقبل لأن المعرّف نص صحيح
+wrong: يُقبل بعد حذف المعرّف
+why: المخطط لا يعرف ما أُرسل في هذا الطلب. التطبيق وحده يقارن بـ `available`، ولا يعدّل الرد ليخفي الإسناد الناقص.
+
+=== quiz
+q: ما الذي يضيفه `strict=True` في هذا النموذج؟
+correct: يمنع التحويل الضمني، فالقيمة `1` لا تُقبل في حقل نصي
+wrong: يتحقق من أن المعرّف موجود في المستندات
+wrong: يملأ الحقول الناقصة بقيم افتراضية
+why: الوضع الصارم يخص الأنواع. الوجود في السياق قاعدة عمل تكتبها أنت، ولا يملأ الإعداد أي قيمة.
+
+=== interview
+لماذا لا يكفي مخطط JSON لإثبات أن الدليل صحيح؟
+--- answer
+المخطط يضبط الشكل والأنواع والقيم المسموحة، ولا يعرف ما أرسلته في هذا الطلب. قد يعيد النموذج معرّفاً سليم الشكل لمقتطف لم يُرسل أصلاً. لذلك أضيف قاعدة عمل تقارن المعرّف بمجموعة المقتطفات المتاحة، وأرفض الرد إن لم يطابقها، وأرسل الوثيقة إلى مراجعة بشرية.
+
+=== terms
+Schema | وصف رسمي لشكل البيانات: حقولها وأنواعها وقيمها المسموحة.
+Grounding | ربط قرار النموذج بدليل محدد من السياق يمكن فتحه ومراجعته.
+Strict mode | وضع في Pydantic يرفض تحويل الأنواع الضمني، فلا يُقبل رقم في حقل نصي.
+
+=== takeaways
+- المخطط يضمن الشكل، وقواعد العمل تُفحص بكود منفصل.
+- ابنِ مجموعة الأدلة المتاحة من الطلب الفعلي، لا من رد النموذج.
+- ارفض الرد الذي يدّعي دليلاً غير موجود، ولا تصلحه بصمت.
+
+=== file requirements.txt
+pydantic==2.13.5

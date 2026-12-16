@@ -1,0 +1,179 @@
+=== meta
+id: prod-circuit-breaker
+title: Fallbacks & Circuit Breakers
+objective: اكتب قاطع دائرة circuit breaker يوقف استدعاء مزوّد متعثر فترة تهدئة، وخدمة تعيد رداً بديلاً موسوماً بأنه منقوص.
+reference: https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker
+minutes: 30
+
+=== concept
+حين يتعطل مزوّد النماذج، تبقى خدمتك ترسل إليه كل طلب وتنتظر كل مهلة. الطلبات تتكدس، والمستخدم ينتظر ثم يفشل، وقد تمنع حمولتك المزوّد من التعافي. القاطع يقطع هذه الحلقة: بعد عدد من الإخفاقات المتتالية يتوقف عن إرسال الطلبات مدة تهدئة cooldown، ويرد فوراً بمسار بديل.
+
+للقاطع ثلاث حالات. `closed` هي الحالة العادية: الطلبات تمر، وكل إخفاق يزيد عداداً يتصفر عند أول نجاح. عند بلوغ العداد العتبة ينتقل إلى `open`: لا طلب يصل إلى المزوّد، وتتولى الخدمة المسار البديل. بعد انقضاء مدة التهدئة ينتقل إلى `half_open`: يُسمح بطلب تجريبي واحد. إن نجح عاد إلى `closed`، وإن فشل عاد إلى `open` وبدأت التهدئة من جديد. هذا هو النمط المعروف باسم circuit breaker، ويجب أن يكون لكل تبعية قاطع خاص بها: مزوّد النماذج وقاعدة المتجهات وخدمة الدفع لا تتعطل معاً، فلا يوقف عطل أحدها الباقي.
+
+والمسار البديل fallback ثلاثة أنواع بترتيب الأفضلية: نموذج ثانٍ عند مزوّد آخر أو نموذج أصغر، ثم رد مخبأ لسؤال سبق جوابه، ثم رسالة صادقة بأن الخدمة مشغولة وبأن عليه المحاولة لاحقاً. لا تختلق رداً ولا تعرض جواباً قديماً على أنه جديد. اوسم كل رد بـ `degraded` ومصدره `source` ليعرف المتصل وتعرف لوحة المراقبة أن الرد جاء من المسار البديل. ولا تدع المسار البديل ينتظر اختباراً يوم العطل: اختبره عمداً بمزوّد وهمي يفشل دائماً، فمسار لم يُشغَّل قبل العطل غالباً لا يعمل فيه.
+
+=== use
+عطل عند مزوّد النماذج استمر نصف ساعة. خدمة بلا قاطع تنتظر مهلة 30 ثانية في كل طلب، فتنفد خيوطها وتفشل حتى الصفحات التي لا تحتاج النموذج، ثم تغرق المزوّد بطلبات عند عودته. خدمة بقاطع تنتقل إلى `open` بعد ثلاثة إخفاقات، فترد على الأسئلة المعروفة من المخبأ، وعلى الباقي برسالة صادقة، وتجرّب المزوّد كل نصف دقيقة بطلب واحد حتى يعود.
+
+=== code
+class FakeClock:
+    now = 0
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+class Breaker:
+    def __init__(self, clock, threshold=3, cooldown=30):
+        self.clock, self.threshold, self.cooldown = clock, threshold, cooldown
+        self.state, self.failures, self.opened_at, self.probing = "closed", 0, 0, False
+
+    def _go(self, state):
+        print(f"t={self.clock.now:3} breaker {self.state} -> {state}")
+        self.state = state
+
+    def allow(self) -> bool:
+        if self.state == "open" and self.clock.now - self.opened_at >= self.cooldown:
+            self._go("half_open")
+        if self.state == "half_open":
+            allowed, self.probing = not self.probing, True  # one trial call at a time
+            return allowed
+        return self.state == "closed"
+
+    def record(self, ok: bool):
+        self.probing = False
+        if ok:
+            self.failures = 0
+            if self.state != "closed":
+                self._go("closed")
+        else:
+            self.failures += 1
+            if self.state == "half_open" or self.failures >= self.threshold:
+                self.opened_at = self.clock.now
+                self._go("open")
+
+
+def answer(question, provider, breaker, cache):
+    if breaker.allow():
+        try:
+            cache[question] = provider(question)
+            breaker.record(True)
+            return {"text": cache[question], "source": "primary", "degraded": False}
+        except TimeoutError:
+            breaker.record(False)
+    if question in cache:
+        return {"text": cache[question], "source": "cache", "degraded": True}
+    return {"text": "Service is busy, try again later.", "source": "none", "degraded": True}
+
+
+def always_down(question):
+    raise TimeoutError("always failing")
+
+
+if __name__ == "__main__":
+    clock, outcomes, calls = FakeClock(), iter("ok fail fail fail fail ok ok".split()), []
+
+    def provider(question):
+        calls.append(question)
+        if next(outcomes) == "fail":
+            raise TimeoutError("provider timeout")
+        return f"answer to {question}"
+
+    breaker, cache = Breaker(clock), {}
+    for question in ["q1", "q2", "q1", "q1", "q1", "q2", "q1", "q1", "q1", "q1", "q1"]:
+        result = answer(question, provider, breaker, cache)
+        print(f"t={clock.now:3} {question} -> {result['source']:7} degraded={result['degraded']}")
+        clock.advance(10)
+    print("provider calls:", len(calls), "of 11 requests")
+    assert answer("q9", always_down, Breaker(FakeClock()), {})["degraded"]
+
+=== output
+t=  0 q1 -> primary degraded=False
+t= 10 q2 -> none    degraded=True
+t= 20 q1 -> cache   degraded=True
+t= 30 breaker closed -> open
+t= 30 q1 -> cache   degraded=True
+t= 40 q1 -> cache   degraded=True
+t= 50 q2 -> none    degraded=True
+t= 60 breaker open -> half_open
+t= 60 breaker half_open -> open
+t= 60 q1 -> cache   degraded=True
+t= 70 q1 -> cache   degraded=True
+t= 80 q1 -> cache   degraded=True
+t= 90 breaker open -> half_open
+t= 90 breaker half_open -> closed
+t= 90 q1 -> primary degraded=False
+t=100 q1 -> primary degraded=False
+provider calls: 7 of 11 requests
+
+=== walkthrough
+- `Breaker` يحمل الحالة `state` وعداد الإخفاقات المتتالية `failures` ولحظة الفتح `opened_at`. الساعة `FakeClock` مُمرَّرة من الخارج، فتتقدم الأزمنة في الاختبار بسطر `clock.advance(10)` دون انتظار حقيقي. `_go` تطبع كل انتقال، وهي سبب سطور `breaker ... -> ...` في الخرج.
+- `allow` تجيب عن سؤال: هل أرسل الطلب الآن؟ في `open` تُرجع `False` إلا إذا مضت مدة التهدئة، فتنتقل إلى `half_open`. في `half_open` يعود `True` لأول طلب فقط بفضل `probing`، فلا يتدفق السيل على مزوّد ما زال ضعيفاً.
+- `record` تستقبل نتيجة الاستدعاء. النجاح يصفّر العداد ويغلق القاطع إن كان في `half_open`. الفشل يزيد العداد، وعند العتبة أو عند فشل التجربة يفتح القاطع ويسجل `opened_at`.
+- `answer` ترتب المسارات: المزوّد إن سمح القاطع، ثم المخبأ، ثم الرسالة الصادقة. كل رد فيه `source` و`degraded`، والمزوّد وحده يكتب في `cache` عند النجاح.
+- في الخرج: الإخفاقات عند 10 و20 و30 تفتح القاطع عند 30. في 40 و50 لا يصل أي طلب إلى المزوّد، فالأسئلة المخبأة تُجاب من المخبأ و`q2` غير المخبأ تأخذ الرسالة الصادقة. عند 60 انقضت التهدئة، فجرّب طلب واحد وفشل، فعاد القاطع إلى `open`. عند 90 نجحت التجربة فعاد `closed`.
+- السطر الأخير يقول إن المزوّد استُدعي 7 مرات فقط من 11 طلباً. والتأكيد الأخير يختبر مسار البديل عمداً: مزوّد `always_down` لا يرمي استثناء للمتصل بل يعيد رداً `degraded`.
+
+=== practice
+أنشئ قاطعاً لكل تبعية خارجية، ولا تشاركه بين تبعيات. احسب الإخفاق على أخطاء المهلة والخوادم والـ 429 المتكررة، لا على أخطاء الطلب الخاطئ 400 فهي خطؤك لا عطل المزوّد. اختر العتبة والتهدئة من سلوك المزوّد وتكلفة الانتظار، ولا تنسخ أرقام المثال. سجّل كل انتقال حالة، واعرض في المراقبة نسبة الردود `degraded`. اختبر مسار البديل في اختبارات الوحدة وبجدول أزمنة وهمي. وإن كانت خدمتك في عدة نسخ فلكل نسخة قاطعها، ما لم تشاركها حالة في مخزن.
+
+=== mistake
+مستخدمون يرون رسالة الانشغال بعد انتهاء العطل بدقائق: اضبط مدة التهدئة، فقد تكون طويلة، وتأكد أن `half_open` يسمح بتجربة فعلاً. وإن بقي القاطع يفتح بلا سبب ظاهر فافحص ما يُحسب إخفاقاً: ربما حُسبت أخطاء التحقق من الرد أو الـ 400. وإن عرض التطبيق جواباً مخبأً قديماً كأنه جديد فأضف إلى الرد `degraded` وأظهرها للمستخدم.
+
+=== comparison
+الأسلوب الهش يرسل كل طلب إلى المزوّد ويعيد المحاولة، فتتكدس الانتظارات وتزيد الحمل على المزوّد المتعثر. الأسلوب المعروض يفتح القاطع بعد إخفاقات متتالية، ويرد من مسار بديل موسوم، ويجرّب المزوّد بطلب واحد بعد تهدئة.
+
+=== bridge
+أقرب ما في لارافيل middleware الطوابير `ThrottlesExceptions`: `new ThrottlesExceptions(10, 5 * 60)` يعني عشرة استثناءات ثم انتظار 300 ثانية قبل تجربة المهمة من جديد، وتوثيقه يقرنه بـ `retryUntil`. الفكرة واحدة: عدّ إخفاقات ثم تهدئة. الفرق أنه يؤجل مهمة في الخلفية، أما القاطع هنا فيحمي طلباً واقفاً عليه مستخدم، ولذلك يحتاج إلى مسارات بديلة تخدم الطلب الآن وإلى علامة `degraded` على الرد.
+
+=== exercise
+اجعل `threshold=2` واستدعِ `answer("q", always_down, breaker, {})` ثلاث مرات متتالية. متى ينتقل القاطع إلى `open`؟
+--- solution
+أنشئ `breaker = Breaker(FakeClock(), threshold=2)` وكرّر الاستدعاء. في المرة الأولى يبقى `closed` والعداد 1، وفي الثانية يطبع `t=  0 breaker closed -> open`، وفي الثالثة لا يستدعى المزوّد أصلاً لأن `allow` تعيد `False`. الردود الثلاثة `source: none` و`degraded: True`.
+
+=== exercise
+غيّر التهدئة إلى 60 في `Breaker(clock, cooldown=60)` وشغّل المثال. كم مرة يُستدعى المزوّد، ولماذا؟
+--- solution
+يُستدعى 5 مرات من 11 طلباً. يفتح القاطع عند 30، ولا تنقضي 60 ثانية قبل 90، فلا تجربة عند 60 كما في الأصل. عند 90 تجربة واحدة تأخذ نتيجة `fail` الخامسة فيعود إلى `open`، ويُخدم الطلب عند 100 من المخبأ. تهدئة أطول تحمي المزوّد وتؤخر الاستعادة.
+
+=== exercise
+أضف نموذجاً احتياطياً بقاطع خاص قبل المخبأ. ماذا تغيّر في `answer`؟
+--- solution
+مرّر قائمة أزواج `(provider, breaker)` وكرّر عليها بالترتيب: لكل زوج `if breaker.allow():` ثم المحاولة و`record` كما في الأصل، وأعد `source` باسم المزوّد و`degraded: True` لما بعد الأول. إن فشلت كلها ارجع إلى المخبأ ثم الرسالة. جربتُه بمزوّد أول `always_down` وثانٍ ينجح: كل الردود تأتي من الثاني بعد فتح قاطع الأول، ولا يعطّل عطل أحدهما قاطع الآخر.
+
+=== quiz
+q: لماذا تنتقل الحالة من open إلى half_open بعد التهدئة بدل العودة إلى closed مباشرة؟
+correct: لتجرّب طلباً واحداً قبل أن يعود كل الحمل إلى مزوّد قد لا يكون تعافى
+wrong: لأن العداد لا يمكن تصفيره إلا في half_open
+wrong: لأن المزوّد يطلب تجربة قبل كل طلب
+why: القاطع لا يعرف أن المزوّد تعافى، فيختبره بطلب واحد. إن نجح عاد الحمل، وإن فشل بقي مفتوحاً. تصفير العداد ممكن في أي حالة، والمزوّد لا يطلب شيئاً.
+
+=== quiz
+q: لماذا يجب وسم الرد البديل بـ degraded؟
+correct: ليعرف المتصل ولوحة المراقبة أن الرد لم يأتِ من المسار الكامل
+wrong: لأن الرد البديل أبطأ دائماً
+wrong: لأن المزوّد يرفض الردود غير الموسومة
+why: الرد المخبأ أو الرسالة الصادقة أقل جودة من الأصل، والتمييز يمنع الخلط بين الحالتين ويتيح قياس نسبة العطل. السرعة غير مقصودة، والمزوّد لا يرى هذه العلامة.
+
+=== quiz
+q: ما سبب قاطع منفصل لكل تبعية؟
+correct: عطل تبعية واحدة لا يجب أن يوقف الاستدعاءات إلى تبعيات سليمة
+wrong: لأن القاطع الواحد يستهلك ذاكرة أكبر
+wrong: لأن كل تبعية تحتاج مدة تهدئة متساوية
+why: قاطع مشترك يفتح بإخفاقات تبعية فيقطع تبعيات سليمة معها. الذاكرة ومساواة التهدئة ليستا سبباً، وقد تختلف التهدئة بين تبعية وأخرى.
+
+=== interview
+كيف تحمي خدمة تعتمد على مزوّد نماذج من عطل طويل عنده؟
+--- answer
+أضع قاطع دائرة حول استدعاء المزوّد: بعد عدة إخفاقات متتالية يفتح فتتوقف الاستدعاءات مدة تهدئة، ثم يجرّب طلباً واحداً في `half_open`. أثناء الفتح أرد من مسار بديل: نموذج ثانٍ بقاطعه الخاص، ثم رد مخبأ، ثم رسالة صادقة بالمحاولة لاحقاً. أوسم الردود بـ `degraded` وأقيس نسبتها، وأختبر المسار البديل عمداً قبل أي عطل.
+
+=== terms
+Circuit breaker | مكوّن يوقف استدعاء تبعية بعد إخفاقات متتالية ويعيدها بعد تهدئة وتجربة ناجحة.
+Cooldown | المدة التي يبقى فيها القاطع مفتوحاً قبل السماح بطلب تجريبي.
+Fallback | المسار البديل الذي يخدم الطلب حين تتعطل التبعية الأساسية.
+Degraded | وصف رد جاء من مسار بديل بجودة أقل من الرد الكامل.
+
+=== takeaways
+- بعد إخفاقات متتالية افتح القاطع، وجرّب بطلب واحد في `half_open` بعد التهدئة.
+- أعد رداً بديلاً موسوماً `degraded`: نموذج ثانٍ أو مخبأ أو رسالة صادقة.
+- قاطع لكل تبعية، واختبر مسار البديل عمداً قبل العطل.

@@ -1,0 +1,126 @@
+=== meta
+id: tenant-isolation
+title: Scoped SQLite Reads and Updates
+objective: أثبت أن تعديل مستند يعمل داخل نطاق عميله ويترك سجل العميل الآخر سليماً.
+reference: https://www.sqlite.org/lang_createtable.html
+minutes: 25
+
+=== concept
+في نظام يخدم عدة عملاء على قاعدة بيانات واحدة، يسمى كل عميل مستأجراً tenant. العزل بين المستأجرين يعني ألا يرى عميل بيانات غيره ولا يعدّلها، حتى لو اتفق معرّفا المستندين. ومن السهل أن يفلت خطأ واحد: استعلام نسي شرط العميل فيصيب صفوف الجميع.
+
+لذلك يجعل المثال المستأجر جزءاً من هوية الصف. المفتاح الأساسي المركب `PRIMARY KEY (tenant, id)` يسمح بوجود `D-1` عند `office` وعند `warehouse` دون تعارض، ويعرّف كل صف بالزوج. ثم تحمل كل دالة وصول `tenant` وتضعه في `WHERE` مع `id`. `rename` تعدّل صفاً واحداً وتعيد `True` إذا طابق الشرطان صفاً، و`title_for` تقرأ ضمن النطاق نفسه. تفرّد المعرّف وحده لا يكفي، فشرط النطاق هو الذي يمنع معرّفاً مأخوذاً من نطاق آخر من الوصول إلى صف ليس لك.
+
+يهم هذا في أنظمة الذكاء الاصطناعي لأنها تخزّن مستندات عملاء وتضميناتهم ونتائج استخراجهم في فهارس مشتركة، وتجري عليها بحثاً وتعديلاً آلياً. والنطاق نفسه يجب أن يأتي من سياق موثوق يتحقق منه الخادم، لا من قيمة يرسلها العميل في الطلب.
+
+=== use
+مزوّد أرشفة يشغّل فهرساً واحداً لشركة صيانة وشركة لوجستيات. كلتاهما تستورد ملفاً يحمل الرقم `D-1`. يتوقع فريق الصيانة أن يغيّر تعديله نسخته وحدها، فلو غاب شرط النطاق من استعلام واحد لتغيّرت نسخة الشركة الأخرى أيضاً. والنطاق يُستخرج من عضوية تحقق منها الخادم، لا من حقل في الطلب.
+
+=== code
+from contextlib import closing
+import sqlite3
+
+def rename(connection, tenant: str, identifier: str, title: str) -> bool:
+    with connection:
+        result = connection.execute(
+            "UPDATE documents SET title = ? WHERE tenant = ? AND id = ?",
+            (title, tenant, identifier),
+        )
+    return result.rowcount == 1
+
+def title_for(connection, tenant: str, identifier: str):
+    row = connection.execute(
+        "SELECT title FROM documents WHERE tenant = ? AND id = ?",
+        (tenant, identifier),
+    ).fetchone()
+    return row[0] if row is not None else None
+
+if __name__ == "__main__":
+    with closing(sqlite3.connect(":memory:")) as connection, connection:
+        connection.execute(
+            "CREATE TABLE documents (tenant TEXT NOT NULL, id TEXT NOT NULL,"
+            "title TEXT NOT NULL, PRIMARY KEY (tenant, id))"
+        )
+        connection.executemany("INSERT INTO documents VALUES (?, ?, ?)", [
+            ("office", "D-1", "Office terms"),
+            ("warehouse", "D-1", "Warehouse terms"),
+        ])
+        assert rename(connection, "office", "D-1", "Office revised")
+        assert not rename(connection, "unknown", "D-1", "Unexpected")
+        office = title_for(connection, "office", "D-1")
+        warehouse = title_for(connection, "warehouse", "D-1")
+        assert office == "Office revised" and warehouse == "Warehouse terms"
+        print(f"{office}, {warehouse}")
+
+=== output
+Office revised, Warehouse terms
+
+=== walkthrough
+- `rename` تحصر `UPDATE` بـ `WHERE tenant = ? AND id = ?`. الشرطان معاً هما ما يحدد الصف المعني.
+- `with connection:` تثبّت التعديل عند الخروج السليم. و`result.rowcount == 1` يعيد `True` إذا طابق صف واحد، و`False` إن لم يطابق شيء.
+- `title_for` تطبّق القاعدة نفسها على القراءة، وتعيد `None` لا استثناءً إذا غاب الصف في هذا النطاق.
+- جدول `documents` في `__main__` مفتاحه `PRIMARY KEY (tenant, id)`. فالصفان `office/D-1` و`warehouse/D-1` يتعايشان بلا تعارض.
+- `rename(connection, "office", "D-1", "Office revised")` تنجح، و`rename(connection, "unknown", "D-1", "Unexpected")` تعيد `False` لأن لا صف بهذا الزوج.
+- التحقق الأخير يقرأ النسختين: عنوان `office` تغيّر، وعنوان `warehouse` بقي كما كان. الخرج `Office revised, Warehouse terms`.
+
+=== practice
+أنشئ بيانات اختبار بصفين لهما معرّف واحد ونطاقين، فهي الحالة التي تكشف نسيان النطاق. عدّل نطاقاً واحداً ثم اقرأ النسختين بقراءتين منفصلتين. اختبر نطاقاً لا وجود له وتأكد أن النتيجة غياب لا تعديل. كرر الاختبارات نفسها عند إضافة `DELETE` أو قائمة أو تخزين مؤقت، فكل مسار جديد فرصة لنسيان النطاق.
+
+=== mistake
+العَرَض: تغيّر عنوان `warehouse` بعد تعديل `office`. السبب أن استعلاماً خلا من `tenant` في `WHERE` فطابق `id` وحده الصفين. اقرأ نص SQL واعدّ الصفوف المتأثرة: `rowcount` يساوي `2` بدل `1` علامة واضحة. وتحتاج بيانات اختبار يتكرر فيها المعرّف بين النطاقين حتى يظهر الخطأ.
+
+=== comparison
+الأسلوب الهش يعرّف الصف بـ `id` وحده ويفترض أنه فريد، فيكفي نسيان `tenant` في شرط واحد لتخترق بيانات عميل غيره. الأسلوب المعروض يجعل المفتاح مركباً، ويحمّل كل دالة وصول `tenant`، ويتحقق من `rowcount`، ويختبر القراءة والكتابة معاً بنطاقين يشتركان في المعرّف.
+
+=== bridge
+المقابل في Laravel هو النطاقات العامة global scopes في Eloquent. التوثيق يقول إنها تضيف قيوداً إلى كل استعلامات نموذج معيّن، وتُعرَّف بصنف ينفّذ الواجهة `Scope` ودالته `apply` تضيف `where`، ثم يُسند إلى النموذج بالخاصية `ScopedBy` أو بالدالة `addGlobalScope`. فيكتب المطور `where('tenant_id', ...)` مرة واحدة بدل تكرارها في كل استعلام. الفرق المهم أن هذا الدرس لا يملك طبقة تضيف الشرط تلقائياً: كل دالة تمرّر `tenant` صراحةً، فالنسيان ممكن وعلاجه الاختبار. وفي Laravel يوجد `withoutGlobalScope` الذي يزيل النطاق عن استعلام بعينه، فهو يحتاج مراجعة كلما ظهر في الكود.
+
+=== exercise
+عدّل مستند `office` وتأكد أن عنوان `warehouse` لم يتغير.
+--- solution
+استدعِ `rename(connection, "office", "D-1", "Revised")` ثم `title_for(connection, "warehouse", "D-1")`. الأولى تعيد `True` والثانية تعيد `"Warehouse terms"`.
+
+=== exercise
+اقرأ `D-1` بنطاق غير موجود وتحقق من غيابه.
+--- solution
+`title_for(connection, "absent", "D-1")` تعيد `None`، رغم وجود `D-1` في نطاقين آخرين. الشرط يحصر القراءة بالزوج، فلا يُطابق أي صف.
+
+=== exercise
+اكتب دالة `DELETE` بقيدَي `tenant` و`id`، وتأكد أن حذف مستند `office` لا يمس `warehouse`.
+--- solution
+نفّذ `DELETE FROM documents WHERE tenant = ? AND id = ?` داخل `with connection:` وأعد `result.rowcount == 1`. بعد حذف `("office", "D-1")` تعيد `title_for(connection, "office", "D-1")` القيمة `None`، وتعيد `title_for(connection, "warehouse", "D-1")` العنوان `Warehouse terms`. والحذف الثاني للصف نفسه يعيد `False`.
+
+=== quiz
+q: ما الذي يسمح بوجود `D-1` عند عميلين دون تعارض؟
+correct: مفتاح أساسي مركب على `(tenant, id)`
+wrong: فهرس على عمود `title`
+wrong: ترتيب مختلف في استعلام القراءة
+why: المفتاح المركب يجعل الهوية الزوج لا `id` وحده. العنوان وترتيب القراءة لا يغيّران قيد التفرد.
+
+=== quiz
+q: حذف أحدهم `AND tenant = ?` من `UPDATE` في `rename`، ثم عدّل `office`. ماذا يظهر؟
+correct: يتغير عنوان `office` و`warehouse` معاً، ويعيد `rowcount` العدد 2
+wrong: يتغير `office` وحده لأن المفتاح مركب
+wrong: يفشل الأمر بخطأ قيد
+why: المفتاح المركب يمنع التكرار ولا يقيّد الاستعلام. شرط `id` وحده يطابق الصفين فيُعدَّلان، ولا يتحقق قيد من ذلك.
+
+=== quiz
+q: من أين تؤخذ قيمة `tenant` في نظام مصادق عليه؟
+correct: من هوية وعضوية يتحقق منهما الخادم
+wrong: من حقل `tenant` في جسم الطلب
+wrong: من عنوان المستند
+why: ما يرسله العميل يمكن تزويره، فلو أُخذ النطاق منه لقرأ عميل بيانات غيره. العنوان قيمة مورد لا تثبت عضوية.
+
+=== interview
+لماذا تضع `tenant` في كل `WHERE` حتى إذا كان `id` فريداً؟
+--- answer
+لأن النطاق جزء من الهوية، ومعرّف يُعرف خارج نطاق العميل لا يجب أن يفتح له بيانات غيره. أجعل المفتاح مركباً `(tenant, id)`، وأمرّر النطاق المأخوذ من سياق موثوق إلى كل دالة قراءة وكتابة. وأتحقق من `rowcount` وأختبر ببيانات يتكرر فيها المعرّف بين نطاقين. هكذا يظهر أي استعلام نسي النطاق.
+
+=== terms
+Tenant | عميل أو جهة تشارك قاعدة البيانات مع غيرها وتُعزل بياناتها عن بقية الجهات.
+Composite primary key | مفتاح أساسي من أكثر من عمود، تميّز الصف بتركيبها معاً.
+rowcount | عدد الصفوف التي أثّر فيها آخر أمر تعديل، ويكشف الاستعلام الذي طابق أكثر مما ينبغي.
+
+=== takeaways
+- اجعل النطاق جزءاً من المفتاح، وأضفه إلى `WHERE` في كل قراءة وكتابة.
+- خذ قيمة النطاق من سياق موثوق يتحقق منه الخادم، لا من الطلب.
+- اختبر ببيانات يتكرر فيها المعرّف بين النطاقين، وراقب `rowcount`.

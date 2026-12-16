@@ -1,0 +1,89 @@
+=== meta
+id: rag-reranker
+title: Bounded Candidate Reranking
+objective: أعد ترتيب مجموعة مرشحين محدودة اعتماداً على سؤال المستخدم ومحتوى كل مقتطف.
+reference: https://sbert.net/examples/sentence_transformer/applications/retrieve_rerank/README.html
+
+=== concept
+Reranking يعيد تقدير ترتيب مرشحين استخرجهم نظام أولي. المسترجع السريع يرى عدداً كبيراً من النصوص، بينما يستطيع معيد الترتيب فحص السؤال والمقتطف معاً لمجموعة أصغر. يُستخدم Cross Encoder في الإنتاج لهذا الغرض، ويمكن بدايةً اختبار منطق الترتيب بقاعدة شفافة لا تتطلب نموذجاً إضافياً.
+
+=== use
+يبحث الموظف عن شروط إرجاع البطارية. وثيقة تتحدث عن الإرجاع عموماً وملحق يتحدث عن البطاريات والإرجاع قد يظهران ضمن المرشحين الأوائل. ينبغي أن ترفع إعادة الترتيب المقتطف الذي يغطي مصطلحات السؤال، مع الانتباه إلى أن التطابق اللفظي ليس فهماً كاملاً للجملة.
+
+=== code
+import re
+
+def tokens(text: str) -> set[str]:
+    return set(re.findall(r"[^\W_]+", text.casefold()))
+
+def rerank(query: str, candidates: list[tuple[str, str]], depth: int) -> list[str]:
+    if depth < 1:
+        raise ValueError("Candidate depth must be positive")
+    words = tokens(query)
+    scored = sorted(candidates[:depth], key=lambda candidate: -len(words & tokens(candidate[1])))
+    return [identifier for identifier, _ in scored]
+
+if __name__ == "__main__":
+    candidates = [
+        ("returns", "Ordinary returns require a receipt."),
+        ("battery", "For battery returns, include the protective case."),
+        ("warranty", "Warranty terms."),
+    ]
+    assert rerank("battery returns", candidates, 1) == ["returns"]
+    print(" ".join(rerank("battery returns", candidates, 2)))
+
+=== output
+battery returns
+
+=== practice
+اختر نافذة مرشحين ثم قيّم نسبة كلمات السؤال الموجودة في كل مقتطف. احتفظ بترتيب أولي ثابت عند التعادل لخفض التغيرات غير المفسرة. لا يستطيع معيد الترتيب استرجاع دليل استُبعد قبل وصوله، لذا قارن جودة المرشحين أولاً.
+
+=== mistake
+إذا فشل المعيد في تقديم الدليل الصحيح فافحص أولاً ظهوره في قائمة المرشحين. زيادة تعقيد نموذج الترتيب لا تعيد وثيقة حُذفت من القائمة.
+
+=== comparison
+الترتيب الأولي يقلل تكلفة فرز فهرس كبير. قاعدة شفافة على نافذة صغيرة تتيح خط أساس. Cross Encoder يستطيع فحص علاقة أغنى لكنه يضيف زمن معالجة.
+
+=== exercise
+قارن إعادة ترتيب المرشحين بعمق 1 وعمق 2.
+--- solution
+شغّل rerank بعمق 1 وتوقع returns، ثم عمق 2 وتوقع battery أولاً.
+
+=== exercise
+أضف مقتطفاً له عدد الكلمات المطابقة نفسه وتحقق من ترتيب التعادل.
+--- solution
+أضف مقتطفاً بمطابقة كلمات متساوية، ثم قارن ترتيب المعرفات قبل وبعد الفرز لتثبت الحفاظ على ترتيب التعادل.
+
+=== exercise
+ضع المرشح الأفضل في المركز الثالث وحدد عمق 2. افحص غيابه ثم أعد التشغيل بعمق 3.
+--- solution
+انقل battery إلى المركز الثالث. شغّل عمق 2 وتحقق من غيابه ثم عمق 3 وتوقع ظهوره بالمركز الأول.
+
+=== quiz
+q: هل يمكن إعادة ترتيب نتيجة لم تصل إلى النافذة؟
+correct: لا
+wrong: نعم إذا كان السؤال قصيراً
+wrong: نعم عند وجود تعادل
+why: المعيد يستقبل مجموعة محددة من مرحلة البحث. طول السؤال والتعادل يغيران الترتيب داخلها فقط.
+
+=== quiz
+q: ما سبب تقديم battery في العينة؟
+correct: يغطي كلمتي السؤال
+wrong: معرّفه أقصر
+wrong: فيه عدد كلمات أكبر دائماً
+why: تحسب العينة تقاطع مجموعتي الكلمات. اسم المعرف والطول الكلي ليسا معياراً.
+
+=== quiz
+q: ماذا يضيف Cross Encoder في نظام حقيقي؟
+correct: يقيم السؤال والمقتطف معاً
+wrong: يوسع قاعدة البيانات تلقائياً
+wrong: يضمن صحة الاقتباس
+why: يعيد تقييم الترابط بين الزوج. لا يضيف مستندات إلى الفهرس ولا يفحص وحده عقد الإسناد.
+
+=== interview
+ما القيد الأساسي لإعادة الترتيب؟
+--- answer
+لا تحسب مرشحين لم يدخلوا النافذة التي جهزها المسترجع الأولي.
+
+=== hint
+قِس تغطية نافذة المرشحين قبل تقييم استراتيجية ترتيبها.

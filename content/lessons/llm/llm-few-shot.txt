@@ -1,0 +1,176 @@
+=== meta
+id: llm-few-shot
+title: Few-Shot Examples
+objective: اختر أمثلة تغطي كل التصنيفات وتشبه رسالة العميل، وأرسلها أدواراً متتابعة بعد التحقق من تصنيفاتها ومن خلوها من المدخل نفسه.
+reference: https://developers.openai.com/api/docs/guides/prompt-engineering#few-shot-learning
+minutes: 30
+live_command: python3 example.py --live
+live_env: LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+
+=== concept
+الأمثلة توجّه النموذج أدق من الصفات. جملة مثل "كن دقيقاً ومختصراً" تترك الشكل للتخمين، أما مثال واحد بمدخل وتصنيف من كلمة واحدة فيحدد الشكل والحالة الحدّية معاً. هذا الأسلوب اسمه few-shot: تضع في الطلب عدداً قليلاً من أزواج المدخل والمخرج الصحيح.
+
+اختر الأمثلة بقصد. غطِّ كل تصنيف مسموح حتى لا يميل النموذج إلى التصنيف الأكثر تكراراً، وأضف الحالات الحدّية التي يخطئ فيها، مثل رسالة بالعربية. يجب أن تطابق الأمثلة التعليمات حرفياً: إذا قالت التعليمات "كلمة واحدة" فلا يكون أي مثال جملة. الترتيب يؤثر أيضاً، فالأمثلة الأخيرة أقرب إلى المدخل، ولذلك تقيس أثر الترتيب ولا تفترضه.
+
+كل مثال يُرسل ويُحاسب في كل طلب. عندما يكبر المخزون اختر لكل طلب الأمثلة الأقرب إلى المدخل، هنا بتداخل الكلمات، وفي الأنظمة الكبيرة بالتشابه الدلالي. ولا تضع أبداً عناصر من مجموعة التقييم بين الأمثلة: النموذج سيجيب عنها صحيحاً لأنه رأى الإجابة، فتقيس الذاكرة لا الجودة.
+
+=== use
+مصنّف رسائل الدعم يخلط بين الإرجاع والشحن في الرسائل التي تذكر طرداً تالفاً. التعليمات وحدها لم تحل المشكلة. أضاف الفريق أمثلة، لكنه نسخها من مجموعة التقييم، فقفزت الدقة في التقرير ولم تتحسن في الإنتاج. الحل أمثلة من مخزون منفصل، تغطي التصنيفات الأربعة، ويُفحص كل طلب للتأكد من أن المدخل ليس بينها.
+
+=== code
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+
+ALLOWED = ("billing", "shipping", "returns", "other")
+SYSTEM = "Classify the customer message. Reply with exactly one label: billing, shipping, returns or other."
+POOL = [
+    ("I was charged twice for order 1182", "billing"),
+    ("The invoice shows the wrong VAT number", "billing"),
+    ("My parcel has not arrived after ten days", "shipping"),
+    ("Can you ship my order to a PO box?", "shipping"),
+    ("The shoes are too small, how do I send them back?", "returns"),
+    ("I want to return a damaged kettle", "returns"),
+    ("هل يمكنني إرجاع الحذاء بعد أسبوعين؟", "returns"),
+    ("Do you have a store in Cairo?", "other"),
+]
+RECORDED = {"choices": [{"message": {"role": "assistant", "content": "returns"}, "finish_reason": "stop"}]}
+
+
+def words(text: str) -> set:
+    return {word for word in re.findall(r"\w+", text.lower()) if len(word) > 3}
+
+
+def select_examples(pool: list, text: str) -> list:
+    """One example per label, the closest by word overlap; the closest of all goes last."""
+    chosen = []
+    for label in ALLOWED:
+        candidates = [pair for pair in pool if pair[1] == label]
+        chosen.append(max(candidates, key=lambda pair: len(words(pair[0]) & words(text))))
+    return sorted(chosen, key=lambda pair: len(words(pair[0]) & words(text)))
+
+
+def validate(examples: list, text: str) -> None:
+    for example, label in examples:
+        if label not in ALLOWED:
+            raise ValueError(f"label {label!r} is not allowed")
+        if words(example) == words(text):
+            raise ValueError("the input is one of the examples")
+
+
+def build_messages(examples: list, text: str) -> list:
+    messages = [{"role": "system", "content": SYSTEM}]
+    for example, label in examples:
+        messages += [{"role": "user", "content": example}, {"role": "assistant", "content": label}]
+    return messages + [{"role": "user", "content": text}]
+
+
+def send(messages: list) -> dict:
+    body = {"model": os.environ["LLM_MODEL"], "messages": messages}
+    request = urllib.request.Request(
+        os.environ["LLM_BASE_URL"].rstrip("/") + "/chat/completions",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Authorization": "Bearer " + os.environ["LLM_API_KEY"], "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.load(response)
+    except (urllib.error.URLError, TimeoutError) as error:
+        sys.exit(f"request failed: {error}")
+
+
+def read_label(reply: dict) -> str:
+    label = reply["choices"][0]["message"]["content"].strip().lower().rstrip(".")
+    return label if label in ALLOWED else "needs_review"
+
+
+if __name__ == "__main__":
+    text = "The kettle arrived broken, can I send it back for a refund?"
+    examples = select_examples(POOL, text)
+    validate(examples, text)
+    messages = build_messages(examples, text)
+    for example, label in examples:
+        print(f"{label:<8} overlap={len(words(example) & words(text))}  {example}")
+    print("roles:", " ".join(m["role"][0] for m in messages))
+    print("example characters per request:", sum(len(m["content"]) for m in messages[1:-1]))
+    reply = send(messages) if "--live" in sys.argv else RECORDED
+    print("label:", read_label(reply))
+
+=== output
+billing  overlap=0  I was charged twice for order 1182
+other    overlap=0  Do you have a store in Cairo?
+shipping overlap=1  My parcel has not arrived after ten days
+returns  overlap=2  The shoes are too small, how do I send them back?
+roles: s u a u a u a u a u
+example characters per request: 179
+label: returns
+
+=== walkthrough
+- `POOL` مخزون الأمثلة: مثالان لكل تصنيف تقريباً، ومنها رسالة بالعربية لأنها حالة حدّية حقيقية. `words` تعيد كلمات الرسالة الأطول من 3 أحرف، فتتجاهل كلمات مثل `the` و`can`.
+- `select_examples` تأخذ من كل تصنيف المثال الأكثر تداخلاً مع الرسالة، فتضمن التغطية والتوازن. ثم ترتبها تصاعدياً حتى يأتي الأقرب في الآخر، ملاصقاً للمدخل.
+- `validate` ترفض أي تصنيف خارج `ALLOWED` وأي مثال كلماته هي كلمات المدخل نفسها. هذا هو الفحص الذي يمنع تسرب عنصر التقييم إلى الطلب.
+- `build_messages` تضع كل مثال دورين: `user` بالرسالة ثم `assistant` بالتصنيف. السطر `s u a u a u a u a u` يعرض الترتيب، والرسالة الحقيقية هي `user` الأخيرة.
+- سطر `example characters per request` يذكّرك بأن الأمثلة تكلفة ثابتة تتكرر مع كل طلب. `read_label` تقبل الرد فقط إذا كان أحد التصنيفات المسموحة.
+
+=== practice
+ابدأ بمثال واحد لكل تصنيف، وزد الأمثلة فقط للحالات التي يخطئ فيها التقييم. احفظ مخزون الأمثلة منفصلاً عن مجموعة التقييم، وافحص التداخل بينهما آلياً. اجعل كل مثال يطابق شكل الخرج في التعليمات حرفياً. قِس أثر الترتيب وعدد الأمثلة على مجموعة التقييم نفسها قبل اعتماد أي تغيير. يمكنك أيضاً وضع الأمثلة داخل رسالة التعليمات بدل الأدوار المتتابعة، فدليل OpenAI يعرض هذا الشكل، والمهم أن تختار شكلاً واحداً وتقيسه.
+
+=== mistake
+العَرَض: الدقة على مجموعة التقييم ممتازة، والشكاوى في الإنتاج لم تتغير. السبب الشائع أن بعض عناصر التقييم دخلت مخزون الأمثلة. للتحقق قارن نصوص المخزون بنصوص التقييم بعد التطبيع واحذف المشترك. عَرَض آخر: النموذج يميل إلى تصنيف واحد، وسببه غالباً أمثلة كثيرة من ذلك التصنيف، فعدّ التصنيفات في الأمثلة المرسلة.
+
+=== comparison
+الأسلوب الهش يضيف إلى التعليمات صفات مثل "صنّف بدقة"، أو يلصق عشرين مثالاً ثابتاً كلها من تصنيف شائع. الأول لا يحدد الشكل، والثاني مكلف ومنحاز. الأسلوب المعروض يختار لكل طلب مثالاً من كل تصنيف، الأقرب إلى المدخل، ويتحقق من التصنيفات ومن غياب المدخل قبل الإرسال.
+
+=== exercise
+غيّر الرسالة في `__main__` إلى `I want to return a damaged kettle` وشغّل المثال. ماذا يحدث ولماذا؟
+--- solution
+يتوقف المثال بالخطأ `ValueError: the input is one of the examples`. الرسالة موجودة حرفياً في `POOL`، و`select_examples` تختارها لأنها الأكثر تداخلاً، فيكشفها `validate`. لو أُرسلت لرأى النموذج الإجابة قبل السؤال.
+
+=== exercise
+اكتب دالة `leaked(pool, eval_texts)` تعيد نصوص المخزون الموجودة في مجموعة التقييم، وجرّبها على `["Do you have a store in Cairo?", "Where is my invoice?"]`.
+--- solution
+أعد `[text for text, _ in pool if text in set(eval_texts)]`. النتيجة `['Do you have a store in Cairo?']`. احذف هذا المثال من المخزون أو من التقييم، وشغّل هذا الفحص في الاختبارات حتى يفشل البناء عند أي تداخل جديد.
+
+=== exercise
+اعكس الترتيب في `select_examples` بإضافة `reverse=True` إلى `sorted`. ما ترتيب التصنيفات الآن، وكيف تعرف أي الترتيبين أفضل؟
+--- solution
+يصبح الترتيب `returns` ثم `shipping` ثم `billing` ثم `other`، فيبعد المثال الأقرب عن المدخل. لا تقرر بالحدس: شغّل الترتيبين على مجموعة التقييم نفسها وقارن النتائج حالة بحالة كما في درس المقارنة بين نسختين.
+
+=== quiz
+q: لماذا تختار مثالاً من كل تصنيف بدل أقرب أربعة أمثلة مطلقاً؟
+correct: حتى يرى النموذج كل التصنيفات ولا يميل إلى تصنيف واحد
+wrong: لأن الأقرب مطلقاً أغلى في الرموز
+wrong: لأن المزوّد يشترط مثالاً لكل تصنيف
+why: الأقرب مطلقاً قد يكونون كلهم من تصنيف واحد، فيدفع النموذج نحوه. تكلفة الرموز لا تتعلق بالتصنيف، ولا يشترط أي مزوّد ذلك.
+
+=== quiz
+q: ما أثر وضع عناصر من مجموعة التقييم بين الأمثلة؟
+correct: ترتفع الدقة المقاسة دون أن تتحسن الجودة الحقيقية
+wrong: تنخفض الدقة لأن النموذج يرتبك
+wrong: لا أثر لأن النموذج لا يتذكر الأمثلة
+why: النموذج يرى الإجابة في الطلب نفسه فيكررها. التقييم يقيس حينها النسخ لا التعميم، فتبدو النتيجة أفضل مما هي.
+
+=== quiz
+q: أضفت 30 مثالاً ثابتاً إلى طلب يُرسل 100 ألف مرة يومياً. ما الأثر المباشر؟
+correct: رموز الأمثلة تُحاسب مع كل طلب فتزيد التكلفة وزمن المعالجة
+wrong: تُحاسب الأمثلة مرة واحدة ثم تُحفظ عند المزوّد
+wrong: لا أثر لأن الأمثلة لا تُعد من رموز الدخل
+why: الأمثلة جزء من رموز الدخل في كل طلب. التخزين المؤقت قد يخفض سعر البادئة الثابتة لكنه لا يلغيها، فقِس هل يستحق كل مثال مكانه.
+
+=== interview
+كيف تختار أمثلة few-shot لمصنّف في الإنتاج؟
+--- answer
+أبني مخزون أمثلة منفصلاً عن مجموعة التقييم، وأفحص التداخل بينهما آلياً. لكل طلب أختار مثالاً من كل تصنيف، الأقرب إلى المدخل بالتشابه، حتى أضمن التغطية والتوازن. أتحقق أن كل تصنيف في الأمثلة مسموح وأن شكل الأمثلة يطابق التعليمات. ثم أقيس عدد الأمثلة وترتيبها على مجموعة التقييم، لأن كل مثال يضيف تكلفة إلى كل طلب.
+
+=== terms
+Few-shot | أسلوب يضع في الطلب أزواجاً قليلة من مدخل ومخرج صحيح ليقلدها النموذج.
+Label balance | تمثيل كل تصنيف في الأمثلة بقدر متقارب حتى لا ينحاز النموذج إلى أحدها.
+Eval contamination | دخول عناصر من مجموعة التقييم إلى الطلب أو التدريب، فتصبح النتيجة المقاسة أعلى من الحقيقة.
+
+=== takeaways
+- مثال واحد واضح يحدد الشكل والحالة الحدّية أدق من أي صفة.
+- غطِّ كل التصنيفات، واختر الأقرب إلى المدخل، وافحص التصنيفات والتسرب قبل الإرسال.
+- كل مثال يُحاسب في كل طلب، فقِس أثره على التقييم قبل أن تبقيه.

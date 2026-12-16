@@ -1,92 +1,58 @@
-"""Publish authored chapter records and downloadable code as static data."""
+"""Publish the authored roadmap: example files, data/curriculum.json and index.html.
+
+Run after editing anything under content/. Pass --draft while lessons listed in roadmap.json are still unwritten.
+"""
 import json
+import shutil
+import sys
+
+import content
 from build import ROOT, build
 
-chapters = ROOT / 'scripts/chapters'
-exercises = {
-    fields[0]: fields[1:]
-    for line in (chapters / 'exercises.txt').read_text().splitlines()
-    if (fields := line.split('|'))
-}
-stages = {}
-lessons = []
-projects = [{
-    'id': 'document-hub', 'title': 'Intelligent Business Document Hub',
-    'url': 'projects/document-hub.html',
-    'description': 'مسار تراكمي من أداة سطر أوامر إلى تصميم منصة مستندات متعددة العملاء. اختبر كل خطوة ببيانات محلية اصطناعية.',
-    'milestones': [],
-    'implementation': 'projects/document-hub/hub.py',
-    'tests': 'projects/document-hub/test_hub.py',
-    'sample': 'datasets/documents/policy.txt',
-    'command': 'python3 projects/document-hub/hub.py datasets/documents',
-    'test_command': 'python3 -m unittest discover -s projects/document-hub',
-    'milestone_label': 'تطبيق الخطوة الأولى',
-}]
-for block in (chapters / 'core.txt').read_text().strip().split('\n---\n'):
-    header, concept, use, practice, run, *lines = block.splitlines()
-    group, slug, name, title, objective, reference = header.split('|')
-    command, output = run.split('|', 1)
-    stage_id = f'{group}-{slug}' if group not in stages else stages[group]['id']
-    url = f'curriculum/{stage_id}/{slug}.html'
-    earlier = lessons[-1]['id'] if lessons else None
-    if group not in stages:
-        stages[group] = {
-            'id': stage_id, 'title': name, 'url': f'curriculum/{stage_id}/index.html',
-            'number': int(group), 'prerequisite': lessons[-1]['stage'] if lessons else None,
-            'description': objective,
-        }
-        projects[0]['milestones'].append({'lesson': slug, 'task': objective})
-    intro, middle, advanced, solution, question, answer = exercises[slug]
-    code = '\n'.join(lines) + '\n'
-    example = f'examples/{slug}/example.py'
-    (ROOT / example).parent.mkdir(parents=True, exist_ok=True)
-    (ROOT / example).write_text(code, encoding='utf-8')
-    lessons.append({
-        'id': slug, 'stage': stage_id, 'url': url, 'title': title,
-        'objective': objective, 'concept': concept, 'use': use, 'practice': practice,
-        'reference': reference, 'command': command, 'output': output, 'code': code,
-        'example': example,
-        **({'requirements': 'examples/fastapi-testing/requirements.txt'} if slug == 'fastapi-testing' else {}),
-        'prerequisites': [earlier] if earlier else [],
-        'exercises': [
-            {'id': f'{slug}-{number}', 'prompt': prompt}
-            for number, prompt in enumerate((intro, middle, advanced), 1)
-        ],
-        'solution': solution, 'question': question, 'answer': answer,
-    })
-hub_tasks = [
-    'نفّذ CLI يفهرس ملفات UTF-8 ويحسب طول النص وبصمة المحتوى. تحقّق من تجاهل الملفات غير النصية.',
-    'اعرض بيانات مستند عبر GET. اكتب حالة نجاح وحالة 404 باستدعاء TestClient.',
-    'أضف واجهة للمزوّد وتحقق من سجل التصنيف باستخدام مخرجات اصطناعية قبل اتصال حقيقي.',
-    'استخرج حقول الفاتورة مع هوية الملف والصف. سجّل رفض الحقول غير الصالحة للمراجعة.',
-    'رتّب النتائج المرشحة لكل عميل. قارن مجموعة صغيرة مرتبة يدوياً بالنتائج الفعلية.',
-    'أعد مقتطفاً له مرجع واضح. أضف مثالين لسؤال قابل للإجابة وآخر يفتقر إلى الدليل.',
-    'ثبّت انتقالات المعالجة إلى حالة مراجعة. جرّب تكرار الحدث وصمّم اختباراً لقرارين متزامنين.',
-    'عرّف أداة قراءة لحالة المستند. اختبر رفض الأداة غير المسجلة والمعرف خارج النطاق.',
-    'صمّم Resource لسياسة وأداة للبحث. ربط الرسائل واختبار رفض الوصول جزء من قبول التكامل.',
-    'أضف أسئلة بمراجع صحيحة واحسب Recall@K. قارن النتيجة بعد تغيير طريقة التقطيع.',
-    'قِس زمن الاسترجاع والحالة دون تضمين نص السؤال. وثّق طريقة متابعة تغيير إصدار البحث.',
-    'وسّع مفاتيح الفهرسة والتخزين المؤقت بهوية العميل. اختبر معرف مستند متطابقاً عبر عميلين.',
-]
-for milestone, task in zip(projects[0]['milestones'], hub_tasks):
-    milestone['task'] = task
-projects.append({
-    'id': 'business-data-processor', 'title': 'Business Data Processor',
-    'url': 'projects/business-data-processor.html',
-    'description': 'تحتاج شركة خدمات إلى ملخص يومي لفواتير CSV مع سجل رفض يصلح للمراجعة. يقبل البرنامج ملف UTF-8 بفاصل منقوطة ويصدر تقرير JSON دون تعديل الملف المصدر.',
-    'milestones': [
-        {'lesson': 'python', 'task': 'شغّل الملف التمهيدي على بيانات العينة. افحص أسماء الأعمدة وأول صف. اجعل مسار الملف وسيطاً مطلوباً في CLI.'},
-        {'lesson': 'invoice-csv', 'task': 'اعزل summarize لتقبل مجرى نصي. حوّل المبلغ إلى سنتات وأضف خطاً منفصلاً لكل صف مرفوض. احتفظ بالصف السابق عند تكرار المعرف.'},
-        {'lesson': 'invoice-csv', 'task': 'شغّل الاختبارات ثم قارن تقرير العينة. معيار القبول فاتورتان و1000 سنت ورفضان عند السطرين 3 و5. تحقق من إنهاء الملف ذي الأعمدة الخطأ برمز 2.'},
-    ],
-    'starter': 'projects/business-data-processor/starter.py',
-    'implementation': 'projects/business-data-processor/processor.py',
-    'tests': 'projects/business-data-processor/test_processor.py',
-    'sample': 'datasets/invoices.csv',
-    'command': 'python3 projects/business-data-processor/processor.py datasets/invoices.csv',
-    'test_command': 'python3 -m unittest discover -s projects/business-data-processor',
-})
-(ROOT / 'data/curriculum.json').write_text(json.dumps({
-    'stages': list(stages.values()), 'lessons': lessons, 'projects': projects,
-}, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-build()
+IGNORED = {'__pycache__', '.pytest_cache'}
+
+
+def write_examples(lessons, prune):
+    """examples/<lesson>/ is generated: it holds exactly the files declared in the lesson."""
+    for lesson in lessons:
+        folder = ROOT / 'examples' / lesson['id']
+        files = lesson.pop('_files')
+        for name, text in files.items():
+            target = folder / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.is_file() or target.read_text(encoding='utf-8') != text:
+                target.write_text(text, encoding='utf-8')
+        for path in sorted(folder.rglob('*'), reverse=True):
+            relative = path.relative_to(folder)
+            if IGNORED & set(relative.parts):
+                continue
+            if path.is_file() and relative.as_posix() not in files:
+                path.unlink()
+            elif path.is_dir() and not any(path.iterdir()):
+                path.rmdir()
+    if prune:
+        known = {lesson['id'] for lesson in lessons}
+        for folder in (ROOT / 'examples').iterdir():
+            if folder.is_dir() and folder.name not in known:
+                shutil.rmtree(folder)
+
+
+def publish(strict=True):
+    data = content.load(strict=strict)
+    missing = data.pop('missing')
+    write_examples(data['lessons'], prune=strict)
+    (ROOT / 'data').mkdir(exist_ok=True)
+    (ROOT / 'data/curriculum.json').write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    target = build()
+    print(f'{len(data["stages"])} stages, {len(data["lessons"])} lessons, {len(data["projects"])} projects -> '
+          f'{target.relative_to(ROOT)} ({target.stat().st_size / 1024:.0f} KiB)')
+    if missing:
+        print(f'{len(missing)} lessons are listed in roadmap.json but not written yet:', ', '.join(missing))
+
+
+if __name__ == '__main__':
+    try:
+        publish(strict='--draft' not in sys.argv)
+    except content.ContentError as error:
+        sys.exit(f'Content error: {error}')
