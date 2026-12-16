@@ -1,0 +1,184 @@
+=== meta
+id: llm-json-schema-live
+title: Structured Outputs with JSON Schema
+objective: اطلب من المزوّد ردّاً مقيداً بمخطط JSON صارم، ثم افصل الرفض والقطع عن الرد المكتمل وتحقق من قيمه في الكود.
+reference: https://developers.openai.com/api/docs/guides/structured-outputs
+minutes: 35
+live_command: python3 example.py --live
+live_env: LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+
+=== concept
+في الدروس السابقة تحققت من JSON بعد وصوله. هنا تطلب من المزوّد أن يقيّد التوليد نفسه بمخطط. في Chat Completions تضيف إلى الطلب الحقل `response_format` بالنوع `json_schema`، وداخله اسم للمخطط و`strict: true` والمخطط نفسه. في الوضع الصارم يشترط التوثيق أن تكون كل الخصائص في `required`، وأن يكون `additionalProperties` بالقيمة `false` في كل كائن. الحقل الاختياري يُكتب مطلوباً بنوع يقبل `null`.
+
+الرد ما زال نصاً في `message.content` تحلله بـ `json.loads`. وهناك حالتان لا يصل فيهما JSON مكتمل. الأولى الرفض: يرفض النموذج الطلب لأسباب السلامة، فيأتي نص الرفض في `message.refusal` لا في المحتوى. الثانية القطع: `finish_reason` بالقيمة `length` يعني أن التوليد توقف عند حد الرموز، والنص JSON ناقص.
+
+المخطط يضمن الشكل لا الصحة. قد يعيد النموذج رقم فاتورة بالشكل الصحيح لكنه غير موجود في المستند. لذلك تتحقق في الكود من القيم وقواعد العمل، وتبقي التحقق من الشكل أيضاً، لأن خادماً متوافقاً آخر أو نموذجاً لا يدعم الوضع الصارم قد يتجاهل الحقل. في Anthropic المقابل هو `output_config` بالشكل `{"format": {"type": "json_schema", "schema": ...}}` في `messages.create`، أو `messages.parse` مع نموذج Pydantic.
+
+=== use
+نظام الحسابات يستخرج من نص الفاتورة رقمها وعملتها وإجماليها وتاريخ استحقاقها. بدون مخطط صارم يصل أحياناً حقل زائد أو اسم مختلف. ومع المخطط بقيت مشكلة أخطر: فاتورة برقم مخترع وشكل سليم مرّت إلى الدفع. التحقق من أن الرقم موجود في المستند هو ما أوقفها.
+
+=== code
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "invoice_id": {"type": "string"}, "currency": {"type": "string", "enum": ["SAR", "USD", "EUR"]},
+        "total": {"type": "number"}, "due_date": {"type": ["string", "null"]},
+    },
+    "required": ["invoice_id", "currency", "total", "due_date"],
+    "additionalProperties": False,
+}
+TYPES = {"string": str, "number": (int, float), "null": type(None)}
+DOCUMENT = "Invoice INV-2041 from Noor Supplies. Total due: 1150.00 SAR. Payment due by 2026-01-31."
+
+
+def build_request(document: str) -> dict:
+    system = {"role": "system", "content": "Extract the invoice fields. Use null when a field is missing."}
+    return {
+        "model": os.environ.get("LLM_MODEL", "demo-model"),
+        "messages": [system, {"role": "user", "content": document}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "invoice_fields", "strict": True, "schema": SCHEMA}},
+    }
+
+
+def schema_errors(data, schema: dict) -> list:
+    if not isinstance(data, dict) or set(data) != set(schema["required"]):
+        return ["keys do not match the schema"]
+    errors = []
+    for key, rule in schema["properties"].items():
+        kinds = rule["type"] if isinstance(rule["type"], list) else [rule["type"]]
+        value = data[key]
+        if isinstance(value, bool) or not isinstance(value, tuple(TYPES[kind] for kind in kinds)):
+            errors.append(f"{key} has the wrong type")
+        elif "enum" in rule and value not in rule["enum"]:
+            errors.append(f"{key} is not one of {rule['enum']}")
+    return errors
+
+
+def parse(response: dict, document: str) -> dict:
+    choice = response["choices"][0]
+    if choice["message"].get("refusal"):
+        raise ValueError(f"refusal: {choice['message']['refusal']}")
+    if choice["finish_reason"] == "length":
+        raise ValueError("truncated output (finish_reason=length)")
+    data = json.loads(choice["message"]["content"])
+    errors = schema_errors(data, SCHEMA)
+    if not errors and data["invoice_id"] not in document:
+        errors.append(f"invoice_id {data['invoice_id']} is not in the document")
+    if errors:
+        raise ValueError("; ".join(errors))
+    return data
+
+
+def reply(content=None, refusal=None, finish_reason="stop") -> dict:
+    return {"choices": [{"message": {"role": "assistant", "content": content, "refusal": refusal}, "finish_reason": finish_reason}]}
+
+
+# Recorded responses in the Chat Completions shape: success, refusal, truncation, a well-formed invention.
+RECORDED = {
+    "ok": reply('{"invoice_id": "INV-2041", "currency": "SAR", "total": 1150.0, "due_date": "2026-01-31"}'),
+    "refused": reply(refusal="I can't help with that request."),
+    "truncated": reply('{"invoice_id": "INV-2041", "curr', finish_reason="length"),
+    "invented": reply('{"invoice_id": "INV-9999", "currency": "SAR", "total": 1150.0, "due_date": null}'),
+}
+
+
+def send(body: dict) -> dict:
+    url = os.environ["LLM_BASE_URL"].rstrip("/") + "/chat/completions"
+    headers = {"Authorization": "Bearer " + os.environ["LLM_API_KEY"], "Content-Type": "application/json"}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode(), headers), timeout=60) as response:
+            return json.load(response)
+    except (urllib.error.URLError, TimeoutError) as error:
+        sys.exit(f"request failed: {error}")
+
+
+if __name__ == "__main__":
+    body = build_request(DOCUMENT)
+    responses = {"live": send(body)} if "--live" in sys.argv else RECORDED
+    for name, response in responses.items():
+        try:
+            print(f"{name}: accepted {parse(response, DOCUMENT)}")
+        except ValueError as error:
+            print(f"{name}: rejected, {error}")
+
+=== output
+ok: accepted {'invoice_id': 'INV-2041', 'currency': 'SAR', 'total': 1150.0, 'due_date': '2026-01-31'}
+refused: rejected, refusal: I can't help with that request.
+truncated: rejected, truncated output (finish_reason=length)
+invented: rejected, invoice_id INV-9999 is not in the document
+
+=== walkthrough
+- `SCHEMA` مخطط صغير يحقق شروط الوضع الصارم: الخصائص الأربع كلها في `required`، و`additionalProperties` بالقيمة `False`، و`due_date` يقبل `null` بدل أن يكون اختيارياً.
+- `build_request` تضع المخطط في `response_format` مع `name` و`strict: True`. تعليمات النظام تقول ماذا يفعل النموذج عند غياب حقل، فلا يخترع قيمة ليملأ المخطط.
+- `schema_errors` تحقق بسيط بالمكتبة القياسية من المخطط نفسه: المفاتيح، والأنواع، والقيم المسموحة. استبعاد `bool` ضروري لأن `True` في Python من نوع `int`.
+- `parse` ترتب الفحوص: الرفض أولاً، ثم القطع، ثم تحليل JSON، ثم المخطط، ثم قاعدة العمل. لا معنى لتحليل نص مقطوع.
+- `RECORDED` أربعة ردود بشكل Chat Completions، والسطر الرابع هو الدرس: شكله صحيح تماماً، ورُفض لأن `INV-9999` ليس في المستند. في الوضع الحي يمر الرد الحقيقي بالدالة نفسها.
+
+=== practice
+اكتب المخطط مرة واحدة في الكود، واستعمله في الطلب وفي التحقق المحلي معاً حتى لا يفترقا. اجعل كل خاصية مطلوبة، واستعمل `null` للقيمة الغائبة، وقل في التعليمات متى يُعاد `null`. افحص `refusal` و`finish_reason` قبل `json.loads`. أضف بعد المخطط قواعد العمل التي لا يعبر عنها المخطط: وجود القيمة في المصدر، الحدود، العلاقات بين الحقول. وتأكد من أن النموذج الذي تستعمله يدعم Structured Outputs قبل الاعتماد عليه.
+
+=== mistake
+العَرَض: `json.JSONDecodeError: Unterminated string` في بعض الطلبات فقط. السبب غالباً رد مقطوع بـ `finish_reason` يساوي `length`، والكود يحلل المحتوى قبل فحص سبب التوقف. اطبع `finish_reason` مع كل خطأ تحليل. عَرَض آخر: `TypeError` لأن `content` قيمته `None`، والسبب رفض لم يُفحص، فنصه في `message.refusal`.
+
+=== comparison
+الأسلوب الهش يكتب في التعليمات "أعد JSON بهذه الحقول" ثم يحلل الرد ويستعمله. الشكل يختلف بين الطلبات، والرفض والقطع يظهران كأخطاء تحليل غامضة، والقيم المخترعة تمر. الأسلوب المعروض يجعل المزوّد يقيّد الشكل، ويفصل الرفض والقطع بفحص صريح، ثم يتحقق من القيم في الكود قبل أي استعمال.
+
+=== bridge
+في Laravel تعرّف قواعد `Validator::make($data, ['total' => 'required|numeric'])` للتحقق من الطلبات القادمة. المخطط هنا يؤدي دوراً مشابهاً، لكنه يُرسل إلى المزوّد ليقيد التوليد قبل أن يصل الرد. الفرق المهم أن قواعد Laravel تفحص الصحة أيضاً مثل `exists:invoices,number`، أما المخطط فيفحص الشكل فقط، فتبقى قاعدة مثل `exists` مسؤولية كودك.
+
+=== exercise
+أضف إلى `RECORDED` ردّاً باسم `currency` عملته `AED` وبقية حقوله سليمة، وشغّل المثال. لماذا رُفض رغم أن JSON صالح؟
+--- solution
+أضف `"currency": reply('{"invoice_id": "INV-2041", "currency": "AED", "total": 1150.0, "due_date": null}')`. السطر الجديد `currency: rejected, currency is not one of ['SAR', 'USD', 'EUR']`. مع مزوّد يطبق الوضع الصارم لن يصل هذا الرد، لكن التحقق المحلي يحميك من خادم لا يطبقه.
+
+=== exercise
+أضف قاعدة عمل: الإجمالي يجب أن يظهر في المستند بخانتين عشريتين. جرّبها على رد إجماليه `1500.0`.
+--- solution
+بعد فحص رقم الفاتورة أضف `if not errors and f"{data['total']:.2f}" not in document: errors.append(f"total {data['total']:.2f} is not in the document")`. الرد بإجمالي `1500.0` يُرفض بـ `total 1500.00 is not in the document`، والرد `ok` يبقى مقبولاً لأن `1150.00` موجود في النص.
+
+=== exercise
+اكتب دالة `strict_ready(schema)` تتأكد قبل الإرسال من شرطي الوضع الصارم، ثم جرّبها بعد حذف `due_date` من `required`.
+--- solution
+أعد `set(schema["properties"]) == set(schema["required"]) and schema.get("additionalProperties") is False`. على `SCHEMA` كما هو تعيد `True`، وبعد حذف `due_date` من `required` في نسخة بـ `copy.deepcopy` تعيد `False`. شغّلها في الاختبارات حتى لا يصل إلى المزوّد مخطط يرفضه.
+
+=== quiz
+q: وصل رد فيه `finish_reason` بالقيمة `length` و`content` يبدأ بـ JSON. ماذا تفعل؟
+correct: ترفضه كرد مقطوع دون محاولة التحليل
+wrong: تحلله لأن المخطط الصارم يضمن JSON صالحاً
+wrong: تكمل الأقواس الناقصة ثم تحلله
+why: الضمان يخص الرد المكتمل. التوليد توقف عند حد الرموز، فالنص ناقص، وإكمال الأقواس يصنع بيانات لم يولدها النموذج.
+
+=== quiz
+q: أين تجد نص الرفض في رد Chat Completions؟
+correct: في `message.refusal`
+wrong: في `message.content` كنص JSON فيه حقل `error`
+wrong: في `finish_reason` بالقيمة `refusal`
+why: الرفض حقل مستقل في الرسالة، والمحتوى لا يحمل JSON حينها. قيم `finish_reason` الموثقة لا تتضمن `refusal`.
+
+=== quiz
+q: الرد طابق المخطط تماماً. ما الذي ما زال عليك التحقق منه؟
+correct: صحة القيم وقواعد العمل، مثل وجود رقم الفاتورة في المستند
+wrong: لا شيء، فالمخطط الصارم يضمن الصحة
+wrong: ترتيب المفاتيح في JSON
+why: المخطط يقيّد الشكل فقط. النموذج قد يملأ الحقول بقيم مخترعة أو خاطئة، وترتيب المفاتيح لا معنى له في JSON.
+
+=== interview
+ما الذي يضمنه Structured Outputs وما الذي لا يضمنه؟
+--- answer
+يضمن أن الرد المكتمل غير المرفوض يطابق المخطط: المفاتيح المطلوبة والأنواع والقيم المسموحة. لا يضمن أن الرد مكتمل، فالقطع بـ `length` ممكن، ولا يمنع الرفض الذي يصل في `refusal`. ولا يضمن صحة القيم، فالنموذج قد يخترع قيمة بالشكل الصحيح. لذلك أفحص الرفض وسبب التوقف أولاً، ثم أتحقق من المخطط وقواعد العمل في الكود.
+
+=== terms
+Structured Outputs | ميزة تقيّد توليد النموذج بمخطط JSON يرسله المطوّر مع الطلب.
+JSON Schema | معيار لوصف شكل وثيقة JSON: الأنواع والمفاتيح المطلوبة والقيم المسموحة.
+Refusal | رد يمتنع فيه النموذج عن الطلب، ويصل في حقل مستقل عن المحتوى.
+
+=== takeaways
+- `response_format` بالنوع `json_schema` و`strict: true` يقيّد الشكل، وكل الخصائص مطلوبة.
+- افحص `refusal` و`finish_reason` قبل تحليل النص.
+- المخطط يضمن الشكل لا الحقيقة، فتحقق من القيم في الكود.

@@ -1,0 +1,157 @@
+=== meta
+id: llm-first-live-call
+title: Your First Model Call
+objective: أرسل أول طلب إلى نموذج لغوي عبر HTTP واقرأ من الرد النص وسبب التوقف وعدد الرموز.
+reference: https://platform.openai.com/docs/api-reference/chat/create
+minutes: 25
+live_command: python3 example.py --live
+live_env: LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+
+=== concept
+استدعاء النموذج طلب HTTP عادي: `POST` إلى مسار المحادثة، جسمه JSON فيه اسم النموذج وقائمة رسائل، وترويسة `Authorization` تحمل المفتاح. لا تحتاج مكتبة خاصة لتفهمه.
+
+لكل رسالة دور `role`. رسالة `system` تحمل تعليمات المطوّر، ورسالة `user` تحمل طلب المستخدم، ورسالة `assistant` هي رد النموذج. الخادم لا يحتفظ بالمحادثة، فترسل القائمة كاملة في كل طلب.
+
+يهمك في الرد ثلاثة حقول: النص في `choices[0].message.content`، وسبب التوقف `finish_reason`، وعدد الرموز في `usage`. هذا الشكل اسمه Chat Completions، وتدعمه خدمات كثيرة ومنها الخوادم المحلية، فيعمل الكود نفسه معها بتغيير العنوان فقط.
+
+=== use
+تريد تجربة نموذج قبل أن تبني عليه ميزة. طلب واحد من الطرفية يجيب عن ثلاثة أسئلة: هل العنوان والمفتاح صحيحان، كيف يبدو الرد الخام، وكم رمزاً يستهلك السؤال. من يبدأ بمكتبة جاهزة يؤجل اكتشاف هذه التفاصيل إلى أول عطل في الإنتاج.
+
+=== code
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+# Recorded from a real call. It lets the lesson run offline and shows the response shape.
+RECORDED = {
+    "id": "chatcmpl-demo",
+    "object": "chat.completion",
+    "model": "demo-model",
+    "choices": [
+        {
+            "index": 0,
+            "message": {"role": "assistant", "content": "A token is a small piece of text that the model reads and writes."},
+            "finish_reason": "stop",
+        }
+    ],
+    "usage": {"prompt_tokens": 24, "completion_tokens": 15, "total_tokens": 39},
+}
+
+
+def build_request(question: str) -> dict:
+    return {
+        "model": os.environ.get("LLM_MODEL", "demo-model"),
+        "messages": [
+            {"role": "system", "content": "Answer in one short sentence."},
+            {"role": "user", "content": question},
+        ],
+    }
+
+
+def send(body: dict) -> dict:
+    request = urllib.request.Request(
+        os.environ["LLM_BASE_URL"].rstrip("/") + "/chat/completions",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Authorization": "Bearer " + os.environ["LLM_API_KEY"], "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        sys.exit(f"HTTP {error.code}: {error.read().decode('utf-8')[:300]}")
+
+
+def summarize(response: dict) -> str:
+    choice = response["choices"][0]
+    usage = response["usage"]
+    return (
+        f"answer: {choice['message']['content']}\n"
+        f"finish_reason: {choice['finish_reason']}\n"
+        f"tokens: {usage['prompt_tokens']} in + {usage['completion_tokens']} out"
+    )
+
+
+if __name__ == "__main__":
+    body = build_request("What is a token?")
+    response = send(body) if "--live" in sys.argv else RECORDED
+    print(summarize(response))
+
+=== output
+answer: A token is a small piece of text that the model reads and writes.
+finish_reason: stop
+tokens: 24 in + 15 out
+
+=== walkthrough
+- `RECORDED` رد مسجَّل له شكل الرد الحقيقي. يجعل المثال يعمل دون شبكة، ويريك الحقول قبل أن تدفع ثمن أي طلب.
+- `build_request` تبني جسم الطلب: اسم النموذج من المتغير `LLM_MODEL`، ثم رسالة `system` ورسالة `user`.
+- `send` ترسل الجسم إلى `LLM_BASE_URL` مع المفتاح `LLM_API_KEY`. المهلة `timeout=60` تمنع الانتظار بلا نهاية، وعند خطأ HTTP تطبع الدالة رمز الحالة ورسالة المزوّد.
+- `summarize` تقرأ الحقول الثلاثة. تعمل على الرد المسجَّل والرد الحقيقي لأن شكلهما واحد.
+- الخيار `--live` يختار بين المسارين. بدونه لا يخرج أي طلب من جهازك.
+
+=== practice
+لتشغيل الوضع الحي عرّف المتغيرات الثلاثة في الطرفية ثم أضف `--live`. مع OpenAI العنوان هو `https://api.openai.com/v1`. مع خادم Ollama المحلي العنوان هو `http://localhost:11434/v1` ويُقبل أي نص كمفتاح. اسم النموذج تأخذه من قائمة النماذج عند المزوّد.
+
+لا تكتب المفتاح في الكود ولا في ملف يدخل Git، واقرأه من البيئة دائماً. ضع مهلة لكل طلب. اطبع `finish_reason` و`usage` في تجاربك الأولى حتى تعتاد قراءتهما مع كل رد.
+
+=== mistake
+`HTTP 401` يعني أن المفتاح خطأ أو لم يُرسل. `HTTP 404` يعني غالباً أن اسم النموذج غير موجود أو أن العنوان ينقصه `/v1`. الخطأ `KeyError: 'LLM_BASE_URL'` يعني أن المتغير غير معرّف في هذه الطرفية. اطبع العنوان النهائي قبل الإرسال وتأكد أنه ينتهي بـ `/v1/chat/completions`.
+
+=== comparison
+البدء بمكتبة المزوّد يخفي الطلب والرد خلف كائنات جاهزة، فيتأخر فهم ما يُرسل فعلاً. طلب HTTP مباشر مرة واحدة يكشف البروتوكول كله. بعد هذا الدرس استعمل المكتبة الرسمية في المشاريع، فهي تضيف إعادة المحاولة والأنواع ومعالجة الأخطاء.
+
+=== bridge
+المقابل في Laravel هو `Http::withToken($key)->timeout(60)->post($url, $body)->json()`. الجسم والرد هما نفسهما، وستعيد بناء هذا الطلب بلغة PHP في مسار PHP و Laravel. الفرق عن أي API آخر أن نجاح الطلب لا يعني صلاحية المحتوى، فاقرأ `finish_reason` قبل استعمال النص.
+
+=== exercise
+أضف إلى `summarize` سطراً أول يطبع اسم النموذج الذي أجاب، ثم شغّل الوضع المسجَّل.
+--- solution
+أضف `f"model: {response['model']}\n"` قبل سطر `answer`. الخرج يبدأ بالسطر `model: demo-model`. في الوضع الحي يظهر الاسم الذي أعاده المزوّد، وقد يختلف قليلاً عما أرسلته.
+
+=== exercise
+اجعل `summarize` ترفع `ValueError` عندما تكون قيمة `finish_reason` هي `length`، واختبرها بنسخة معدلة من `RECORDED`.
+--- solution
+في أول الدالة أضف `if choice["finish_reason"] == "length": raise ValueError("Truncated answer")`. للاختبار انسخ الرد بـ `copy.deepcopy(RECORDED)` وغيّر `finish_reason` إلى `length` ثم تحقق من رفع الخطأ داخل `try`. الرد المقطوع لا يُعرض للمستخدم كأنه كامل.
+
+=== exercise
+اكتب دالة `cost_cents(usage, input_price, output_price)` تحسب تكلفة الطلب من سعرين تمررهما لكل مليون رمز، وطبّقها على `usage` المسجَّل بالسعرين 100 و400.
+--- solution
+أعد `(usage["prompt_tokens"] * input_price + usage["completion_tokens"] * output_price) / 1_000_000`. مع 24 رمز دخل و15 رمز خرج تكون النتيجة `0.0084` سنت. السعران مثال، وسعر الخرج أعلى من سعر الدخل عند معظم المزوّدين.
+
+=== quiz
+q: أين تجد نص الإجابة في رد Chat Completions؟
+correct: في `choices[0].message.content`
+wrong: في `usage.completion_tokens`
+wrong: في `messages[1].content`
+why: `choices` قائمة الردود ولكل رد رسالة لها محتوى. `usage` يحمل الأعداد فقط، و`messages` اسم الحقل في الطلب لا في الرد.
+
+=== quiz
+q: لماذا ترسل قائمة الرسائل كاملة في كل طلب؟
+correct: لأن الخادم لا يحتفظ بالمحادثة بين الطلبات
+wrong: لأن إرسالها كاملة يقلل عدد الرموز
+wrong: لأن النموذج يتجاهل الطلبات القصيرة
+why: الواجهة عديمة الحالة، فكل طلب مستقل. إعادة الإرسال تزيد الرموز ولا تقللها، ولذلك تُختصر المحادثات الطويلة.
+
+=== quiz
+q: ماذا تعني القيمة `length` في `finish_reason`؟
+correct: توقف التوليد عند حد الخرج وقد يكون الرد ناقصاً
+wrong: اكتمل الرد اكتمالاً طبيعياً
+wrong: كان السؤال أطول من المسموح
+why: القيمة `stop` تعني الاكتمال الطبيعي. `length` تعني بلوغ الحد الأقصى لرموز الخرج. السؤال الأطول من نافذة السياق يعيد خطأ HTTP ولا يعيد رداً.
+
+=== interview
+واجهة Chat Completions عديمة الحالة. ما أثر ذلك على تصميم تطبيق محادثة؟
+--- answer
+الخادم لا يخزن الرسائل السابقة، فالتطبيق يخزن السجل ويرسله مع كل طلب. كلما طالت المحادثة زادت رموز الدخل والتكلفة وزمن الرد. لذلك يحدد التطبيق ما يرسله: يقتطع الرسائل القديمة أو يلخصها قبل بلوغ نافذة السياق، ويبقي رسالة `system` في أول القائمة.
+
+=== terms
+Chat Completions | شكل واجهة شائع: قائمة رسائل بأدوار في الطلب، وقائمة `choices` في الرد.
+Role | دور الرسالة: `system` لتعليمات المطوّر، و`user` لطلب المستخدم، و`assistant` لرد النموذج.
+finish_reason | سبب توقف التوليد، مثل `stop` عند الاكتمال و`length` عند بلوغ حد الخرج.
+Base URL | العنوان الأساسي لخدمة النماذج. تغييره ينقل الكود إلى مزوّد آخر متوافق.
+
+=== takeaways
+- استدعاء النموذج طلب HTTP فيه نموذج ورسائل ومفتاح في الترويسة.
+- اقرأ من كل رد النص وسبب التوقف وعدد الرموز.
+- العنوان والمفتاح واسم النموذج تأتي من البيئة، فيعمل الكود مع أي خدمة متوافقة.

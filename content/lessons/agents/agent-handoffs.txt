@@ -1,0 +1,156 @@
+=== meta
+id: agent-handoffs
+title: Multi-Agent Handoffs & Routing
+objective: وجّه تذكرة إلى وكيل متخصص بأدواته وتعليماته، ومرّر ملخصاً منظماً، وأوقف التحويل المتكرر بحد.
+reference: https://docs.langchain.com/oss/python/langchain/multi-agent
+minutes: 35
+
+=== concept
+وكيل واحد بموجّه واحد وقائمة أدوات واحدة يبقى كافياً حتى تكبر المهمة. عند عشرات الأدوات وتعليمات تتعارض، يختار النموذج أدوات خاطئة وتنتفخ الموجّهات. عندها تقسّم العمل بين وكلاء متخصصين: وكيل فرز triage يقرر الوجهة، ووكيل للفواتير، ووكيل للشحن. لكل منهم تعليماته وقائمة أدواته المسموحة التي لا يرى غيرها.
+
+التحويل handoff هو انتقال التذكرة من وكيل إلى آخر. لا تنقل السجل كله، فهذا يعيد تضخيم السياق ويحمل ما لا يخص المتلقي. انقل ملخصاً منظماً: رقم التذكرة، والمشكلة، والمراجع التي ذُكرت. ويفحص الكود كل تحويل: هل يحق للوكيل الحالي التحويل إلى هذه الوجهة؟ وهل الأداة التي يطلبها في قائمته؟
+
+الخطر في التحويل أن يدور: الفواتير تحوّل إلى الشحن، والشحن تعيدها إلى الفواتير. لذلك تعدّ التحويلات وتضع حداً. عند بلوغه تتوقف التذكرة وتُرفع إلى إنسان. وللتقسيم ثمن: كل وكيل يزوره الطلب استدعاء نموذج إضافي، فيزيد الزمن والتكلفة. ابدأ بوكيل واحد، وقس أين يخطئ، ثم قسّم عند الحاجة فقط.
+
+=== use
+يستقبل متجر تذاكر دعم: "شُحنتي وصلت مكسورة وأريد مالي". موضوعها يخص الفواتير والشحن معاً. بلا حد قد يتبادلها وكيلا الفواتير والشحن مرات كثيرة، وكل مرة تكلف استدعاءً وزمناً والعميل ينتظر. وبلا قائمة أدوات لكل وكيل، قد يستعمل وكيل الفرز أداة الإرجاع وهو لا يملك سياقها. الحد وقوائم الأدوات يجعلان مسار التذكرة معروفاً ومحدوداً.
+
+=== code
+MAX_HANDOFFS = 3
+AGENTS = {  # each specialist has its own instructions and its own tool allow-list
+    "triage": {"instructions": "Route the ticket. Never answer it.", "tools": [], "may_hand_to": ["billing", "shipping"]},
+    "billing": {"instructions": "Answer invoice questions.", "tools": ["invoice_status"], "may_hand_to": ["shipping"]},
+    "shipping": {"instructions": "Answer parcel questions.", "tools": ["track_parcel"], "may_hand_to": ["billing"]},
+}
+TICKETS = {"T-1": "I was charged twice for invoice I-9", "T-2": "Where is my parcel P-3?",
+           "T-3": "A parcel arrived broken and I want the money back"}
+SCRIPT = {  # recorded decisions of the model, keyed by (ticket, agent)
+    ("T-1", "triage"): {"handoff": "billing", "summary": {"issue": "double charge", "refs": ["I-9"]}},
+    ("T-1", "billing"): {"tool": "invoice_status", "answer": "Invoice I-9 was charged twice, refund queued."},
+    ("T-2", "triage"): {"handoff": "shipping", "summary": {"issue": "parcel location", "refs": ["P-3"]}},
+    ("T-2", "shipping"): {"tool": "track_parcel", "answer": "Parcel P-3 is at the local depot."},
+    ("T-3", "triage"): {"handoff": "billing", "summary": {"issue": "broken parcel refund", "refs": []}},
+    ("T-3", "billing"): {"handoff": "shipping", "summary": {"issue": "broken parcel refund", "refs": []}},
+    ("T-3", "shipping"): {"handoff": "billing", "summary": {"issue": "broken parcel refund", "refs": []}},
+}
+
+
+def run(ticket_id: str) -> tuple:
+    agent, handoffs, route, context = "triage", 0, ["triage"], {"ticket_id": ticket_id, "text": TICKETS[ticket_id]}
+    while True:
+        spec = AGENTS[agent]
+        print(f"  {agent}: tools={spec['tools']} context={sorted(context)}")
+        decision = SCRIPT[ticket_id, agent]
+        if "handoff" in decision:
+            target = decision["handoff"]
+            if target not in spec["may_hand_to"]:
+                raise PermissionError(f"{agent} may not hand off to {target}")
+            if handoffs == MAX_HANDOFFS:
+                return route, "escalated to a person: handoff limit"
+            handoffs += 1
+            agent, context = target, {"ticket_id": ticket_id, **decision["summary"]}  # a summary, not the history
+            route.append(agent)
+            continue
+        if decision["tool"] not in spec["tools"]:
+            raise PermissionError(f"{agent} may not use {decision['tool']}")
+        return route, decision["answer"]
+
+
+if __name__ == "__main__":
+    for ticket_id in TICKETS:
+        print(ticket_id, TICKETS[ticket_id])
+        route, result = run(ticket_id)
+        print("  route:", " -> ".join(route), "|", result)
+
+=== output
+T-1 I was charged twice for invoice I-9
+  triage: tools=[] context=['text', 'ticket_id']
+  billing: tools=['invoice_status'] context=['issue', 'refs', 'ticket_id']
+  route: triage -> billing | Invoice I-9 was charged twice, refund queued.
+T-2 Where is my parcel P-3?
+  triage: tools=[] context=['text', 'ticket_id']
+  shipping: tools=['track_parcel'] context=['issue', 'refs', 'ticket_id']
+  route: triage -> shipping | Parcel P-3 is at the local depot.
+T-3 A parcel arrived broken and I want the money back
+  triage: tools=[] context=['text', 'ticket_id']
+  billing: tools=['invoice_status'] context=['issue', 'refs', 'ticket_id']
+  shipping: tools=['track_parcel'] context=['issue', 'refs', 'ticket_id']
+  billing: tools=['invoice_status'] context=['issue', 'refs', 'ticket_id']
+  route: triage -> billing -> shipping -> billing | escalated to a person: handoff limit
+
+=== walkthrough
+- `AGENTS` ثلاثة وكلاء، لكل منهم `instructions` و`tools` و`may_hand_to`. وكيل الفرز بلا أدوات لأنه يوجّه فقط. في نظام حقيقي تدخل التعليمات في موجّه الوكيل، وتدخل `tools` في الطلب.
+- `SCRIPT` قرارات النموذج المسجلة بحسب التذكرة والوكيل. التحويل يحمل `summary`، والإجابة تحمل أداة ونصاً.
+- `run` تبدأ بوكيل الفرز، وتطبع أدوات الوكيل الحالي ومفاتيح السياق الذي استلمه. السياق الأول فيه `text` وهو نص العميل، والسياق بعد التحويل ملخص منظم فقط.
+- عند قرار تحويل تفحص الدالة أن الوجهة في `may_hand_to`، ثم تفحص العدّاد: لو بلغ `MAX_HANDOFFS` تتوقف التذكرة وتعيد رسالة رفع إلى إنسان. وإلا تزيد العدّاد وتمرر الملخص وتنتقل.
+- عند قرار إجابة تفحص أن الأداة ضمن `tools` الوكيل الحالي، وإلا رفعت `PermissionError`. القرار بيد النموذج، لكن الصلاحية بيد الكود.
+- الخرج: التذكرتان `T-1` و`T-2` تمران بوكيلين فقط، لكل منهما أدواته. التذكرة `T-3` تدور بين الفواتير والشحن حتى يوقفها الحد بعد ثلاثة تحويلات، فتصير أربعة استدعاءات نموذج بلا جواب.
+
+=== practice
+ابدأ بوكيل واحد وقِس أين يخطئ ويتأخر. قسّم عندما تتعارض التعليمات أو تكثر الأدوات فيخطئ النموذج في الاختيار.
+
+أعطِ كل وكيل أدواته فقط، وافحص ذلك بالكود عند كل استدعاء. لا تعتمد على أن التعليمات وحدها ستمنع استعمال أداة.
+
+مرّر ملخصاً منظماً بحقول محددة عند التحويل: المعرّف والمشكلة والمراجع. لا تمرر السجل كاملاً إلا لسبب واضح.
+
+حدد من يحق له التحويل إلى من، وضع حداً أقصى لعدد التحويلات، وسلّم التذكرة إلى إنسان عند بلوغه.
+
+سجّل مسار كل تذكرة وعدد استدعاءات النموذج فيها، وقارنه بحل الوكيل الواحد قبل أن تقرر أن التقسيم يستحق.
+
+=== mistake
+العَرَض: تتأخر الردود وترتفع الفاتورة، ويظهر في السجلات أن التذكرة نفسها مرت بالوكلاء أنفسهم مرات. السبب تحويل دائري بين وكيلين لا يملك أي منهما حلها، ولا حد يوقفه. التحقق: اطبع المسار لكل تذكرة، وأضف اختباراً يغذي الحلقة بقرارات تحويل دائرية ويتوقع أن تنتهي برفع إلى إنسان بعد `MAX_HANDOFFS` تحويلات.
+
+=== comparison
+الأسلوب الهش وكيل ضخم بموجّه طويل وأدوات كثيرة، أو شبكة وكلاء تتحول بحرية وتمرر السجل كله. الأسلوب المعروض وكلاء ضيقون، لكل منهم أدوات وصلاحية تحويل محددة، وتنتقل بينهم ملخصات منظمة، وحد يوقف الدوران. ولا يُلجأ إليه إلا بعد أن يثبت القياس أن وكيلاً واحداً لا يكفي.
+
+=== exercise
+اجعل `MAX_HANDOFFS = 2` وشغّل `run("T-3")`. ما المسار؟
+--- solution
+المسار `triage -> billing -> shipping` ثم `escalated to a person: handoff limit`. بعد تحويلين يكون العدّاد 2، ويصل قرار التحويل الثالث فتتوقف الدالة قبل أن تنتقل. عدد استدعاءات النموذج 3.
+
+=== exercise
+اجعل قرار `("T-2", "triage")` هو `{"tool": "track_parcel", "answer": "x"}`. ماذا يحدث ولماذا؟
+--- solution
+ترفع `run("T-2")` الخطأ `PermissionError: triage may not use track_parcel`، لأن `tools` الفرز قائمة فارغة. النموذج اقترح أداة ليست له، والكود هو الذي منعها.
+
+=== exercise
+اجعل `AGENTS["shipping"]["may_hand_to"] = []` وشغّل `run("T-3")`. ما النتيجة، وما الفرق عن الحد؟
+--- solution
+ترفع `PermissionError: shipping may not hand off to billing` عند قرار الشحن، قبل بلوغ الحد. الحد يوقف الدوران العام، أما `may_hand_to` فيمنع مساراً محدداً من الأصل. الأفضل استعمال الاثنين.
+
+=== quiz
+q: لماذا يُمرَّر ملخص منظم عند التحويل بدل السجل كله؟
+correct: لأن السجل الكامل يضخّم سياق الوكيل المتلقي بما لا يخصه
+wrong: لأن الوكلاء لا يستطيعون قراءة الرسائل القديمة
+wrong: لأن الملخص يمنع الدوران بين الوكلاء
+why: المتلقي يحتاج المشكلة والمراجع. السجل يرفع الرموز والتشويش. الدوران يمنعه الحد وقيود التحويل لا الملخص.
+
+=== quiz
+q: ما فائدة قائمة أدوات منفصلة لكل وكيل مع أن التعليمات تقول للنموذج ما يفعل؟
+correct: الكود يرفض الأداة غير المسموحة مهما اقترح النموذج، فالصلاحية لا تعتمد على الطاعة
+wrong: النموذج لا يرى الأدوات الأخرى أصلاً ولا يقترحها
+wrong: تقليل عدد الوكلاء المطلوبين
+why: النموذج قد يقترح أداة خارج قائمته، والفحص في الكود يمنعها. القائمة الأقصر تحسّن الاختيار لكنها ليست الحماية الوحيدة، ولا تقلل عدد الوكلاء.
+
+=== quiz
+q: ما التكلفة الأساسية لتقسيم العمل بين وكلاء؟
+correct: استدعاءات نموذج إضافية تزيد الزمن والتكلفة
+wrong: فقدان القدرة على استعمال الأدوات
+wrong: حاجة كل وكيل إلى نموذج مختلف
+why: كل وكيل يزوره الطلب استدعاء إضافي، وهذا سبب البدء بوكيل واحد والقياس. الأدوات تبقى متاحة، ويستعمل الوكلاء النموذج نفسه عادة.
+
+=== interview
+متى تقسم وكيلاً إلى عدة وكلاء، وكيف تحمي النظام من الفوضى؟
+--- answer
+أبدأ بوكيل واحد وأقيس أخطاءه وزمنه. أقسم عندما تكبر التعليمات والأدوات حتى يخطئ النموذج في الاختيار. لكل وكيل تعليمات وقائمة أدوات يفحصها الكود، ومن يحق له التحويل إليه. أمرر عند التحويل ملخصاً منظماً لا السجل، وأضع حداً لعدد التحويلات يرفع التذكرة إلى إنسان. وأقارن عدد الاستدعاءات والزمن بالحل ذي الوكيل الواحد لأن كل وكيل يضيف استدعاءً.
+
+=== terms
+Handoff | نقل المهمة من وكيل إلى وكيل آخر مع ملخص منظم لما يلزم المتلقي.
+Triage Agent | وكيل وظيفته تحديد الوجهة المناسبة للطلب، ولا يجيب عنه بنفسه.
+Tool Allow-list | قائمة الأدوات التي يحق لوكيل بعينه استعمالها، ويفرضها الكود عند كل استدعاء.
+Handoff Limit | أقصى عدد تحويلات للتذكرة الواحدة قبل أن تُرفع إلى إنسان.
+
+=== takeaways
+- ابدأ بوكيل واحد، وقسّم بعد القياس، فكل وكيل استدعاء إضافي.
+- لكل وكيل أدواته وصلاحية تحويله، ويفرضها الكود لا التعليمات.
+- مرّر ملخصاً منظماً، وضع حداً للتحويل يرفع التذكرة إلى إنسان.

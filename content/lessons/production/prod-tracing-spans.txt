@@ -1,0 +1,190 @@
+=== meta
+id: prod-tracing-spans
+title: Tracing a Model Request with Spans
+objective: ابنِ متتبعاً صغيراً يسجل لكل طلب نموذج شجرة spans بأزمنتها وسماتها، دون حفظ نص السؤال أو الجواب.
+reference: https://opentelemetry.io/docs/concepts/signals/traces/
+minutes: 30
+
+=== concept
+السجل log يخبرك أن حدثاً وقع. الـ trace يخبرك أين ذهب زمن طلب واحد. الـ trace شجرة من الـ spans، وكل span مرحلة لها اسم ووقت بدء ومدة ومعرّف أب `parent_id` وسمات attributes وحالة نجاح أو خطأ. لطلب سؤال على مستندات ثلاثة spans تحت جذر واحد: استرجاع، وتوليد، وتحقق. حين يصبح الطلب بطيئاً تفتح شجرته وترى المرحلة المسؤولة، ولا تخمّن من متوسطات.
+
+تحتاج الشجرة قواعد تسمية، وإلا سمّى كل فريق السمة بشكل مختلف. OpenTelemetry تنشر اتفاقيات تسمية للذكاء الاصطناعي التوليدي بأسماء تبدأ بـ `gen_ai.`. اسم span الاستدعاء حسب الاتفاقية هو العملية ثم النموذج، مثل `chat example-model`، ونوعه `CLIENT`. من سماته في المثال: `gen_ai.operation.name` و`gen_ai.provider.name` و`gen_ai.request.model` و`gen_ai.usage.input_tokens` و`gen_ai.usage.output_tokens` و`gen_ai.response.finish_reasons`، وللخطأ `error.type`. تحمل الاتفاقية أيضاً `gen_ai.prompt.name` و`gen_ai.prompt.version`، فتربط كل استدعاء بإصدار التعليمات الذي ولّده. حالة هذه الاتفاقيات في توثيقها Development، أي قد تتغير الأسماء، فاقرأ الصفحة الحالية قبل أن تعتمدها. أما المراحل التي لا تخص النموذج، مثل الاسترجاع والتحقق، فلا تضع لها أسماء `gen_ai.`، وسمّ سماتها بمساحة اسمك أنت، مثل `app.documents.count`.
+
+نص التعليمات والسؤال والجواب حساس وكبير. الاتفاقية نفسها تقول إن المكتبات لا ينبغي أن تسجله افتراضياً، وتجعل سماته `gen_ai.input.messages` و`gen_ai.output.messages` اختيارية بقرار صريح منك. لذلك يسجّل المثال أعداد الرموز والأزمنة فقط. وأخيراً أخذ العيّنات sampling: تتبع كل طلب مكلف في التخزين، فتقرر عند الجذر هل يُحفظ الـ trace كله، وكل span فيه يتبع قرار الجذر. تُرسل الـ traces عادة عبر OpenTelemetry Collector إلى مخزن وواجهة مثل Jaeger أو Grafana Tempo أو منصات APM التجارية أو أدوات مخصصة لمراقبة النماذج.
+
+=== use
+يشتكي مستخدمو ميزة أسئلة المستندات من بطء متقطع. لوحة المقاييس تعرض متوسطاً مقبولاً، ولا تقول أي مرحلة تبطئ. مع الـ traces تفتح طلباً بطيئاً فتجد أن الاسترجاع 40 ميلي ثانية والتوليد 900 والتحقق 5. وحين ينتهي طلب بمهلة تظهر في الشجرة المرحلة التي فشلت ونوع الخطأ. من يسجل نص الأسئلة داخل الـ traces ينقل بيانات العملاء إلى نظام مراقبة أوسع وصولاً وأطول احتفاظاً، فيحوّل أداة تشخيص إلى مصدر تسريب.
+
+=== code
+import hashlib
+from contextlib import contextmanager
+
+
+class FakeClock:
+    now_ms = 0
+
+    def advance(self, ms):
+        self.now_ms += ms
+
+
+class Tracer:
+    def __init__(self, clock, sample_percent=100):
+        self.clock, self.sample_percent = clock, sample_percent
+        self.spans, self._stack, self._traces, self._ids = [], [], 0, 0
+
+    def _sampled(self, trace_id):
+        return int(hashlib.sha256(trace_id.encode()).hexdigest(), 16) % 100 < self.sample_percent
+
+    @contextmanager
+    def span(self, name, **attributes):
+        parent = self._stack[-1] if self._stack else None
+        if parent is None:
+            self._traces += 1
+            trace_id = f"t{self._traces}"
+        else:
+            trace_id = parent["trace_id"]
+        self._ids += 1
+        sampled = self._sampled(trace_id) if parent is None else parent["sampled"]
+        rec = {"trace_id": trace_id, "span_id": f"s{self._ids}", "name": name, "sampled": sampled,
+               "parent_id": parent["span_id"] if parent else None,
+               "start": self.clock.now_ms, "attributes": dict(attributes), "status": "ok"}
+        self._stack.append(rec)
+        try:
+            yield rec["attributes"]
+        except Exception as exc:
+            rec["status"] = "error"
+            rec["attributes"]["error.type"] = type(exc).__name__
+            raise
+        finally:
+            self._stack.pop()
+            rec["duration_ms"] = self.clock.now_ms - rec["start"]
+            if sampled:
+                self.spans.append(rec)
+
+
+def answer(tracer, clock, question, fail=False):
+    with tracer.span("request", **{"app.route": "/ask"}):
+        with tracer.span("retrieve") as a:
+            clock.advance(40)
+            a["app.documents.count"] = 3
+        with tracer.span("chat example-model") as a:
+            a.update({"gen_ai.operation.name": "chat", "gen_ai.provider.name": "example-provider",
+                      "gen_ai.request.model": "example-model", "gen_ai.prompt.name": "support-answer",
+                      "gen_ai.prompt.version": "v2"})
+            clock.advance(900)
+            if fail:
+                raise TimeoutError("provider timed out")
+            a.update({"gen_ai.usage.input_tokens": 850, "gen_ai.usage.output_tokens": 120,
+                      "gen_ai.response.finish_reasons": ["stop"]})
+        with tracer.span("validate") as a:
+            clock.advance(5)
+            a["app.validation.passed"] = True
+
+
+def print_tree(spans, trace_id, parent=None, depth=0):
+    for s in sorted(spans, key=lambda s: s["start"]):
+        if s["trace_id"] == trace_id and s["parent_id"] == parent:
+            print(f"{'  ' * depth}{s['name']} {s['duration_ms']} ms {s['status']}")
+            print_tree(spans, trace_id, s["span_id"], depth + 1)
+
+
+if __name__ == "__main__":
+    clock = FakeClock()
+    tracer = Tracer(clock)
+    answer(tracer, clock, "Where is invoice A-7?")
+    print_tree(tracer.spans, "t1")
+    print(*(f"{k}={v}" for k, v in next(s for s in tracer.spans if s["name"].startswith("chat"))["attributes"].items()), sep="\n")
+    assert "A-7" not in repr(tracer.spans)
+    try:
+        answer(tracer, clock, "Refund?", fail=True)
+    except TimeoutError:
+        print([(s["name"], s["status"], s["attributes"].get("error.type")) for s in tracer.spans[-3:]])
+    sampled = Tracer(FakeClock(), sample_percent=30)
+    for _ in range(100):
+        answer(sampled, sampled.clock, "q")
+    print("kept traces:", len({s["trace_id"] for s in sampled.spans}), "of 100")
+
+=== output
+request 945 ms ok
+  retrieve 40 ms ok
+  chat example-model 900 ms ok
+  validate 5 ms ok
+gen_ai.operation.name=chat
+gen_ai.provider.name=example-provider
+gen_ai.request.model=example-model
+gen_ai.prompt.name=support-answer
+gen_ai.prompt.version=v2
+gen_ai.usage.input_tokens=850
+gen_ai.usage.output_tokens=120
+gen_ai.response.finish_reasons=['stop']
+[('retrieve', 'ok', None), ('chat example-model', 'error', 'TimeoutError'), ('request', 'error', 'TimeoutError')]
+kept traces: 24 of 100
+
+=== walkthrough
+- `FakeClock` ساعة بميلي ثانية تتحرك فقط حين تستدعي `advance`. بها تصبح الأزمنة في الخرج ثابتة، فلا يقرأ منطق الاختبار الساعة الحقيقية ولا ينتظر.
+- `Tracer.span` مدير سياق context manager. عند الدخول يبني سجل span ويأخذ أباه من أعلى `_stack`، فيصبح تداخل كتل `with` هو تداخل الشجرة. عند الخروج يحسب `duration_ms` من الساعة ويضيف السجل إلى `spans`.
+- قرار العيّنة يؤخذ مرة واحدة عند الجذر: `_sampled` تحوّل معرّف الـ trace إلى رقم من 0 إلى 99 بالتجزئة وتقارنه بـ `sample_percent`. بقية الـ spans ترث القيمة من الأب، فلا يُحفظ trace مبتور. الاستدعاء 100 مرة بنسبة 30 يحفظ 24 trace، والعدد قريب من النسبة لا مطابق لها.
+- كتلة `except` داخل `span` تضع الحالة `error` وتسجل `error.type` باسم صنف الاستثناء فقط، ثم تعيد رفعه. رسالة الاستثناء قد تحمل نصاً خاصاً فلا تُسجل.
+- `answer` ترسم المراحل الثلاث تحت جذر `request`. السمات في span الاستدعاء من اتفاقية `gen_ai.`، وفي span الاسترجاع والتحقق من مساحة `app.`. السؤال يدخل الدالة لكنه لا يدخل أي سمة، والتأكيد `assert "A-7" not in repr(tracer.spans)` يثبت ذلك.
+- في الطلب الفاشل يظهر `chat example-model` و`request` بالحالة `error`، أما `retrieve` فبقي `ok`، وتتبع الشجرة بذلك أين وقع الفشل. لاحظ أن الـ spans تُضاف عند إغلاقها، فالابن يظهر في القائمة قبل أبيه، ولذلك تطبع `print_tree` مرتبة بوقت البدء.
+
+=== practice
+أنشئ trace واحداً لكل طلب وspan لكل مرحلة لها زمن يهمك، لا لكل دالة. سمّ الـ spans بأسماء ثابتة منخفضة التنوع، وضع المتغيرات في السمات. سجّل أعداد الرموز وإصدار التعليمات والنموذج وسبب التوقف، ولا تسجل نص السؤال ولا الجواب إلا بإعداد صريح في بيئة معزولة. ضع نسبة عيّنات أقل من 100 عندما يكبر الحجم، وراجع إن كانت تُسقط الطلبات الفاشلة التي تحتاجها. مرّر معرّف الـ trace في سجلاتك حتى تنتقل من سطر سجل إلى شجرته.
+
+=== mistake
+شجرة تظهر فيها كل المراحل في مستوى واحد دون أب تعني أن الـ span الأب لم يكن مفتوحاً حين بدأ الابن، غالباً لأن المرحلة تعمل في مهمة منفصلة أو خيط آخر ولم يُمرَّر سياق الـ trace إليها. افحص قيمة `parent_id` لكل span. وإن اختفت طلبات فاشلة من الـ traces فتحقق من نسبة العيّنات: القرار عند الجذر قبل أن يُعرف مصير الطلب، وتسمى العيّنة التي تقرر بعد الانتهاء tail sampling وتحتاج خدمة وسيطة تجمع الـ trace كله.
+
+=== comparison
+الأسلوب الهش يسجّل سطر log واحداً بعد انتهاء الطلب فيه الزمن الكلي ونص السؤال والجواب. لا يدل على المرحلة البطيئة، ويخزن بيانات المستخدم. الأسلوب المعروض يسجل شجرة بأزمنة كل مرحلة وسمات بأسماء متفق عليها، ويترك النص خارجها، ويقرر الحفظ بنسبة عيّنات.
+
+=== exercise
+اجعل نسبة العيّنات صفراً: `Tracer(clock, 0)` ثم نفّذ `answer` مرة واحدة. ماذا تحتوي `tracer.spans`، وهل نُفّذ الطلب فعلاً؟
+--- solution
+أنشئ `c = FakeClock()` و`t = Tracer(c, 0)` ثم `answer(t, c, "q")`. تبقى `t.spans` قائمة فارغة، لأن `_sampled` ترفض كل trace والسجلات لا تُضاف. الطلب نفسه عمل كاملاً وتقدمت الساعة 945 ميلي ثانية، فالعيّنات تخص التسجيل فقط ولا تغير سلوك الخدمة.
+
+=== exercise
+أضف مرحلة `rerank` تأخذ 10 ميلي ثانية داخل كتلة `retrieve` ثم اطبع الشجرة. ما مدة `retrieve` الآن، وأين يظهر `rerank`؟
+--- solution
+داخل كتلة `with tracer.span("retrieve") as a:` وبعد سطر `a["app.documents.count"] = 3` أضف `with tracer.span("rerank"):` وتحتها `clock.advance(10)`. تصبح مدة `retrieve` 50 لأنها تشمل ابنها، ويظهر `rerank 10 ms ok` مزاحاً تحت `retrieve`، ويصير الجذر `request 955 ms`.
+
+=== exercise
+اكتب سطرين بعد `answer` يطبعان اسم أبطأ span ابن في الـ trace الأول.
+--- solution
+استعمل `kids = [s for s in tracer.spans if s["trace_id"] == "t1" and s["parent_id"]]` ثم `print(max(kids, key=lambda s: s["duration_ms"])["name"])`. يطبع `chat example-model`. شرط `parent_id` يستبعد الجذر `request` لأنه يشمل كل المراحل فمدته دائماً الأكبر.
+
+=== quiz
+q: لماذا لا يسجل المثال سؤال المستخدم في سمات الـ spans؟
+correct: لأن نص السؤال والجواب حساس وكبير، وتسجيله قرار صريح لا افتراض
+wrong: لأن الـ spans لا تقبل سمات نصية
+wrong: لأن السؤال يظهر أصلاً في اسم الـ span
+why: السمات تقبل النصوص، وتوثيق OpenTelemetry نفسه يجعل تسجيل المحتوى اختيارياً بقرار المستخدم. الخطر في انتقال بيانات العملاء إلى نظام مراقبة أوسع وصولاً، لا في عجز تقني.
+
+=== quiz
+q: ما فائدة قرار العيّنة عند الجذر وحده وتوريثه إلى بقية الـ spans؟
+correct: يُحفظ الـ trace كاملاً أو لا يُحفظ، فلا تبقى شجرة ناقصة
+wrong: يضمن حفظ كل الطلبات الفاشلة
+wrong: يجعل الطلبات أسرع لأن التسجيل يتوقف
+why: القرار يُتخذ قبل أن يُعرف مصير الطلب، فقد يسقط طلب فاشل. الحفظ الكامل أو الإسقاط الكامل يمنع الأشجار المبتورة. والطلب ينفَّذ في الحالتين بالزمن نفسه تقريباً.
+
+=== quiz
+q: ظهرت مراحل الطلب كلها بلا أب. ما أرجح سبب؟
+correct: لم يُمرَّر سياق الـ trace إلى المرحلة، فبدأ span جديد بلا أب
+wrong: مدة المراحل أقصر من ميلي ثانية
+wrong: نسبة العيّنات أقل من 100
+why: الأب يؤخذ من الـ span المفتوح وقت البدء. إن عملت المرحلة في مهمة أخرى بلا سياق فلا أب لها. المدد القصيرة لا تغير الأب، والعيّنة تُسقط الـ trace كله لا أباه فقط.
+
+=== interview
+كيف تتتبع طلب RAG في الإنتاج دون أن تسرّب بيانات المستخدمين؟
+--- answer
+أنشئ trace لكل طلب وspan لكل مرحلة: استرجاع وتوليد وتحقق، وأسجل فيها الأزمنة وأعداد الرموز واسم النموذج وإصدار التعليمات وسبب التوقف ونوع الخطأ. لا أسجل نص السؤال ولا الجواب ولا الوثائق المسترجعة افتراضياً، فهذه المحتويات اختيارية في اتفاقيات OpenTelemetry وأفعّلها في بيئة معزولة فقط. أحدد نسبة عيّنات لضبط التكلفة، وأفكر في tail sampling إن احتجت كل الأخطاء. وأضيف معرّف الـ trace إلى السجلات للانتقال بينهما.
+
+=== terms
+Trace | شجرة spans تصف مسار طلب واحد من بدايته إلى نهايته.
+Span | مرحلة واحدة في الـ trace لها اسم ومدة وأب وسمات وحالة.
+Sampling | قرار حفظ نسبة من الـ traces بدل كلها لضبط التخزين والتكلفة.
+Attribute | زوج مفتاح وقيمة يوصّف الـ span، مثل اسم النموذج أو عدد الرموز.
+
+=== takeaways
+- الـ trace شجرة spans: الزمن لكل مرحلة، لا متوسط للطلب كله.
+- استعمل أسماء `gen_ai.` الموثقة لاستدعاء النموذج وسجل الرموز والإصدار، وأبقِ نص السؤال والجواب خارج السمات افتراضياً.
+- قرّر العيّنة عند الجذر ليبقى الـ trace كاملاً، وتذكر أنها قد تسقط الطلبات الفاشلة.

@@ -1,0 +1,136 @@
+=== meta
+id: ai-choose-technique
+title: Prompting, RAG, Tools or Fine-Tuning?
+objective: اكتب دالة تختار التقنية المناسبة لمتطلبات ميزة، من التعليمات إلى الاسترجاع إلى الأدوات إلى التدريب الإضافي، وطبّقها على أربع حالات.
+reference: https://developers.openai.com/api/docs/guides/model-optimization
+minutes: 25
+
+=== concept
+أمامك أربع أدوات لتحسين ميزة مبنية على نموذج، وتصعد بينها بالترتيب من الأرخص. ابدأ دائماً بتعليمات واضحة prompting: المهمة، وشكل الرد، وأمثلة قليلة. كثير من الميزات لا تحتاج أكثر من ذلك.
+
+إذا كان النموذج يفتقد المعرفة، لأنها بيانات شركتك الخاصة أو معلومات أحدث من تدريبه، فأضف الاسترجاع retrieval، وهو أساس RAG: ابحث عن المستندات المناسبة وضعها في الطلب. إذا كانت الميزة تحتاج فعلاً، مثل قراءة حالة طلب الآن أو إلغاء اشتراك، أو حساباً دقيقاً، فأضف الأدوات tools: النموذج يطلب استدعاء دالة من كودك، وكودك ينفذها ويعيد النتيجة.
+
+التدريب الإضافي fine-tuning يأتي أخيراً. معناه أن تكمل تدريب نموذج جاهز على أمثلة من عندك: مدخل والرد الصحيح له. طرق مثل LoRA لا تعدّل أوزان النموذج كلها، بل تدرّب مجموعة صغيرة من الأوزان الإضافية adapters فوقها، فيقل الحساب والذاكرة. التدريب يغيّر السلوك: الأسلوب، والشكل، والدقة في مهمة ضيقة، أو يسمح بنموذج أصغر وأرخص عند حجم كبير. لا تستعمله لإضافة حقائق، فالحقائق تتغير والاسترجاع يحدّثها فوراً. وله تكاليف: بيانات مصنّفة ومراجَعة، وتقييمات تثبت التحسن، وإعادة تدريب عند تغيير النموذج الأساسي. لذلك تحتاج قبله أمثلة مصنّفة، وتعليمات وصلت إلى حدها في التقييمات. والتقنيات تجتمع: مساعد دعم واحد قد يستعمل التعليمات والاسترجاع والأدوات معاً.
+
+=== use
+فريق يريد مساعداً يجيب عن أسئلة سياسات الشركة، ويقترح أحد أعضائه تدريب نموذج على مستندات السياسات. بعد أسابيع من تجهيز البيانات يتغير بند الاسترداد، فيجيب النموذج بالبند القديم حتى إعادة التدريب. الاسترجاع كان سيحل المشكلة في أيام، ويعكس كل تحديث في المستندات من الطلب التالي.
+
+=== code
+from dataclasses import dataclass
+
+
+@dataclass
+class Requirements:
+    missing_knowledge: bool = False   # needs private or fresh data the model never saw
+    needs_action: bool = False        # must read live data, change something, or compute exactly
+    behaviour_gap: bool = False       # style, format or cost at scale still wrong after good prompting
+    labelled_examples: int = 0        # how many reviewed input/output pairs exist
+
+
+def choose(req: Requirements) -> list:
+    """Escalate from the cheapest technique. Each step is added only for a stated reason."""
+    plan = ["prompt: clear instructions and examples"]
+    if req.missing_knowledge:
+        plan.append("retrieval: put the relevant documents in the prompt")
+    if req.needs_action:
+        plan.append("tools: let the model call your code and APIs")
+    if req.behaviour_gap:
+        if req.labelled_examples >= 500:  # example threshold, not a rule
+            plan.append("fine-tune: train on labelled examples, then compare with evals")
+        else:
+            plan.append("collect labelled examples before any fine-tuning")
+    return plan
+
+
+SCENARIOS = {
+    "FAQ over company documents": Requirements(missing_knowledge=True),
+    "Order status for a customer": Requirements(needs_action=True),
+    "Tone tagging, 1M messages a day": Requirements(behaviour_gap=True, labelled_examples=20000),
+    "Summarise a pasted email": Requirements(),
+}
+
+if __name__ == "__main__":
+    for name, requirements in SCENARIOS.items():
+        print(name)
+        for step in choose(requirements):
+            print("  -", step)
+
+=== output
+FAQ over company documents
+  - prompt: clear instructions and examples
+  - retrieval: put the relevant documents in the prompt
+Order status for a customer
+  - prompt: clear instructions and examples
+  - tools: let the model call your code and APIs
+Tone tagging, 1M messages a day
+  - prompt: clear instructions and examples
+  - fine-tune: train on labelled examples, then compare with evals
+Summarise a pasted email
+  - prompt: clear instructions and examples
+
+=== walkthrough
+- `Requirements` تصف الميزة بأربعة حقول: معرفة ناقصة، وحاجة إلى فعل أو بيانات حية، وفجوة سلوك بقيت بعد تعليمات جيدة، وعدد الأمثلة المصنّفة.
+- `choose` تبدأ القائمة دائماً بالتعليمات، ثم تضيف كل تقنية فقط عند وجود سببها. الترتيب في القائمة هو ترتيب التصعيد.
+- فرع التدريب يشترط فجوة سلوك وأمثلة كافية معاً. الرقم 500 مثال للتوضيح لا قاعدة، فالعدد اللازم يحدده التقييم.
+- الحالة الأولى تحتاج معرفة الشركة فتأخذ الاسترجاع، والثانية تحتاج حالة الطلب الحية فتأخذ أداة.
+- الحالة الثالثة وحدها تصل إلى التدريب: مهمة ضيقة بحجم كبير وبيانات مصنّفة. الرابعة لا تحتاج إلا تعليمات، لأن النص الذي يُلخَّص موجود في الطلب.
+
+=== practice
+ابدأ بتعليمات واضحة ومجموعة تقييم صغيرة قبل أي تقنية أخرى. اسأل عن كل فشل: هل ينقص النموذج معلومة، أم قدرة على فعل، أم سلوك. المعلومة تُحل بالاسترجاع، والفعل بالأدوات، والسلوك بتعليمات أفضل ثم بالتدريب. لا تبدأ التدريب قبل أن تملك أمثلة مصنّفة وتقييماً يقارن النتيجة بالتعليمات وحدها. وتأكد من أن المزوّد أو النموذج الذي تستعمله يتيح التدريب أصلاً، فهذا يتغير.
+
+=== mistake
+العرَض: نموذج مدرَّب على مستندات الشركة يجيب بمعلومات قديمة، أو يخلط بين بندين متشابهين. السبب أن التدريب استُعمل لإضافة حقائق، والتدريب لا يحفظ الحقائق بدقة ولا يتحدث مع المستندات. للتحقق، اسأله عن بند تغيّر بعد التدريب. الحل استرجاع البند الحالي ووضعه في الطلب.
+
+=== comparison
+الأسلوب الهش يختار التقنية الأشهر أو الأكثر إثارة، فيبدأ بالتدريب أو بنظام وكلاء معقد لمشكلة كانت تحلها تعليمات أوضح. الأسلوب المعروض يصعد خطوة بسبب مقاس: يبدأ بالتعليمات، ويضيف الاسترجاع للمعرفة، والأدوات للفعل، والتدريب للسلوك عند الحجم، ويقارن كل خطوة بالتقييمات.
+
+=== exercise
+أضف حالة `Refund assistant`: يجيب من سياسة الاسترداد ثم ينشئ طلب استرداد في النظام. ما الخطوات التي تعيدها `choose`؟
+--- solution
+أضف `"Refund assistant": Requirements(missing_knowledge=True, needs_action=True)`. الناتج ثلاث خطوات: `prompt` ثم `retrieval` ثم `tools`. السياسة معرفة خاصة تُسترجع، وإنشاء الطلب فعل يحتاج أداة، والتقنيات تجتمع في ميزة واحدة.
+
+=== exercise
+غيّر حالة تصنيف النبرة لتكون `labelled_examples=40`. ماذا تقترح `choose`، ولماذا هذا أفضل من التدريب الآن؟
+--- solution
+الناتج `prompt` ثم `collect labelled examples before any fine-tuning`. أربعون مثالاً لا تكفي لتدريب يمكن الوثوق به ولا لتقييم يثبت التحسن. اجمع أمثلة مراجَعة أولاً، واستعمل بعضها أمثلة داخل التعليمات في الأثناء.
+
+=== exercise
+زميل يقترح تدريب النموذج ليعرف كتالوج المنتجات الجديد. أضف إلى `Requirements` الحقل `teach_facts: bool = False`، واجعل `choose` توجّهه إلى الاسترجاع لا إلى التدريب.
+--- solution
+أضف الحقل، وغيّر الشرط إلى `if req.missing_knowledge or req.teach_facts:`. الطلب `choose(Requirements(teach_facts=True))` يعيد `prompt` ثم `retrieval`. الكتالوج حقائق تتغير، فمكانها الطلب عبر الاسترجاع، والتدريب لا يُختار لهذا السبب أبداً.
+
+=== quiz
+q: مساعد يجب أن يخبر العميل بحالة طلبه الآن. ما التقنية المناسبة؟
+correct: أداة يستدعيها النموذج لقراءة حالة الطلب من نظامك
+wrong: تدريب النموذج على سجل الطلبات
+wrong: تعليمات أطول تصف حالات الطلب الممكنة
+why: حالة الطلب بيانات حية تتغير كل دقيقة، فلا يحفظها تدريب ولا تصفها تعليمات. الأداة تقرأ القيمة الحالية لحظة السؤال.
+
+=== quiz
+q: متى يكون التدريب الإضافي خياراً معقولاً؟
+correct: مهمة ضيقة بحجم كبير وأمثلة مصنّفة وتعليمات وصلت إلى حدها في التقييمات
+wrong: عندما تريد أن يعرف النموذج مستندات الشركة
+wrong: في بداية المشروع قبل كتابة أي تعليمات
+why: التدريب يغيّر السلوك ويحتاج بيانات وتقييماً، فيأتي بعد استنفاد التعليمات. المعرفة مكانها الاسترجاع. البدء به يضيع وقتاً على مشكلة قد تحلها تعليمات.
+
+=== quiz
+q: ماذا يفعل LoRA؟
+correct: يدرّب مجموعة صغيرة من الأوزان الإضافية ويترك أوزان النموذج الأصلية كما هي
+wrong: يضيف مستندات إلى ذاكرة النموذج دون تدريب
+wrong: يعيد تدريب كل أوزان النموذج من الصفر
+why: LoRA طريقة تدريب إضافي خفيفة: أوزان قليلة فوق نموذج ثابت. لا علاقة لها بالاسترجاع، ولا تعيد التدريب من الصفر.
+
+=== interview
+فريقك يريد تدريب نموذج ليجيب عن أسئلة المنتج. كيف تقرر؟
+--- answer
+أسأل أولاً عن نوع الفشل الحالي. إذا كان النموذج يجهل معلومات المنتج فالحل الاسترجاع، لأنه يتحدث مع المستندات ويمكن التحقق من مصدره. إذا كانت الإجابات تحتاج بيانات حية فالحل أدوات. أفكر في التدريب فقط إذا بقي خلل في السلوك أو الشكل بعد تعليمات جيدة، وكان لدينا أمثلة مصنّفة كافية وحجم يبرر التكلفة. وأقرر بتقييمات تقارن كل خيار بالتعليمات وحدها.
+
+=== terms
+Fine-tuning | إكمال تدريب نموذج جاهز على أمثلة مصنّفة لتغيير سلوكه في مهمة محددة.
+LoRA | طريقة تدريب إضافي تدرّب أوزاناً صغيرة إضافية وتترك أوزان النموذج الأصلية ثابتة.
+Tool calling | قدرة النموذج على طلب تنفيذ دالة من كودك ثم استعمال نتيجتها في رده.
+
+=== takeaways
+- اصعد بالترتيب: تعليمات، ثم استرجاع للمعرفة، ثم أدوات للفعل، ثم تدريب للسلوك.
+- التدريب لا يضيف حقائق، ويحتاج أمثلة مصنّفة وتقييمات وإعادة عند تغيير النموذج.
+- التقنيات تجتمع، وكل خطوة تحتاج سبباً مقاساً.

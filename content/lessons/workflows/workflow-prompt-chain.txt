@@ -1,0 +1,175 @@
+=== meta
+id: workflow-prompt-chain
+title: Prompt Chaining with Validation Gates
+objective: سلسل ثلاث خطوات نموذج بينها بوابات فحص، مع محاولة إصلاح واحدة وسجل لكل خطوة.
+reference: https://www.anthropic.com/engineering/building-effective-agents
+minutes: 30
+
+=== concept
+هناك طريقتان لتنفيذ مهمة من عدة خطوات بنموذج. في الأولى يكتب الكود التسلسل: استخرج، ثم صنّف، ثم اكتب الرد. هذا سير عمل workflow يتحكم فيه كودك. في الثانية يعطي الكود النموذج أدوات ويترك له قرار الخطوة التالية، وهذا وكيل agent حلقته بيد النموذج. إذا كانت الخطوات معروفة سلفاً فاختر السير. هو أرخص وأسرع وأسهل في الاختبار، ويفشل في مكان تعرفه.
+
+التسلسل chaining يعني أن مخرج خطوة يصير مدخل التي بعدها. الخطر أن الخطأ ينتقل: استخراج ناقص يعطي تصنيفاً خاطئاً، والتصنيف الخاطئ يعطي رداً يُرسل للعميل. لذلك تضع بين كل خطوتين بوابة gate، وهي دالة عادية تفحص المخرج وترفضه إذا خالف العقد: JSON صالح، حقول محددة، قيمة من قائمة مسموحة، طول معقول.
+
+عند رفض البوابة تعيد الخطوة المحاولة مرة واحدة فقط، وتضيف إلى الطلب سبب الرفض. المحاولة الثانية تسمى محاولة إصلاح. إن فشلت أيضاً تتوقف السلسلة بخطأ واضح، ولا تمرر شيئاً مشكوكاً فيه. اجعل كل خطوة ضيقة: طلب واحد ومهمة واحدة وشكل خرج واحد. وسجّل في trace كل محاولة ونتيجتها، فتعرف لاحقاً أي خطوة تفشل وكم مرة.
+
+=== use
+تصل رسالة دعم: "طلبي A-17 وصل متأخراً أسبوعين". تريد استخراج رقم الطلب والمشكلة، ثم تصنيفها، ثم مسودة رد. نموذج واحد بطلب واحد كبير قد يخطئ في أي جزء ولا تعرف أين. وإذا قطع النموذج الـ JSON في منتصفه ومرره الكود دون فحص، تنهار الخطوة التالية بخطأ بعيد عن السبب، أو يصل رد عن طلب لا وجود له إلى العميل.
+
+=== code
+import json
+import re
+
+CATEGORIES = {"delivery", "billing", "other"}
+MESSAGE = "Order A-17 arrived two weeks late. I want to know why."
+REPLIES = {  # scripted model: the first extract reply is cut off in the middle
+    "extract": ['{"order_id": "A-17", "issue": "late deli',
+                '{"order_id": "A-17", "issue": "late delivery"}'],
+    "classify": ["delivery"],
+    "draft": ["Hello, we are sorry that order A-17 arrived late. We are checking the delay now."],
+}
+
+
+class FakeModel:
+    def __init__(self):
+        self.calls = []
+
+    def complete(self, step: str, prompt: str) -> str:
+        self.calls.append((step, prompt))
+        return REPLIES[step][sum(1 for name, _ in self.calls if name == step) - 1]
+
+
+def gate_extract(text: str) -> dict:
+    data = json.loads(text)
+    if set(data) != {"order_id", "issue"} or not re.fullmatch(r"[A-Z]-\d+", str(data["order_id"])):
+        raise ValueError("Expected exactly order_id and issue")
+    return data
+
+
+def gate_classify(text: str) -> str:
+    if text not in CATEGORIES:
+        raise ValueError("Unknown category " + repr(text))
+    return text
+
+
+def gate_draft(text: str) -> str:
+    if not 20 <= len(text) <= 300:
+        raise ValueError("Reply length out of range")
+    return text
+
+
+def run_step(model, step: str, prompt: str, gate, trace: list):
+    for attempt in (1, 2):  # one bounded repair
+        reply = model.complete(step, prompt)
+        try:
+            value = gate(reply)
+        except ValueError as error:  # json.JSONDecodeError is a ValueError
+            trace.append(f"{step} attempt {attempt}: rejected ({error.__class__.__name__})")
+            prompt += f"\nYour last answer was rejected: {error}. Fix it."
+            continue
+        trace.append(f"{step} attempt {attempt}: ok")
+        return value
+    raise RuntimeError(f"Step {step} failed after repair")
+
+
+def run_chain(model, message: str) -> tuple:
+    trace = []
+    facts = run_step(model, "extract", f"Return JSON with order_id and issue.\n{message}", gate_extract, trace)
+    category = run_step(model, "classify", f"One word from {sorted(CATEGORIES)}: {facts['issue']}", gate_classify, trace)
+    reply = run_step(model, "draft", f"Write a short {category} reply about {facts['order_id']}.", gate_draft, trace)
+    return reply, trace
+
+
+if __name__ == "__main__":
+    model = FakeModel()
+    reply, trace = run_chain(model, MESSAGE)
+    print("\n".join(trace))
+    print("model calls:", len(model.calls))
+    print("reply:", reply)
+
+=== output
+extract attempt 1: rejected (JSONDecodeError)
+extract attempt 2: ok
+classify attempt 1: ok
+draft attempt 1: ok
+model calls: 4
+reply: Hello, we are sorry that order A-17 arrived late. We are checking the delay now.
+
+=== walkthrough
+- `FakeModel` نموذج مزيّف يعيد ردوداً مكتوبة مسبقاً في `REPLIES` ويسجل كل استدعاء في `calls`. أول رد لخطوة `extract` مقطوع في منتصفه، كما يحدث عند بلوغ حد الخرج.
+- كل بوابة دالة تعيد القيمة المقبولة أو ترفع `ValueError`. `gate_extract` تفرض الحقول المسموحة بالضبط وتحقق شكل رقم الطلب، و`gate_classify` تقبل قيمة من قائمة، و`gate_draft` تحدد الطول.
+- `run_step` تنفذ خطوة واحدة بحلقة من محاولتين فقط. عند الرفض تسجل السبب في `trace` وتضيف إلى الطلب سطراً فيه رسالة الخطأ. الاستثناء `JSONDecodeError` فرع من `ValueError`، فتلتقطه البوابة نفسها.
+- بعد المحاولة الثانية الفاشلة ترفع `run_step` الخطأ `RuntimeError`، فلا تصل قيمة مرفوضة إلى الخطوة التالية.
+- `run_chain` تربط الخطوات: يدخل `issue` المستخرج في طلب التصنيف، ويدخل التصنيف ورقم الطلب في طلب المسودة. كل طلب قصير ولخطوة واحدة.
+- الخرج يبين محاولتين لـ `extract` وأربعة استدعاءات للنموذج في المجموع. هذا ثمن الإصلاح، وهو محدود بمحاولة واحدة لكل خطوة.
+
+=== practice
+اكتب بوابة لكل خطوة قبل كتابة طلبها. إن لم تستطع وصف المخرج الصالح بدالة فالخطوة غير واضحة.
+
+ضع حداً للإصلاح لا يتجاوز محاولة واحدة، وأعد سبب الرفض إلى النموذج. التكرار بلا سبب يعطي الرد الخاطئ نفسه غالباً.
+
+اجعل الطلب في كل خطوة لمهمة واحدة بشكل خرج واحد. لا تمرر الرسالة الأصلية كاملة إلى الخطوات التي لا تحتاجها.
+
+سجّل المحاولات في `trace` أو في سجل الخدمة، واحسب نسبة الرفض لكل خطوة. خطوة ترفضها بوابتها كثيراً تحتاج طلباً أوضح أو أمثلة.
+
+عند الفشل النهائي أوقف السلسلة وحوّل الحالة إلى مراجعة بشرية، ولا ترسل رداً افتراضياً بصمت.
+
+=== mistake
+العَرَض: يصل رد عن رقم طلب غير موجود، أو ينهار الكود في خطوة متأخرة بـ `KeyError`. السبب غالباً أن مخرج خطوة سابقة مُرّر دون فحص. التحقق: ابحث عن خطوة تقرأ مخرج سابقتها دون بوابة، وأضف اختباراً يعطي تلك الخطوة ردّاً مقطوعاً وتأكد أن السلسلة تتوقف عنده.
+
+=== comparison
+الأسلوب الهش طلب واحد كبير يطلب الاستخراج والتصنيف والرد معاً، ثم يستعمل الكود النص كما جاء. الأسلوب المعروض يقسم المهمة إلى خطوات ضيقة بينها بوابات، فيعرف الكود أي خطوة فشلت، ويصلحها مرة واحدة، ثم يتوقف إن لم تُصلح. وهو أبسط من وكيل يقرر مساره بنفسه، لأن المسار معروف مسبقاً.
+
+=== bridge
+المقابل في Laravel هو `Bus::chain([...])->dispatch()`، وتوثيق الطوابير يقول إن الوظائف تنفَّذ بالتسلسل وإن فشل وظيفة يمنع تنفيذ ما بعدها. الفرق المهم أن السلسلة في Laravel تضمن الترتيب فقط، ولا تفحص مخرج وظيفة قبل الأخرى. فحص مخرج النموذج بوابة تكتبها داخل كل وظيفة وترفع منها استثناءً عند الرفض.
+
+=== exercise
+اجعل رد `classify` الأول `shipping` ثم `delivery`، وشغّل السلسلة. ما محتوى `trace` وكم استدعاءً للنموذج؟
+--- solution
+عدّل في `REPLIES` السطر إلى `"classify": ["shipping", "delivery"]`. تظهر في `trace` الأسطر `classify attempt 1: rejected (ValueError)` ثم `classify attempt 2: ok`، ويصير عدد الاستدعاءات 5.
+
+=== exercise
+اجعل ردّي `draft` معاً `short` و`tiny` وشغّل `run_chain` داخل `try`. ماذا يحدث وكم استدعاءً نُفّذ قبل التوقف؟
+--- solution
+عدّل `"draft": ["short", "tiny"]`. تفشل البوابة مرتين فيرفع `run_step` الخطأ `RuntimeError` برسالة `Step draft failed after repair`. عدد الاستدعاءات 5: اثنان لـ `extract` وواحد لـ `classify` واثنان لـ `draft`. لا يصل أي رد إلى المستخدم.
+
+=== exercise
+اجعل الرد الأول لـ `extract` هو `{"order_id": "A-17", "issue": "x", "tenant": "t"}` وتحقق أن الطلب الثاني يحمل سبب الرفض. اقرأ `model.calls[1][1]` بعد التشغيل.
+--- solution
+بعد `run_chain` اطبع `model.calls[1][1]`. ينتهي النص بالسطر `Your last answer was rejected: Expected exactly order_id and issue. Fix it.` فالحقل الزائد `tenant` رُفض لأن البوابة تقارن مجموعة الحقول بالضبط، وعاد النموذج بالرد الصحيح في المحاولة الثانية.
+
+=== quiz
+q: متى تفضّل سير عمل بخطوات يكتبها الكود على وكيل تقرر حلقته الخطوة التالية؟
+correct: عندما تكون الخطوات معروفة مسبقاً
+wrong: عندما تكون المهمة مفتوحة وتتغير خطواتها مع كل طلب
+wrong: عندما تريد أن يختار النموذج الأدوات بنفسه
+why: السير يعطي مساراً قابلاً للاختبار وتكلفة معروفة. الوكيل يناسب مهمة لا تعرف خطواتها سلفاً، وهذا ما تغريك به الإجابتان الأخيرتان.
+
+=== quiz
+q: لماذا تُحدّد محاولة إصلاح واحدة لكل خطوة؟
+correct: ليبقى عدد الاستدعاءات والتكلفة محدودين، وتتوقف السلسلة بخطأ واضح إن لم يُصلح الخطأ
+wrong: لأن النموذج يصحح نفسه دائماً في المحاولة الثانية
+wrong: لأن المحاولة الثالثة تُرفض من المزوّد
+why: لا ضمان أن الإصلاح ينجح، وكل محاولة تكلف رمزاً وزمناً. الحد يجعل أسوأ حالة معروفة. المزوّد لا يمنع المحاولات الإضافية.
+
+=== quiz
+q: ما فائدة إضافة سبب الرفض إلى طلب المحاولة الثانية؟
+correct: يعرف النموذج ما الذي خالف العقد فيصلحه بدل تكرار الرد نفسه
+wrong: يجعل الرد أقصر
+wrong: يغني عن كتابة البوابة
+why: السبب معلومة تعين النموذج على التصحيح. لكنه لا يضمن الصحة، فتبقى البوابة تفحص الرد الجديد كما فحصت الأول.
+
+=== interview
+لماذا تضع بوابات بين خطوات سلسلة النموذج بدل تمرير الخرج مباشرة؟
+--- answer
+النموذج قد يعيد JSON مقطوعاً أو حقلاً زائداً أو قيمة خارج القائمة، ولا يرفع استثناءً عند ذلك. دون بوابة ينتقل الخطأ إلى الخطوة التالية ويظهر بعيداً عن سببه، وقد يصل إلى العميل. البوابة دالة عادية تفحص المخرج وترفضه بسبب مقروء. أسمح بمحاولة إصلاح واحدة مع سبب الرفض ثم أوقف السلسلة وأحوّلها إلى مراجعة. وأسجل كل محاولة لأعرف أي خطوة ضعيفة.
+
+=== terms
+Prompt Chaining | تقسيم مهمة إلى خطوات نموذج متتالية يدخل مخرج كل منها في طلب التي بعدها.
+Gate | دالة فحص بين خطوتين ترفض المخرج المخالف للعقد قبل أن يصل إلى الخطوة التالية.
+Repair Attempt | محاولة ثانية وحيدة تضيف إلى الطلب سبب الرفض، وبعدها تتوقف السلسلة إن فشلت.
+Trace | سجل مرتب لكل خطوة ومحاولة ونتيجتها، يُستعمل للتشخيص وحساب نسبة الرفض.
+
+=== takeaways
+- اختر السير الذي يكتبه الكود عندما تكون الخطوات معروفة، والوكيل عندما لا تكون.
+- ضع بوابة بعد كل خطوة، وحاول الإصلاح مرة واحدة، ثم أوقف السلسلة.
+- سجّل كل محاولة في trace لتعرف أين تفشل السلسلة.

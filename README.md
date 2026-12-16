@@ -1,29 +1,71 @@
 # Applied AI Engineering Academy
 
-أكاديمية ثابتة باللغة العربية واتجاه RTL، مبنية بـ HTML وCSS وJavaScript وJSON. يشغّل المتعلم أمثلة Python محلياً. راجع [حالة المحتوى](CONTENT_STATUS.md) لمعرفة نطاق النسخة.
+خارطة طريق عربية (RTL) لمهندس الذكاء الاصطناعي من الصفر إلى الاحتراف: 8 مستويات أساسية في 15 مرحلة، ومعها مسار تطبيقي من مرحلتين لـ PHP و Laravel. المنصة كلها ملف واحد هو `index.html`، يضم التصميم والكود والمنهج وملفات المختبر. راجع [المنهج](CURRICULUM.md) و[حالة المحتوى](CONTENT_STATUS.md).
 
-## التشغيل
+## النشر على GitHub Pages
 
-من جذر المشروع، شغّل:
+1. ادفع الفرع `main` إلى GitHub.
+2. افتح Settings ثم Pages في المستودع.
+3. اختر Deploy from a branch، ثم الفرع `main` والمجلد `/ (root)`، واحفظ.
+
+بعد دقيقة تقريباً تظهر الأكاديمية على `https://<اسم-المستخدم>.github.io/<اسم-المستودع>/`.
+
+- `index.html` مستقل بذاته. يعمل إذا نُشر وحده، ويعمل إذا فُتح من القرص مباشرة.
+- الملف `.nojekyll` يجعل GitHub يخدم الملفات كما هي دون معالجة Jekyll.
+- التنقل يعتمد على جزء الرابط بعد `#`، مثل `#/lesson/functions`، فلا تحتاج الصفحات الفرعية إلى إعداد على الخادم.
+- الخطوط تُحمّل من Google Fonts. عند انقطاع الشبكة تستعمل الصفحة خطوط النظام.
+
+## التشغيل محلياً
+
+افتح `index.html` في المتصفح، أو شغّل خادماً من جذر المشروع:
 
 ```sh
 python3 -m http.server 8000
 ```
 
-افتح [الأكاديمية محلياً](http://localhost:8000). البحث متاح بزر البحث أو Control+K وCommand+K. تجد تصدير تقدمك واستيراده في الإعدادات. يحتفظ كل متصفح بنسخته المحلية.
+البحث متاح بزر البحث أو Control+K وCommand+K. يحفظ كل متصفح تقدم الدراسة محلياً، وتجد التصدير والاستيراد في الإعدادات.
+
+## البنية
+
+| المسار | الدور |
+| --- | --- |
+| `index.html` | الملف المنشور. يولّده سكربت البناء، فلا تحرّره يدوياً. |
+| `src/template.html` و`src/app.css` و`src/app.js` | مصدر الواجهة: الهيكل والتصميم ومنطق التطبيق. |
+| `content/roadmap.json` | المستويات والمراحل وترتيب الدروس. |
+| `content/lessons/<المرحلة>/<الدرس>.txt` | نص الدرس: الشرح والكود والخرج والتمارين والاختبار. الصيغة موثقة في `content/AUTHORING.md`. |
+| `content/projects.json` | المشاريع وخطواتها. |
+| `scripts/` | `author.py` للتأليف و`build.py` للبناء و`validate.py` للتحقق. |
+| `data/curriculum.json` و`examples/` | المنهج وملفات الأمثلة، يولّدهما `author.py` من `content/`. |
+| `projects/` و`datasets/` | المشاريع والبيانات الاصطناعية. تُضمَّن الملفات المشار إليها داخل `index.html`. |
 
 ## التأليف والتحقق
 
-حرّر `scripts/chapters/core.txt` و`scripts/chapters/exercises.txt`، ثم شغّل:
+بعد تعديل الواجهة في `src/` أعد البناء:
 
 ```sh
+python3 scripts/build.py
+```
+
+بعد تعديل درس في `content/` افحص ملفه، ثم شغّل التأليف والتحقق الكامل:
+
+```sh
+python3 scripts/validate.py --lesson content/lessons/python/functions.txt
 python3 scripts/author.py
 python3 scripts/validate.py
+```
+
+الأمر الأول يفحص بنية درس واحد ويشغّل مثاله في مجلد مؤقت. `author.py` يكتب `examples/` و`data/curriculum.json` ويعيد بناء `index.html`. `validate.py` يتحقق من السجلات والمتطلبات السابقة وملفات المختبر، ومن أن `index.html` مطابق لآخر بناء، ثم يشغّل أمثلة الدروس كلها. ما دامت في `content/roadmap.json` دروس لم تُكتب بعد، أضف `--draft` إلى `author.py` و`validate.py`.
+
+اختبارات المشاريع تعمل مباشرة:
+
+```sh
 python3 -m unittest discover -s projects/business-data-processor
 python3 -m unittest discover -s projects/document-hub -p test_hub.py
 ```
 
-لتشغيل جميع الأمثلة بما فيها MCP ضمن التحقق، ثبّت التبعيات في بيئة افتراضية باستعمال Python 3.12 ثم مرّر مسار مفسرها إلى سكربت التحقق. يتطلب أول استعمال لـ tiktoken تنزيل بيانات الترميز العامة:
+### ما تحتاجه الأمثلة
+
+معظم الأمثلة تعمل بـ Python 3.9 أو أحدث دون أي حزمة. الأمثلة التي معها `requirements.txt` تحتاج Python 3.12 وحزمها. ثبّتها في بيئة افتراضية ثم مرّر مسار مفسرها إلى المحقق. يتطلب أول استعمال لـ tiktoken تنزيل بيانات الترميز العامة:
 
 ```sh
 python3.12 -m venv .venv
@@ -35,8 +77,13 @@ ACADEMY_EXAMPLE_PYTHON=.venv/bin/python python3 scripts/validate.py
 .venv/bin/python -m unittest discover -s projects/document-hub
 ```
 
-لتشغيل مثال pgvector واختبارات PostgreSQL، اضبط `ACADEMY_PGVECTOR_DSN` إلى قاعدة مختبر منفصلة فيها امتداد vector. يعرض محقق الدروس أمثلة التكامل التي تحتاج إعداداً عند غياب الاتصال.
+| المتغير | متى تحتاجه |
+| --- | --- |
+| `ACADEMY_EXAMPLE_PYTHON` | مسار مفسر Python 3.12 الذي ثُبّتت فيه حزم الأمثلة. |
+| `ACADEMY_PGVECTOR_DSN` | قاعدة PostgreSQL منفصلة للمختبر فيها امتداد vector، لأمثلة PostgreSQL و pgvector. |
+| `ACADEMY_LARAVEL_APP` | مسار تطبيق المختبر الذي تُشغَّل داخله دروس Laravel. |
+| `ACADEMY_LIVE=1` | يشغّل أيضاً الطلب الحي في الدروس التي تدعمه، ويحتاج `LLM_BASE_URL` و`LLM_API_KEY` و`LLM_MODEL`. |
 
-يولّد سكربت التأليف JSON وصفحات HTML مستقلة وأمثلة Python. ملفات النشر هي صفحات الجذر ومجلدات `assets` و`curriculum` و`data` و`datasets` و`examples` و`projects`. حافظ على المسارات النسبية عند النشر.
+أمثلة PHP تحتاج `php` في المسار. المحقق لا يفشل عند غياب أحد هذه المتطلبات: يتخطى الأمثلة التي تحتاجه ويذكرها بالاسم في آخر الخرج.
 
-لاختبار الواجهة، ثبّت Playwright في بيئة التطوير، وشغّل الخادم على المنفذ 8127، ثم نفّذ `node scripts/browser-test.cjs`. يدعم السكربت متغير `ACADEMY_BROWSER` لمسار متصفح Chromium مثبت و`ACADEMY_URL` لعنوان الخادم.
+لاختبار الواجهة آلياً، ثبّت Playwright في بيئة التطوير، وشغّل الخادم على المنفذ 8127، ثم نفّذ `node scripts/browser-test.cjs`. يدعم السكربت متغير `ACADEMY_BROWSER` لمسار متصفح Chromium مثبت و`ACADEMY_URL` لعنوان الخادم.

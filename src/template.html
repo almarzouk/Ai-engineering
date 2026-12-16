@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Applied AI Engineering Academy</title>
+<meta name="description" content="خارطة طريق عربية لمهندس الذكاء الاصطناعي من الصفر إلى الاحتراف: {{LESSONS}} درساً عبر {{STAGES}} مرحلة، من أول طلب إلى نموذج لغوي حتى أنظمة RAG والوكلاء في الإنتاج، مع مسار تطبيقي بلغة PHP وإطار Laravel وأمثلة تشغّلها على جهازك.">
+<meta name="theme-color" content="#ffffff">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Applied AI Engineering Academy">
+<meta property="og:description" content="خارطة طريق بالعربية لمهندس الذكاء الاصطناعي من الصفر إلى الاحتراف، مع مسار تطبيقي بلغة PHP وإطار Laravel.">
+<meta property="og:locale" content="ar">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a6c6a'/%3E%3Cpath d='M9 22l7-12 7 12M12 17h8' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap">
+<script>
+try {
+  var saved = JSON.parse(localStorage.getItem('applied-ai-academy-v1'));
+  if (saved && (saved.theme === 'dark' || saved.theme === 'light')) document.documentElement.dataset.theme = saved.theme;
+} catch (error) {}
+</script>
+<style>
+{{CSS}}
+</style>
+</head>
+<body>
+<a class="skip" href="#content">انتقل إلى المحتوى</a>
+<header class="appbar">
+  <button id="menu" class="btn btn-quiet icon-btn" type="button" aria-label="قائمة التنقل" aria-expanded="false" aria-controls="rail"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <a class="brand" href="#/"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19l7-14 7 14M8.5 13h7"/></svg></span>
+    <span class="brand-name"><bdi>Applied AI Engineering</bdi> <small>الأكاديمية</small></span></a>
+  <button id="search-open" class="search-trigger" type="button" aria-keyshortcuts="Control+k Meta+k"><svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4"/></svg><span>ابحث في الدروس والأكواد</span><kbd>Ctrl K</kbd></button>
+  <a class="ring" href="#/dashboard" aria-label="لوحة التقدم"><svg viewBox="0 0 36 36" width="28" height="28" aria-hidden="true"><circle class="track" cx="18" cy="18" r="15.9155"/><circle id="ring-value" class="value" cx="18" cy="18" r="15.9155" stroke-dasharray="100" stroke-dashoffset="100"/></svg><span id="percent" class="num">0٪</span></a>
+  <button id="theme" class="btn btn-quiet icon-btn" type="button" aria-label="تبديل المظهر"></button>
+  <a id="resume" class="btn btn-primary btn-small" href="#/roadmap">تابع التعلّم</a>
+</header>
+<div class="shell">
+  <aside id="rail" class="rail" aria-label="التنقل والمنهج"><nav id="nav"></nav></aside>
+  <button id="scrim" class="scrim" type="button" aria-label="إغلاق القائمة" tabindex="-1"></button>
+  <div>
+    <main id="content" tabindex="-1"><div class="page"><h1>Applied AI Engineering Academy</h1><p role="status">جارٍ تحميل المحتوى…</p>
+      <noscript><p>فعّل JavaScript في المتصفح لعرض محتوى الأكاديمية.</p></noscript></div></main>
+    <footer class="foot"><span><bdi>Applied AI Engineering Academy</bdi> · {{STAGES}} مرحلة · {{LESSONS}} درساً · {{PROJECTS}} مشاريع</span><span>يُحفظ تقدمك في متصفحك فقط.</span></footer>
+  </div>
+</div>
+
+<dialog id="search-dialog" aria-labelledby="search-title">
+  <div class="dialog-head"><h2 id="search-title" class="sr">البحث في الأكاديمية</h2>
+    <div class="search-fields"><input type="search" id="query" aria-label="عبارة البحث" placeholder="ابحث في الدروس والأكواد والمصطلحات" autocomplete="off">
+    <select id="search-kind" aria-label="فئة النتائج"><option value="">كل الفئات</option></select></div>
+    <button class="btn btn-quiet icon-btn" type="button" data-close aria-label="إغلاق البحث"><svg class="icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div class="dialog-body"><div id="results" aria-live="polite"></div></div>
+</dialog>
+
+<dialog id="file-dialog" aria-labelledby="file-title">
+  <div class="dialog-head"><h2 id="file-title" class="mono" dir="ltr"></h2>
+    <button id="file-save" class="btn btn-small" type="button" data-save="">تنزيل الملف</button>
+    <button class="btn btn-quiet icon-btn" type="button" data-close aria-label="إغلاق الملف"><svg class="icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div id="file-body" class="dialog-body"></div>
+</dialog>
+
+<p id="status" role="status" class="toast"></p>
+<script type="application/json" id="academy-data">{{DATA}}</script>
+<script>
+{{JS}}
+</script>
+</body>
+</html>

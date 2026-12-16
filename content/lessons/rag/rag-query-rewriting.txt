@@ -1,0 +1,164 @@
+=== meta
+id: rag-query-rewriting
+title: Query Rewriting for Conversations
+objective: حوّل سؤال المتابعة إلى استعلام مستقل بمساعدة سجل المحادثة، وتحقق من الصيغة المعادة، وارجع إلى السؤال الأصلي عند الفشل.
+reference: https://platform.openai.com/docs/api-reference/chat/create
+minutes: 25
+live_command: python3 example.py --live
+live_env: LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+
+=== concept
+الاسترجاع لا يرى المحادثة. يرى سلسلة نصية واحدة هي الاستعلام. في المحادثة يكتب المستخدم أسئلة تعتمد على ما سبق: "وكم تستغرق؟" و"وماذا عن الطلبات الدولية؟". هذه الجمل سليمة لإنسان قرأ السجل، لكنها لا تحمل موضوعها، فيعثر الاسترجاع على مقتطف قريب في اللفظ بعيد في المعنى.
+
+العلاج إعادة كتابة query rewriting: تطلب من نموذج أن يحوّل آخر سؤال إلى استعلام مستقل يفهمه من لم يقرأ المحادثة. تمرر له آخر رسائل قليلة لا السجل كله، وتطلب الاستعلام فقط. تستعمل لهذه الخطوة نموذجاً صغيراً وسريعاً، فهي مهمة بسيطة تُنفَّذ في كل دور من المحادثة وتضيف زمناً قبل أن يبدأ الاسترجاع.
+
+خرج النموذج نص حر، فتعامله كأي مدخل غير موثوق. يجب أن يكون سطراً واحداً، غير فارغ، وبطول محدود. إن فشل الشرط ترجع إلى السؤال الأصلي بدل أن تبحث بجملة مشوشة. وتسجّل النسختين، الأصل والمعاد كتابته، لأن أول سؤال عند ضعف الإجابة هو: ماذا بحثنا عنه فعلاً؟
+
+=== use
+عميل يسأل مساعد المتجر: متى يصلني المبلغ المسترد؟ فيجيب المساعد، فيكتب العميل: وكم تستغرق؟ بحث المتجر بهذه الجملة يجلب مقتطفات الشحن لأن فيها كلمة "تستغرق"، فيجيب المساعد عن مدة الشحن والعميل يسأل عن المبلغ. لا يظهر عطل في أي سجل، وتصل إجابة سليمة اللغة خاطئة الموضوع.
+
+=== code
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+
+CHUNKS = {
+    "R-1": "Refunds are available within 30 days of delivery.",
+    "R-2": "Refunds are paid to the original payment method within 5 business days.",
+    "S-1": "Standard shipping takes 3 to 5 business days inside the country.",
+    "S-2": "International orders ship with tracking and take 7 to 14 business days.",
+    "W-1": "Electronics carry a one year warranty against manufacturing defects.",
+}
+STOP = {"a", "an", "and", "are", "can", "do", "does", "for", "how", "i", "is", "it", "my", "the", "to", "until"}
+HISTORY = [
+    {"role": "user", "content": "When will I get my refund?"},
+    {"role": "assistant", "content": "Refunds are paid to the original payment method."},
+]
+FOLLOW_UP = "And how long does it take?"
+RECORDED = "How many business days until a refund is paid?"
+MAX_CHARS = 200
+
+
+def words(text: str) -> set:
+    found = re.findall(r"[a-z0-9]+", text.casefold())
+    return {w[:-1] if w.endswith("s") and len(w) > 3 else w for w in found} - STOP
+
+
+def retrieve(query: str, k: int = 2) -> list:
+    scored = [(len(words(query) & words(text)), cid) for cid, text in CHUNKS.items()]
+    return [cid for score, cid in sorted(scored, key=lambda s: (-s[0], s[1])) if score > 0][:k]
+
+
+def rewrite_messages(history: list, question: str) -> list:
+    rules = "Rewrite the last question as one standalone search query. Reply with the query only."
+    chat = "\n".join(f"{m['role']}: {m['content']}" for m in history)
+    return [{"role": "system", "content": rules},
+            {"role": "user", "content": f"{chat}\nuser: {question}"}]
+
+
+def valid_rewrite(text: str, original: str) -> str:
+    text = text.strip().strip("\"'")
+    if text and "\n" not in text and len(text) <= MAX_CHARS:
+        return text
+    return original
+
+
+def complete(messages: list) -> str:
+    base, key, model = (os.environ.get(n) for n in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"))
+    if not (base and key and model):
+        sys.exit("set LLM_BASE_URL, LLM_API_KEY and LLM_MODEL to use --live")
+    body = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 60}
+    headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
+    try:
+        request = urllib.request.Request(base.rstrip("/") + "/chat/completions", json.dumps(body).encode(), headers)
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.load(response)["choices"][0]["message"]["content"]
+    except (urllib.error.URLError, KeyError) as error:
+        sys.exit(f"model call failed: {error}")
+
+
+if __name__ == "__main__":
+    live = "--live" in sys.argv
+    raw = complete(rewrite_messages(HISTORY, FOLLOW_UP)) if live else RECORDED
+    used = valid_rewrite(raw, FOLLOW_UP)
+    print("follow-up:", FOLLOW_UP, "->", retrieve(FOLLOW_UP))
+    print("rewrite:  ", used, "->", retrieve(used))
+    print("fallback: ", valid_rewrite("Sure!\nHere is a query:\nrefund time", FOLLOW_UP) == FOLLOW_UP)
+
+=== output
+follow-up: And how long does it take? -> ['S-1', 'S-2']
+rewrite:   How many business days until a refund is paid? -> ['R-2', 'R-1']
+fallback:  True
+
+=== walkthrough
+- `HISTORY` و`FOLLOW_UP` المحادثة المسجَّلة: سؤال عن المبلغ المسترد وجوابه، ثم متابعة لا تذكر موضوعها. `RECORDED` ما يعيده نموذج الإعادة في حالة نجاحه.
+- `retrieve` المسترجع اللفظي نفسه الذي في درس الربط الكامل، يحسب الكلمات المشتركة ويرتب بها.
+- `rewrite_messages` تبني الطلب إلى النموذج: قاعدة واحدة في رسالة `system` تطلب استعلاماً مستقلاً بلا شرح، ثم السجل وآخر سؤال في رسالة `user`.
+- `valid_rewrite` تنظف النص من المسافات والاقتباس، وتقبله فقط إن كان غير فارغ وسطراً واحداً وأقصر من `MAX_CHARS`. غير ذلك ترجع بالسؤال الأصلي. هذا الشرط يصد رداً من نوع "إليك الاستعلام:" متبوعاً بسطرين.
+- `complete` ترسل الطلب مع `max_tokens` صغير، لأن الاستعلام قصير ولا حاجة لرد طويل. وتنتهي بسطر خطأ واحد عند نقص المتغيرات أو فشل الشبكة.
+- الطباعة هي السجل: السؤال الأصلي ونتيجة استرجاعه، ثم النسخة المستعملة ونتيجة استرجاعها. الأصل يجلب `S-1` و`S-2` من الشحن، والمعاد كتابته يجلب `R-2` أولاً، وهو الصحيح.
+
+=== practice
+الوضع الحي يرسل السجل وآخر سؤال إلى النموذج. جرّبه بتعريف المتغيرات الثلاثة. نموذج صغير قد يعيد جملة لا تشبه استعلاماً، وهذا بالضبط ما يحميك منه `valid_rewrite` ونتيجة الاسترجاع المطبوعة.
+
+مرّر آخر دورين أو ثلاثة فقط، فالسجل الطويل يبطئ الخطوة ويشتت النموذج. لا تعِد الكتابة عندما لا يوجد سجل، فالسؤال الأول مستقل أصلاً. استعمل `temperature` صفراً. سجّل النسختين مع معرّفات المقتطفات المسترجعة، وقس أثر الإعادة على أسئلة متابعة حقيقية قبل تعميمها.
+
+=== mistake
+العَرَض: بعض الأسئلة تتحسن وبعضها يسوء بعد تفعيل الإعادة، أو يسأل المستخدم سؤالاً مستقلاً فيتغير موضوعه. السبب: النموذج أعاد كتابة سؤال لم يكن يحتاج ذلك، أو أضاف معلومة من عنده. التحقق: اقرأ السجل الذي يحمل النسختين لعشرين سؤالاً، وقارن المقتطفات المسترجعة بالطريقتين. وإن أضاف النموذج كلمات لم ترد في المحادثة فشدّد التعليمات بأن يستعمل ما في المحادثة فقط.
+
+=== comparison
+البحث بسؤال المتابعة كما هو يعمل مع الأسئلة المستقلة ويفشل مع المحادثة. إلصاق السجل كله بالاستعلام يدخل ضجيجاً من أدوار قديمة ويجلب مقتطفات لموضوعات سابقة. الإعادة بنموذج صغير مع تحقق وعودة إلى الأصل تكلّف طلباً إضافياً قصيراً في كل دور، وتبقي الخطأ مرئياً في السجل.
+
+=== exercise
+اكتب دالة `standalone_query(history, question)` تعيد السؤال كما هو عندما يكون `history` فارغاً، ولا تستدعي النموذج في هذه الحالة.
+--- solution
+في أول الدالة اكتب `if not history: return question`، وبعدها استدع `complete(rewrite_messages(history, question))` ومرّر الناتج إلى `valid_rewrite`. السؤال الأول في المحادثة مستقل، فتوفر الطلب والزمن.
+
+=== exercise
+تحقق من أن `valid_rewrite` ترجع إلى الأصل عند نص من 300 حرف، وعند نص كله مسافات، وأنها تنظف الاقتباس عن `"refund time"`.
+--- solution
+`valid_rewrite("x" * 300, "orig")` و`valid_rewrite("  ", "orig")` تعيدان `orig`، و`valid_rewrite('"refund time"', "orig")` تعيد `refund time` بلا علامتي الاقتباس. الشرط الحاسم هو `len(text) <= MAX_CHARS` مع `text` غير فارغ.
+
+=== exercise
+أضف حماية ثانية: إن لم يسترجع الاستعلام المعاد كتابته أي مقتطف فابحث بالسؤال الأصلي. اختبرها بالاستعلام `Tell me about quantum physics`.
+--- solution
+اكتب `ids = retrieve(used) or retrieve(FOLLOW_UP)`. الاستعلام `Tell me about quantum physics` لا يشارك أي كلمة مع المقتطفات فيرجع `[]`، وعندها تُستعمل نتيجة السؤال الأصلي `['S-1', 'S-2']`. تأكد أن هذا السلوك مقصود عندك، فقد تفضّل الامتناع على نتيجة بعيدة.
+
+=== quiz
+q: لماذا تفشل متابعة مثل "وكم تستغرق؟" عند الاسترجاع المباشر؟
+correct: لأن الاسترجاع يرى الاستعلام وحده ولا يرى موضوع المحادثة
+wrong: لأن الأسئلة القصيرة ممنوعة في محركات البحث
+wrong: لأن النموذج لا يتذكر الرسائل السابقة
+why: المسترجع يطابق نص الاستعلام بالمقتطفات فقط. السجل لا يصل إليه ما لم تدخله أنت في الاستعلام. أما نموذج التوليد فيستقبل السجل في طلبه، وهذا خارج موضوع السؤال.
+
+=== quiz
+q: لماذا يُفضَّل نموذج صغير لإعادة الكتابة؟
+correct: لأن المهمة قصيرة وبسيطة وتتكرر في كل دور، فالزمن والتكلفة أهم من القدرة
+wrong: لأن النماذج الصغيرة لا تخطئ في الصياغة
+wrong: لأن النموذج الكبير يرفض أن يعيد الكتابة
+why: الخطوة تقع على المسار الحرج قبل الاسترجاع. نموذج كبير يضيف زمناً لا يحتاجه استعلام من سطر. والنموذج الصغير يخطئ أحياناً، ولهذا يوجد التحقق والرجوع إلى الأصل.
+
+=== quiz
+q: أعاد النموذج ثلاثة أسطر تبدأ بجملة ترحيب. ما الصواب؟
+correct: ارفض الرد وابحث بالسؤال الأصلي
+wrong: ابحث بالسطر الأول لأنه الأقرب
+wrong: ألصق الأسطر الثلاثة بالاستعلام
+why: الرد خرج عن العقد الذي طلبته. اختيار سطر منه تخمين، وإلصاق كل النص يدخل كلاماً لا علاقة له بالمحتوى. الرجوع إلى الأصل قرار آمن وقابل للتسجيل.
+
+=== interview
+متى تضيف إعادة كتابة الاستعلام إلى مسار RAG، وكيف تحميه من أخطائها؟
+--- answer
+أضيفها عندما تكون المحادثة متعددة الأدوار وتعتمد الأسئلة على ما سبق. أمرر آخر رسائل قليلة إلى نموذج صغير وأطلب استعلاماً واحداً مستقلاً. أتحقق أنه سطر واحد غير فارغ وبطول محدود، وأرجع إلى السؤال الأصلي عند الفشل. أسجل النسختين والمقتطفات المسترجعة بكل منهما، وأقيس الأثر على أسئلة متابعة مرجعية قبل التعميم.
+
+=== terms
+Query rewriting | إعادة كتابة سؤال المستخدم إلى استعلام مستقل يفهمه المسترجع دون السجل.
+Follow-up question | سؤال يعتمد على رسائل سابقة ولا يحمل موضوعه، مثل "وكم تستغرق؟".
+Fallback | سلوك بديل آمن عند فشل خطوة، هنا استعمال السؤال الأصلي.
+
+=== takeaways
+- الاسترجاع يرى الاستعلام فقط، فأسئلة المتابعة تحتاج إعادة كتابة تحمل موضوعها.
+- خرج النموذج مدخل غير موثوق: سطر واحد وغير فارغ وبطول محدود، وإلا فالسؤال الأصلي.
+- استعمل نموذجاً صغيراً، وسجّل النسختين ونتيجة الاسترجاع لكل منهما.

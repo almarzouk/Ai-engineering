@@ -1,0 +1,86 @@
+=== meta
+id: rag-abstention-gate
+title: Evidence Thresholds & Answer Abstention
+objective: اتخذ قراراً صريحاً بالامتناع عندما لا يوفر الاسترجاع دليلاً صالحاً للسؤال.
+reference: https://github.com/pgvector/pgvector
+
+=== concept
+Abstention تعني أن الواجهة تعرض حالة نقص الدليل بدل تقديم إجابة غير مدعومة. من الممكن أن يعيد البحث أعلى نتيجة حتى عندما تكون جميع درجاتها ضعيفة. يستخدم هذا المختبر حد مسافة تجريبياً قبل إظهار اقتباس. لا تعادل درجة المسافة احتمال صحة الجواب.
+
+=== use
+سُئل مساعد الوثائق عن تغطية الضمان بينما يضم الفهرس صفحة إرجاع فقط. أعلى مرشح ليس دليلاً كافياً لمجرد أنه الأول. ينبغي قياس قبول الإجابات ورفضها على مجموعة استعلامات مدعومة وأخرى لا توجد لها إجابة في الفهرس.
+
+=== code
+from math import isfinite
+
+def pick_candidate(hits: list[dict], maximum_distance: float) -> dict:
+    if not isfinite(maximum_distance) or not 0 <= maximum_distance <= 2:
+        raise ValueError("Invalid cosine distance limit")
+    if hits:
+        first = hits[0]
+        if isfinite(first["distance"]) and 0 <= first["distance"] <= maximum_distance:
+            return {"status": "answered", "chunk_id": first["chunk_id"]}
+    return {"status": "insufficient_evidence"}
+
+if __name__ == "__main__":
+    match = pick_candidate([{"chunk_id": "P-2", "distance": 0.29}], 0.3)
+    weak = pick_candidate([{"chunk_id": "P-7", "distance": 0.8}], 0.3)
+    assert match["chunk_id"] == "P-2"
+    assert not pick_candidate([], 0.3).get("chunk_id")
+    print(match["status"], weak["status"])
+
+=== output
+answered insufficient_evidence
+
+=== practice
+افترض أن المرشحين مرتبون من أقل مسافة، ثم افحص غياب النتيجة ونوع الدرجة والحد. يبيّن المختبر فرق القرار بين أقرب نتيجة تتجاوز الحد ونتيجة تقبله. عند تشغيل النموذج الحقيقي عاير العتبة على طلبات تمثل استعمال الفريق.
+
+=== mistake
+نجاح البحث مع رد غير مفيد قد يعني أن المرشح الأول بعيد عن السؤال. راجع توزيع المسافات مع أمثلة لها دليل وأمثلة بلا دليل قبل ضبط العتبة.
+
+=== comparison
+اختيار أول نتيجة دائماً يُخفي الحالات الضعيفة. حد تجريبي يتيح الامتناع. عاير العتبة لكل نموذج وفهرس لأن الدرجة وحدها لا تعني صحة الإجابة.
+
+=== exercise
+مرّر مسافة 0.3 مع حد 0.3 وتأكد من قبولها.
+--- solution
+استعمل pick_candidate([{"chunk_id":"P-2","distance":0.3}],0.3) وتحقق من answered.
+
+=== exercise
+مرّر قائمة فارغة وتأكد من ظهور insufficient_evidence.
+--- solution
+استعمل pick_candidate([],0.3) وتوقع قاموساً يحمل insufficient_evidence دون chunk_id.
+
+=== exercise
+أعد دراسة الاختبار باستخدام NaN ومسافة 0.31 وحد 0.3، وجرّب حداً سالباً للتأكد من الرفض.
+--- solution
+مرّر float("nan") ثم 0.31 في مرشح وتحقق من الامتناع في الحالتين. جرّب حداً −0.1 وتوقع ValueError.
+
+=== quiz
+q: هل المسافة 0.21 تعني احتمال صحة 79 بالمئة؟
+correct: لا توجد هذه المعايرة في المقياس
+wrong: نعم دائماً
+wrong: نعم إذا كان هناك مرشح واحد
+why: المسافة إشارة هندسية بين المتجهات. لا تحولها إلى احتمال دون معايرة ببيانات وعقد واضح.
+
+=== quiz
+q: ماذا يفعل المختبر عند حد 0.3 ومسافة 0.8؟
+correct: يمتنع
+wrong: يجيب لأنها أعلى نتيجة
+wrong: يغيّر الحد دون اختبار
+why: المسافة تتجاوز الحد. الرتبة وحدها لا تكفي لتفعيل الاقتباس ولا تغير السياسة المعلنة.
+
+=== quiz
+q: كيف تختار حداً للإنتاج؟
+correct: باختبارات لأسئلة مدعومة وأخرى بلا دليل
+wrong: باستعمال قيمة ثابتة مشتركة دائماً
+wrong: بتحسين حالة ناجحة واحدة فقط
+why: التطبيق يحتاج توازن قبول الدليل الصحيح ورفض غير المدعوم عبر استعلامات ممثلة، لا قيمة عشوائية أو مثال واحد.
+
+=== interview
+لماذا لا يختار النظام أعلى مرشح تلقائياً؟
+--- answer
+قد يرتب المسترجع المرشحين حتى في غياب دليل كافٍ، والرتبة نسبية داخل المجموعة.
+
+=== hint
+اختبر الحد وحالات الغياب وحالات تجاوز النطاق بشكل منفصل.

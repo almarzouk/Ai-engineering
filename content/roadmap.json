@@ -1,0 +1,496 @@
+{
+  "levels": [
+    {
+      "id": "start",
+      "kind": "core",
+      "label": "المستوى 0",
+      "title": "الانطلاق",
+      "summary": "تبدأ من الصفر في الذكاء الاصطناعي: كيف يعمل النموذج وكيف تستدعيه. يكفي أن تعرف لغة برمجة واحدة.",
+      "outcome": "تستطيع أن تشرح عمل النموذج اللغوي لزميل، وأن تجرّب أي نموذج من الطرفية.",
+      "stages": [
+        "ai-foundations"
+      ]
+    },
+    {
+      "id": "language",
+      "kind": "core",
+      "label": "المستوى 1",
+      "title": "لغة المهنة",
+      "summary": "Python هي لغة أدوات الذكاء الاصطناعي. تتعلمها هنا بعادات هندسية من أول درس.",
+      "outcome": "تكتب سكربتات وأدوات Python مختبرة وتقرأ شيفرة المكتبات بثقة.",
+      "stages": [
+        "python"
+      ]
+    },
+    {
+      "id": "backend",
+      "kind": "core",
+      "label": "المستوى 2",
+      "title": "الخدمات الخلفية",
+      "summary": "ميزة الذكاء الاصطناعي تعيش داخل خدمة: HTTP وقواعد بيانات ومعاملات ومهام خلفية.",
+      "outcome": "تبني وتختبر API إنتاجياً بلغة Python. هذا أساس دور Backend Developer.",
+      "stages": [
+        "backend"
+      ]
+    },
+    {
+      "id": "models",
+      "kind": "core",
+      "label": "المستوى 3",
+      "title": "هندسة النماذج",
+      "summary": "قلب التخصص: استدعاء النماذج بعقود صارمة، ومعالجة المستندات التي تغذيها.",
+      "outcome": "تضيف ميزة تعتمد على نموذج لغوي إلى خدمة قائمة وتتحكم في جودتها وتكلفتها.",
+      "stages": [
+        "llm",
+        "documents"
+      ]
+    },
+    {
+      "id": "retrieval",
+      "kind": "core",
+      "label": "المستوى 4",
+      "title": "الاسترجاع والمعرفة",
+      "summary": "النموذج لا يعرف بيانات شركتك. الاسترجاع يضع المعلومة الصحيحة أمامه وقت السؤال.",
+      "outcome": "تبني نظام أسئلة وأجوبة فوق مستندات خاصة بإجابات مسندة إلى مصادرها.",
+      "stages": [
+        "embeddings",
+        "rag"
+      ]
+    },
+    {
+      "id": "agents",
+      "kind": "core",
+      "label": "المستوى 5",
+      "title": "الأتمتة والوكلاء",
+      "summary": "من إجابة واحدة إلى مهام متعددة الخطوات: سير عمل، وكلاء بأدوات، وتكامل عبر MCP.",
+      "outcome": "تؤتمت إجراء عمل كاملاً بوكيل مقيّد الصلاحيات وموافقة بشرية.",
+      "stages": [
+        "workflows",
+        "agents",
+        "mcp"
+      ]
+    },
+    {
+      "id": "quality",
+      "kind": "core",
+      "label": "المستوى 6",
+      "title": "الجودة والإنتاج",
+      "summary": "الفرق بين عرض تجريبي ومنتج: تقييم بالأرقام، تشغيل مراقَب، وأمان.",
+      "outcome": "تشغّل نظام ذكاء اصطناعي في الإنتاج وتثبت جودته. هذا مستوى دور Backend AI Developer.",
+      "stages": [
+        "evaluation",
+        "production",
+        "security"
+      ]
+    },
+    {
+      "id": "professional",
+      "kind": "core",
+      "label": "المستوى 7",
+      "title": "الاحتراف",
+      "summary": "متطلبات المؤسسات وتصميم الأنظمة: تعدد العملاء، التدقيق، وتقدير السعة والتكلفة.",
+      "outcome": "تصمم نظاماً كاملاً وتدافع عن قراراتك بالأرقام. هذا مستوى دور AI Engineer.",
+      "stages": [
+        "enterprise",
+        "system-design"
+      ]
+    },
+    {
+      "id": "php-laravel",
+      "kind": "track",
+      "label": "مسار تطبيقي",
+      "title": "PHP و Laravel",
+      "summary": "للقادم من Laravel: طبّق ما تعلمته في المستوى 0 داخل تقنياتك الحالية مباشرة، بالتوازي مع المسار الأساسي.",
+      "outcome": "تضيف ميزات ذكاء اصطناعي إلى تطبيقات Laravel القائمة وتختبرها وتشغّلها في الإنتاج.",
+      "stages": [
+        "php-ai",
+        "laravel-ai"
+      ]
+    }
+  ],
+  "stages": [
+    {
+      "id": "ai-foundations",
+      "title": "AI Engineering Foundations",
+      "description": "افهم كيف يولّد النموذج اللغوي النص، وأرسل أول طلب حقيقي من الطرفية قبل تعلّم أي إطار.",
+      "outcome": "تشرح الرموز ونافذة السياق والعيّنات، وتستدعي نموذجاً سحابياً أو محلياً، وتختار بين صياغة الطلب والاسترجاع والأدوات والتدريب.",
+      "requires": [],
+      "lessons": [
+        "ai-app-anatomy",
+        "llm-next-token",
+        "llm-sampling-temperature",
+        "llm-tokens-context",
+        "llm-first-live-call",
+        "llm-local-ollama",
+        "llm-api-shapes",
+        "embeddings-intuition",
+        "ai-failure-modes",
+        "ai-choose-technique"
+      ]
+    },
+    {
+      "id": "python",
+      "title": "Python Engineering",
+      "description": "اكتب Python كما يكتبها مهندس: دوال بعقود واضحة، اختبارات، تزامن، وبيئات معزولة.",
+      "outcome": "تبني أدوات سطر أوامر ووحدات مختبرة، وتتعامل مع الملفات وHTTP والتزامن، وتدير تبعيات المشروع وأسراره.",
+      "requires": [
+        "ai-foundations"
+      ],
+      "lessons": [
+        "python",
+        "venv",
+        "collections",
+        "functions",
+        "python-signature-contracts",
+        "python-modules-packages",
+        "python-name-scope",
+        "python-decorator-wraps",
+        "function-defaults",
+        "type-contracts",
+        "exceptions",
+        "python-context-manager",
+        "file-json",
+        "python-iterator-protocol",
+        "python-generator-streams",
+        "dataclasses",
+        "python-structured-logging",
+        "pytest-parametrize",
+        "python-pytest-fixtures",
+        "python-test-doubles",
+        "python-async-await",
+        "python-bounded-concurrency",
+        "python-timeouts-cancellation",
+        "python-contextvars",
+        "python-blocking-to-thread",
+        "python-env-secrets",
+        "python-http-client",
+        "python-pydantic-models",
+        "python-project-layout"
+      ]
+    },
+    {
+      "id": "backend",
+      "title": "FastAPI & Backend Engineering",
+      "description": "ابنِ خدمة HTTP بعقود ثابتة وتخزين دائم ومعاملات آمنة، وهي الأرضية التي تعمل فوقها ميزات الذكاء الاصطناعي.",
+      "outcome": "تصمم API موثقاً ومختبراً فوق PostgreSQL، وتضيف المصادقة والبث والمهام الخلفية والتخزين المؤقت.",
+      "requires": [
+        "python"
+      ],
+      "lessons": [
+        "http-contract",
+        "fastapi-testing",
+        "sqlite-repository",
+        "document-http-api",
+        "sqlite-transactions",
+        "document-pagination",
+        "http-error-envelope",
+        "sqlite-schema-migrations",
+        "backend-settings",
+        "tenant-isolation",
+        "fastapi-dependency-overrides",
+        "fastapi-shared-lifespan",
+        "fastapi-openapi-contract",
+        "http-pagination-fence",
+        "http-conditional-update",
+        "sqlalchemy-session-boundary",
+        "sqlalchemy-atomic-audit",
+        "postgres-constraint-mapping",
+        "sqlalchemy-savepoints",
+        "alembic-expand-schema",
+        "http-bearer-jwt",
+        "fastapi-sse-endpoint",
+        "backend-job-queue",
+        "backend-response-cache"
+      ]
+    },
+    {
+      "id": "llm",
+      "title": "LLM Engineering",
+      "description": "تعامل مع النموذج كمكوّن غير موثوق: حدّد عقد الطلب والرد، وتحقق من المخرجات، وتحكم في التكلفة والأعطال.",
+      "outcome": "تبني طبقة نماذج تعمل مع أكثر من مزوّد، بمخرجات منظمة وبث وأدوات وتخزين مؤقت للطلبات ومعالجة دفعات.",
+      "requires": [
+        "backend"
+      ],
+      "lessons": [
+        "structured-output",
+        "llm-token-counting",
+        "llm-context-selection",
+        "llm-provider-timeouts",
+        "llm-conversation-history",
+        "llm-schema-evidence",
+        "llm-responses-contract",
+        "llm-function-call-protocol",
+        "llm-tool-result-contract",
+        "llm-stream-events",
+        "llm-stream-completion",
+        "llm-paired-variant-evaluation",
+        "llm-prompt-revisions",
+        "llm-token-cost-estimate",
+        "llm-provider-failure-contract",
+        "llm-prompt-structure",
+        "llm-few-shot",
+        "llm-json-schema-live",
+        "llm-anthropic-messages",
+        "llm-provider-adapter",
+        "llm-prompt-caching",
+        "llm-batch-requests",
+        "llm-vision-input",
+        "llm-finetune-dataset"
+      ]
+    },
+    {
+      "id": "documents",
+      "title": "Document Processing",
+      "description": "حوّل ملفات CSV وPDF والصور الممسوحة إلى حقول ومقاطع موثوقة مع الاحتفاظ بمصدر كل قيمة.",
+      "outcome": "تستخرج النص والجداول والحقول من مستندات متعددة اللغات، وتطابق المبالغ، وتقيس دقة الاستخراج.",
+      "requires": [
+        "llm"
+      ],
+      "lessons": [
+        "invoice-csv",
+        "source-lineage",
+        "invoice-totals",
+        "multilingual-fields",
+        "pdf-page-text",
+        "ocr-page-routing",
+        "page-chunking",
+        "pdf-table-rows",
+        "ocr-image-rendering",
+        "invoice-field-accuracy"
+      ]
+    },
+    {
+      "id": "embeddings",
+      "title": "Embeddings & Vector Databases",
+      "description": "مثّل النص بمتجهات، وابحث بالتشابه، وافهم ما تكسبه وما تخسره مع الفهارس التقريبية والتصفية.",
+      "outcome": "تولّد التضمينات على دفعات، وتختار استراتيجية التقطيع والفهرس، وتبحث في pgvector ضمن نطاق كل عميل.",
+      "requires": [
+        "documents"
+      ],
+      "lessons": [
+        "vector-baseline",
+        "embedding-vector-contract",
+        "cosine-similarity",
+        "retrieval-top-k",
+        "pgvector-scoped-search",
+        "embedding-api-batching",
+        "chunking-strategies",
+        "vector-ann-recall",
+        "pgvector-ann-indexes",
+        "vector-metadata-filtering",
+        "vector-index-sync"
+      ]
+    },
+    {
+      "id": "rag",
+      "title": "Retrieval-Augmented Generation",
+      "description": "اربط الاسترجاع بالتوليد: إجابة مسندة إلى دليل، باقتباس يمكن التحقق منه، وامتناع عند غياب الدليل.",
+      "outcome": "تبني مسار RAG كاملاً بنموذج حقيقي، وتحسّن الاستعلام والسياق، وتشخّص هل الخلل في الاسترجاع أم في التوليد.",
+      "requires": [
+        "embeddings"
+      ],
+      "lessons": [
+        "grounding",
+        "rag-citation-contract",
+        "rag-abstention-gate",
+        "rag-hybrid-fusion",
+        "rag-reranker",
+        "rag-retrieval-evaluation",
+        "rag-live-pipeline",
+        "rag-query-rewriting",
+        "rag-multi-query",
+        "rag-context-assembly",
+        "rag-contextual-chunks",
+        "rag-failure-analysis"
+      ]
+    },
+    {
+      "id": "workflows",
+      "title": "AI Workflows & Automation",
+      "description": "رتّب خطوات النموذج داخل سير عمل له حالة وإعادة محاولة ومراجعة بشرية، ويستأنف بعد الأعطال.",
+      "outcome": "تصمم سير عمل لا يكرر الأثر عند إعادة التشغيل، وتسلسل خطوات النموذج ببوابات فحص، وتوزع العمل وتجمع نتائجه.",
+      "requires": [
+        "rag"
+      ],
+      "lessons": [
+        "workflow-state",
+        "workflow-idempotency",
+        "workflow-retry-schedule",
+        "workflow-human-review",
+        "workflow-prompt-chain",
+        "workflow-map-reduce",
+        "workflow-durable-steps"
+      ]
+    },
+    {
+      "id": "agents",
+      "title": "AI Agents & LangGraph",
+      "description": "أعطِ النموذج أدوات ضمن حدود: حلقة تنفيذ بميزانية خطوات، ذاكرة، تخطيط، وموافقة بشرية قبل أي أثر جانبي.",
+      "outcome": "تبني وكيلاً يستدعي الأدوات على نموذج حقيقي، يتذكر ويخطط ويتوقف للموافقة، وتوزع العمل بين وكلاء متخصصين.",
+      "requires": [
+        "workflows"
+      ],
+      "lessons": [
+        "agent-tools",
+        "agent-tool-schema",
+        "agent-tool-loop",
+        "langgraph-routing",
+        "agent-live-tool-loop",
+        "agent-working-memory",
+        "agent-long-term-memory",
+        "agent-plan-execute",
+        "agent-human-approval",
+        "agent-handoffs"
+      ]
+    },
+    {
+      "id": "mcp",
+      "title": "MCP & External Integrations",
+      "description": "اعرض بيانات تطبيقك وأدواته للنماذج عبر Model Context Protocol بحدود وصول واضحة.",
+      "outcome": "تبني خادم MCP وعميله عبر stdio وHTTP، وتعرّف الأدوات والموارد والقوالب، وتضبط صلاحيات كل أداة.",
+      "requires": [
+        "agents"
+      ],
+      "lessons": [
+        "mcp-boundaries",
+        "mcp-stdio-session",
+        "mcp-tool-errors",
+        "mcp-scoped-resources",
+        "mcp-http-transport",
+        "mcp-prompts",
+        "mcp-tool-authorization"
+      ]
+    },
+    {
+      "id": "evaluation",
+      "title": "AI Evaluation & Testing",
+      "description": "قِس جودة النظام بأرقام: مجموعات مرجعية، مقاييس لكل شريحة، وبوابات تمنع إصدار انحدار.",
+      "outcome": "تصمم مجموعة تقييم، وتستعمل نموذجاً حكَماً بمعايرة بشرية، وتقيّم مسارات الوكلاء، وتفسّر النتائج بفواصل ثقة.",
+      "requires": [
+        "mcp"
+      ],
+      "lessons": [
+        "recall",
+        "eval-dataset-design",
+        "eval-grounded-and-abstention",
+        "eval-release-gates",
+        "eval-llm-judge",
+        "eval-confidence-intervals",
+        "eval-agent-trajectories",
+        "eval-synthetic-cases",
+        "eval-online-signals"
+      ]
+    },
+    {
+      "id": "production",
+      "title": "Production AI & LLMOps",
+      "description": "شغّل النظام في الإنتاج: مراقبة وتتبّع، حدود معدل، ضبط تكلفة، بدائل عند العطل، وحاويات وخط نشر.",
+      "outcome": "تراقب كل استدعاء نموذج بزمنه وتكلفته، وتحمي الخدمة من أعطال المزوّد، وتنشرها بحاوية وبوابات CI وطرح تدريجي.",
+      "requires": [
+        "evaluation"
+      ],
+      "lessons": [
+        "telemetry",
+        "service-health-probes",
+        "bounded-http-metrics",
+        "deployment-config",
+        "prod-tracing-spans",
+        "prod-client-rate-limits",
+        "prod-cost-ledger",
+        "prod-circuit-breaker",
+        "prod-dockerfile",
+        "prod-ci-gates",
+        "prod-prompt-rollout"
+      ]
+    },
+    {
+      "id": "security",
+      "title": "AI Security & Guardrails",
+      "description": "احمِ النظام من حقن التعليمات وتسريب البيانات وإساءة استعمال الأدوات واستنزاف الميزانية.",
+      "outcome": "تفصل التعليمات عن البيانات، وتقيّد الأدوات، وتنقّي المخرجات والسجلات، وتشغّل مجموعة هجمات كاختبار انحدار.",
+      "requires": [
+        "production"
+      ],
+      "lessons": [
+        "sec-prompt-injection",
+        "sec-instruction-data-boundary",
+        "sec-tool-least-privilege",
+        "sec-output-handling",
+        "sec-pii-redaction",
+        "sec-secrets-hygiene",
+        "sec-denial-of-wallet",
+        "sec-red-team-suite"
+      ]
+    },
+    {
+      "id": "enterprise",
+      "title": "Enterprise AI Engineering",
+      "description": "ابنِ منتجاً متعدد العملاء: هوية ونطاق لكل طلب، أدوار وصلاحيات، حصص، وسجل تدقيق.",
+      "outcome": "تعزل بيانات كل عميل في التخزين والفهارس، وتسجّل قرارات النظام للتدقيق، وتنفّذ الاحتفاظ بالبيانات ومحوها.",
+      "requires": [
+        "security"
+      ],
+      "lessons": [
+        "tenancy",
+        "enterprise-tenant-identity",
+        "enterprise-role-permissions",
+        "enterprise-fixed-window",
+        "enterprise-audit-trail",
+        "enterprise-data-retention"
+      ]
+    },
+    {
+      "id": "system-design",
+      "title": "AI System Design",
+      "description": "صمّم ميزة ذكاء اصطناعي بالأرقام قبل بنائها: الحمل، التكلفة، زمن الاستجابة، وأهداف مستوى الخدمة.",
+      "outcome": "تقدّر السعة والتكلفة الشهرية، وتوزع ميزانية الزمن، وتحدد SLO، وتوجّه الطلبات بين نماذج بحسب الصعوبة.",
+      "requires": [
+        "enterprise"
+      ],
+      "lessons": [
+        "design-capacity-cost",
+        "design-latency-budget",
+        "design-slo-error-budget",
+        "design-model-routing"
+      ]
+    },
+    {
+      "id": "php-ai",
+      "title": "PHP AI Fundamentals",
+      "description": "طبّق أساسيات هندسة النماذج بلغة PHP دون أي إطار: طلب، تحقق، بث، أدوات، وتضمينات.",
+      "outcome": "تكتب عميل نماذج بلغة PHP بمهلات وإعادة محاولة، وتتحقق من المخرجات المنظمة، وتختبره دون شبكة.",
+      "requires": [
+        "ai-foundations"
+      ],
+      "lessons": [
+        "php-first-live-call",
+        "php-structured-output",
+        "php-stream-sse",
+        "php-provider-client",
+        "php-tool-calling",
+        "php-embeddings-search",
+        "php-test-doubles"
+      ]
+    },
+    {
+      "id": "laravel-ai",
+      "title": "Laravel AI Engineering",
+      "description": "ابنِ ميزات الذكاء الاصطناعي داخل تطبيق Laravel: خدمات، طوابير، بث، بحث متجهي، وكلاء، وخادم MCP.",
+      "outcome": "تضيف إلى تطبيق Laravel استخراجاً منظماً ومهام نماذج في الطابور وإجابات مسندة ووكلاء بأدوات، مع اختبارات لا تستدعي الشبكة.",
+      "requires": [
+        "php-ai"
+      ],
+      "lessons": [
+        "laravel-ai-lab-setup",
+        "laravel-structured-extraction",
+        "laravel-queued-llm-job",
+        "laravel-streaming-response",
+        "laravel-pgvector-search",
+        "laravel-rag-service",
+        "laravel-ai-sdk-agents",
+        "laravel-mcp-server",
+        "laravel-ai-guardrails"
+      ]
+    }
+  ]
+}

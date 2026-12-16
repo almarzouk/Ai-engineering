@@ -1,0 +1,179 @@
+=== meta
+id: document-http-api
+title: Document API CRUD Foundations
+objective: اربط مساري إنشاء مستند وقراءته بمخزن دائم واختبر عقد HTTP.
+reference: https://fastapi.tiangolo.com/tutorial/testing/
+minutes: 25
+
+=== concept
+واجهة HTTP عقد بين العميل والخادم. العميل يرسل طلباً بشكل معروف، والخادم يرد برمز حالة status code يقول ماذا حدث: `201` أنشأت المورد، و`404` لا يوجد مورد بهذا المعرف، و`422` الحمولة لا تطابق العقد. الرمز جزء من العقد كما أن الجسم جزء منه.
+
+عند الإنشاء يعيد الخادم ترويسة `Location` فيها عنوان قراءة المورد الجديد. بهذا لا يخمّن العميل الرابط ولا يبنيه بنفسه. وتتحقق مكتبة Pydantic من الحمولة قبل أن يبدأ المسار: النموذج `DocumentInput` يشترط عنواناً غير فارغ وبصمة sha256 من 64 رمزاً سداسياً، فإن خالفتهما أعاد FastAPI الرمز `422` دون تنفيذ سطر من منطقك.
+
+يحفظ المثال البيانات الوصفية للمستند في ملف SQLite عبر صنف `Documents` الموجود في الملف المرافق `store.py`، ويختبر المسارين بـ `TestClient` دون منفذ شبكة. وفي نظام ذكاء اصطناعي يصبح هذا المسار بوابة استيعاب المستندات التي ستُفهرس لاحقاً، فأي بصمة أو عنوان فاسد يدخل هنا سيفسد كل ما بُني بعده.
+
+=== use
+تحتاج صفحة موظف إلى تسجيل وثيقة ثم العودة إلى رابطها بعد فتح جلسة جديدة. يتولّد المعرّف على الخادم، فلا يتعارض معرّفان يرسلهما عميلان. وتعمل كل حالة اختبار بقاعدة معزولة في مجلد مؤقت. العينة تحفظ بيانات وصفية فقط، أما تخزين الملفات والمصادقة فلكل منهما تصميمه المنفصل.
+
+=== code
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException, Response
+from fastapi.testclient import TestClient
+from pydantic import BaseModel, Field
+
+from store import Documents
+
+class DocumentInput(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+class DocumentOutput(DocumentInput):
+    id: str
+
+def app_for(database: Path) -> FastAPI:
+    app = FastAPI()
+    store = Documents(database)
+
+    @app.post("/documents", status_code=201, response_model=DocumentOutput)
+    def create_document(payload: DocumentInput, response: Response) -> dict:
+        identifier = uuid4().hex
+        store.save(identifier, payload.title, payload.sha256)
+        response.headers["Location"] = f"/documents/{identifier}"
+        return {"id": identifier, **payload.model_dump()}
+
+    @app.get("/documents/{identifier}", response_model=DocumentOutput)
+    def read_document(identifier: str) -> dict:
+        document = store.find(identifier)
+        if document is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+        return document
+
+    return app
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as temp:
+        path = Path(temp) / "documents.db"
+        with TestClient(app_for(path)) as client:
+            created = client.post("/documents", json={"title": "Policy", "sha256": "a" * 64})
+            invalid = client.post("/documents", json={"title": "Policy", "sha256": "abc"})
+            assert created.status_code == 201
+            assert invalid.status_code == 422
+        with TestClient(app_for(path)) as client:
+            loaded = client.get(created.headers["Location"])
+            missing = client.get("/documents/unknown")
+            assert loaded.status_code == 200 and loaded.json() == created.json()
+            assert missing.status_code == 404
+        print(created.status_code, loaded.status_code, missing.status_code, invalid.status_code)
+
+=== output
+201 200 404 422
+
+=== walkthrough
+- `DocumentInput` نموذج Pydantic: `Field(min_length=1, max_length=80)` للعنوان، و`pattern=r"^[a-f0-9]{64}$"` للبصمة. التحقق يحدث قبل دخول المسار. `DocumentOutput` يرث الحقول ويضيف `id`.
+- `app_for(database)` مصنع يبني تطبيقاً ومخزناً لكل ملف قاعدة، فيعيد الاختبار بناء التطبيق على الملف نفسه.
+- `create_document` مسار `POST` بـ `status_code=201`. يولّد `uuid4().hex` على الخادم، ويحفظ عبر `store.save`، ويضع `Location` في `response.headers`.
+- `response_model=DocumentOutput` يحدد شكل الرد، ويعيد المسار قاموساً فيه `id` وحقول `payload.model_dump()`.
+- `read_document` تبحث بـ `store.find`، وإن لم تجد ترمي `HTTPException(status_code=404)` برسالة في `detail`.
+- كتلة `__main__` تنشئ المستند وبصمة قصيرة `abc` فتحصل على `201` و`422`. ثم تبني تطبيقاً جديداً على الملف نفسه وتقرأ بالقيمة الفعلية لـ `Location`، فتثبت أن البيانات دائمة، وتطلب معرفاً مجهولاً فتحصل على `404`.
+
+=== practice
+أرجع `201` مع `Location` عند الإنشاء، و`404` عند غياب المورد، ولا تعد `200` برسالة خطأ في الجسم. اجعل قيود الحقول في نموذج الإدخال لا داخل المسار. اقرأ المورد في الاختبار من `Location` الفعلي لا من رابط تبنيه بيدك. أعد بناء التطبيق على الملف نفسه لتثبت أن البيانات لم تبقَ في الذاكرة. واختبر حالة الفشل لكل مسار. ويأتي الصنف `Documents` من الملف المرافق `store.py`، وهو مخزن SQLite نفسه الذي بُني في درس المستودع.
+
+=== mistake
+العَرَض: يعيد `POST` الرمز `422` مع أنك ترى أن البيانات صحيحة. السبب أن أحد الحقول خالف النموذج، مثل بصمة من 3 رموز أو عنوان فارغ. اقرأ `response.json()["detail"]`: كل عنصر فيه `loc` يسمّي الحقل، فمثلاً `['body', 'title']`، و`msg` يشرح القيد. المسار لم يُنفَّذ أصلاً، فلا تبحث في كود الحفظ.
+
+=== comparison
+الأسلوب الهش يعيد `200` لكل شيء ويضع الحالة في الجسم، ويقرأ الحقول يدوياً داخل المسار، فيضطر كل عميل إلى تفسير الرد بطريقته. الأسلوب المعروض يجعل الرمز يحمل المعنى، والنموذج يرفض الحمولة السيئة قبل المسار، و`Location` يدل على المورد الجديد. وإعادة بناء التطبيق على الملف نفسه تختبر العقد والاستمرارية معاً.
+
+=== bridge
+المقابل في Laravel هو مسار في `routes/` يستدعي دالة في controller. التحقق بـ `$request->validate([...])` أو بـ form request، وعند فشله في طلب يتوقع JSON يعيد Laravel رد `422` فيه الأخطاء. والمورد الغائب يعطي `404` تلقائياً عند ربط النموذج بالمسار route model binding، وتضيف الترويسة بـ `->header('Location', ...)`. الفكرة واحدة: رمز الحالة يحمل المعنى والتحقق يسبق منطق العمل. الفرق أن FastAPI يستخرج التحقق من أنواع الدالة ونموذج Pydantic، فلا تكتب قواعد نصية مثل `'required|max:255'`. وفي Laravel يعتمد شكل رد الفشل على نوع الطلب: يعيد توجيهاً لطلب النموذج العادي، و`422` بـ JSON لطلب XHR. أما FastAPI فيعيد `422` دائماً.
+
+=== exercise
+أنشئ مستنداً ثم اقرأه بالقيمة الفعلية لـ `Location`. ماذا تقارن؟
+--- solution
+احفظ `created = client.post(...)` ثم نفّذ `client.get(created.headers["Location"])`. تحصل على `201` ثم `200`، وتتطابق قيمتا `id` في الردين، وقيمة `Location` شكلها `/documents/<id>`.
+
+=== exercise
+أرسل `title=""` مع بصمة صحيحة `"a" * 64`. ما الرمز، وأي حقل تسمّيه الأخطاء؟
+--- solution
+يعيد الطلب `422`، ويحتوي `response.json()["detail"][0]["loc"]` على `['body', 'title']`. المسار لم يُنفَّذ ولم يُحفظ شيء.
+
+=== exercise
+أنشئ مستندين بالبيانات نفسها. ماذا تتوقع في معرّفيهما وفي `Location` لكل منهما؟
+--- solution
+نفّذ `POST` مرتين بالحمولة نفسها. يختلف `id` ويختلف `Location` لأن `uuid4()` يولّد قيمة جديدة في كل استدعاء. وتعيد قراءة كل رابط مستنداً بالعنوان `Policy` ومعرّفه الخاص.
+
+=== quiz
+q: أنشأ عميل مستنداً بنجاح ثم نسخ `Location` وطلبه. لماذا يعتمد على الترويسة بدل أن يبني الرابط بنفسه؟
+correct: لأن الخادم هو الذي يحدد شكل العنوان والمعرّف، ويستطيع تغييره دون كسر العملاء
+wrong: لأن `GET` لا تعمل إلا برابط قادم من ترويسة
+wrong: لأن الترويسة تحمل المستند كاملاً فلا حاجة إلى قراءته
+why: العميل يملك البيانات التي أرسلها لا المعرّف الذي ولّده الخادم. الترويسة عنوان فقط، و`GET` تعمل بأي رابط صحيح.
+
+=== quiz
+q: وصل طلب `POST` ببصمة من 3 رموز، ورأيت في السجل أن `store.save` لم تُستدعَ. ما التفسير؟
+correct: رفض Pydantic الحمولة بـ `422` قبل تنفيذ جسم المسار
+wrong: أرجع المخزن الخطأ لأن العمود يرفض القيمة
+wrong: حُفظ المستند ثم أُلغي بعد فشل الرد
+why: التحقق من النموذج يسبق جسم المسار، فلا يصل الكود إلى `save`. المخزن في هذا المثال لا يفحص طول البصمة.
+
+=== quiz
+q: ما الذي يثبته إعادة بناء التطبيق على ملف القاعدة نفسه قبل القراءة؟
+correct: أن المستند محفوظ في الملف لا في ذاكرة العملية
+wrong: أن المعرّف الجديد يطابق القديم
+wrong: أن `422` لا تتكرر في الطلب الثاني
+why: التطبيق الثاني لا يحمل أي حالة من الأول، فنجاح القراءة يعني أن البيانات في الملف. المعرّف لا يتولد من جديد عند القراءة.
+
+=== interview
+كيف تصمم مسار إنشاء مورد في واجهة HTTP، وماذا تختبر فيه؟
+--- answer
+أقبل حمولة بنموذج يحدد القيود فتُرفض الحمولة السيئة برمز `422` قبل المنطق. أولّد المعرّف على الخادم وأحفظ، وأرد بـ `201` مع ترويسة `Location` تدل على مسار القراءة. وللمورد الغائب أرد `404`. في الاختبار أقرأ المورد عبر `Location` الفعلي، وأعيد بناء التطبيق على الملف نفسه لأتأكد من الاستمرارية، وأختبر حالات الفشل.
+
+=== terms
+Status code | رقم يضعه الخادم في الرد ليصف نتيجة الطلب، مثل 201 و404 و422.
+Location | ترويسة رد تحمل عنوان المورد الذي أُنشئ للتو.
+Pydantic | مكتبة تعرّف نماذج بيانات بأنواع وقيود وتتحقق من الحمولة بها.
+TestClient | عميل في FastAPI يستدعي التطبيق مباشرة في الاختبار دون منفذ شبكة.
+
+=== takeaways
+- الرمز جزء من العقد: `201` للإنشاء مع `Location`، و`404` للغياب، و`422` لحمولة تخالف النموذج.
+- ضع قيود الحقول في نموذج Pydantic ليتحقق منها الإطار قبل المسار.
+- اختبر الاستمرارية بإعادة بناء التطبيق على الملف نفسه، واقرأ المورد من `Location` الفعلي.
+
+=== file requirements.txt
+fastapi==0.128.8
+httpx==0.28.1
+
+=== file store.py
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+from typing import Optional
+
+class Documents:
+    def __init__(self, path: Path):
+        self.path = path
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS documents ("
+                "id TEXT PRIMARY KEY, title TEXT NOT NULL, sha256 TEXT NOT NULL)"
+            )
+
+    def save(self, identifier: str, title: str, digest: str) -> None:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute(
+                "INSERT INTO documents (id, title, sha256) VALUES (?, ?, ?)",
+                (identifier, title, digest),
+            )
+
+    def find(self, identifier: str) -> Optional[dict]:
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.row_factory = sqlite3.Row
+            row = connection.execute(
+                "SELECT id, title, sha256 FROM documents WHERE id = ?", (identifier,),
+            ).fetchone()
+            return dict(row) if row is not None else None

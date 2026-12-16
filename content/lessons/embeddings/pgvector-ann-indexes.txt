@@ -1,0 +1,193 @@
+=== meta
+id: pgvector-ann-indexes
+title: pgvector Indexes: HNSW & IVFFlat
+objective: ابنِ خطة SQL لفهرس pgvector تشمل أمر الإنشاء وإعدادات الجلسة والاستعلام، وافحص أن الاستعلام يطابق الفهرس.
+reference: https://github.com/pgvector/pgvector
+minutes: 35
+
+=== concept
+بلا فهرس يبحث pgvector بحثاً دقيقاً، فيقارن السؤال بكل صف. أضف فهرساً من نوع `hnsw` أو `ivfflat` فيصبح البحث تقريبياً: أسرع، وقد يفوّت بعض الجيران كما رأيت في درس recall. الفهرس يُنشأ على عمود المتجه بصنف عامل operator class يحدد المسافة التي يخدمها: `vector_l2_ops` لمسافة L2 وعاملها `<->`، و`vector_ip_ops` للضرب الداخلي وعاملها `<#>`، و`vector_cosine_ops` لجيب التمام وعاملها `<=>`، و`vector_l1_ops` لمسافة L1 وعاملها `<+>`. بحسب توثيق pgvector يدعم `ivfflat` على النوع `vector` الأصناف الثلاثة الأولى وحدها.
+
+أمر الإنشاء يأخذ معاملات. في `hnsw` المعامل `m` أقصى عدد وصلات لكل طبقة وقيمته الافتراضية 16، والمعامل `ef_construction` حجم قائمة المرشحين عند البناء وقيمته الافتراضية 64. في `ivfflat` المعامل `lists` عدد القوائم، والتوثيق يقترح البدء بـ `rows / 1000` حتى مليون صف و`sqrt(rows)` بعده. الفهرس `ivfflat` يُنشأ بعد وجود بيانات في الجدول، لأن المراكز تُحسب من البيانات الموجودة. الفهرس `hnsw` لا يحتاج ذلك.
+
+جهد البحث يُضبط في الجلسة لا في الفهرس: `hnsw.ef_search` وقيمته الافتراضية 40، و`ivfflat.probes` وقيمته الافتراضية `sqrt(lists)` بحسب التوثيق. استعمل `SET LOCAL` داخل معاملة لتبقى القيمة لهذا الاستعلام وحده. ولا يستعمل المخطط الفهرس إلا إذا طابق الاستعلام شرطين: أن يحتوي على `ORDER BY` وعلى `LIMIT`، وأن يكون `ORDER BY` نتيجة عامل المسافة نفسه مباشرة وبترتيب تصاعدي، لا تعبيراً حوله. فهرس `vector_cosine_ops` لا يخدم استعلاماً يرتب بـ `<->`. للتأكد استعمل `EXPLAIN (ANALYZE, BUFFERS)` وابحث في الخطة عن مسح الفهرس.
+
+حين يحمل الاستعلام `WHERE` يطبّق الفهرس التقريبي الشرط على ما يجده، فقد يعيد صفوفاً أقل من `LIMIT`. توثيق pgvector يقترح فهرساً على عمود التصفية، أو فهرساً جزئياً لقيم قليلة، أو تقسيماً partitioning لقيم كثيرة، ويذكر المسح التكراري iterative scan: الإعداد `hnsw.iterative_scan` يُفعَّل يدوياً قبل الإصدار 1.0 ويصبح مفعّلاً افتراضياً في 1.0، والإعداد `ivfflat.iterative_scan` يوسّع البحث إلى قوائم أخرى حتى تكتمل النتائج. اقرأ ما يوافق إصدار pgvector عندك.
+
+لا قاعدة PostgreSQL على الجهاز الذي كُتب عليه هذا الدرس. لذلك لا يتصل الوضع الافتراضي بأي قاعدة: يولّد الكود أوامر SQL من المعاملات ويفحصها ويطبعها. الخيار `--live` ينفذها بـ psycopg على قاعدة تعطيها في `ACADEMY_PGVECTOR_DSN`، لكنه لم يُجرَّب هنا، فجرّبه على قاعدة مختبر فيها الامتداد `vector`.
+
+=== use
+أضفت `hnsw` على جدول المقتطفات فلم يتحسن الزمن. السبب أن الفهرس بُني بـ `vector_cosine_ops` بينما الاستعلام يرتب بـ `<->`، فيمسح المخطط الجدول كله. وفي حالة أخرى رتّب الاستعلام بـ `1 - (embedding <=> ...) DESC` ليحصل على التشابه، فتعطل الفهرس لأن الترتيب تعبير لا عامل مسافة. من يولّد أوامر الفهرس والاستعلام من مصدر واحد ويفحصها لا يقع في هذا، ومن يكتبها يدوياً في ملفات مختلفة يقع فيه.
+
+=== code
+import math
+import os
+import re
+import sys
+
+METRICS = {  # metric: (operator, operator class)
+    "l2": ("<->", "vector_l2_ops"), "ip": ("<#>", "vector_ip_ops"),
+    "cosine": ("<=>", "vector_cosine_ops"), "l1": ("<+>", "vector_l1_ops"),
+}
+NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+def suggest_lists(rows: int) -> int:
+    return max(1, rows // 1000 if rows <= 1_000_000 else round(math.sqrt(rows)))
+
+
+def build_plan(index: str, metric: str, rows: int, k: int, table: str = "chunks", scope: str = "") -> dict:
+    if metric not in METRICS or index not in ("hnsw", "ivfflat") or (index == "ivfflat" and metric == "l1"):
+        raise ValueError("Unsupported index type and metric")
+    if not all(NAME.match(n) for n in (table, scope or "x")) or k < 1:
+        raise ValueError("Invalid identifier or k")
+    operator, opclass = METRICS[metric]
+    if index == "hnsw":
+        options, setting, iterative = "m = 16, ef_construction = 64", "hnsw.ef_search = 100", "hnsw.iterative_scan = strict_order"
+    else:
+        lists = suggest_lists(rows)
+        options, setting, iterative = f"lists = {lists}", f"ivfflat.probes = {math.isqrt(lists)}", "ivfflat.iterative_scan = relaxed_order"
+    where = f"WHERE {scope} = %s " if scope else ""
+    settings = [f"SET LOCAL {setting};"] + ([f"SET LOCAL {iterative};"] if scope else [])
+    return {
+        "ddl": f"CREATE INDEX ON {table} USING {index} (embedding {opclass}) WITH ({options});",
+        "settings": settings,
+        "query": f"SELECT id FROM {table} {where}ORDER BY embedding {operator} %s::vector LIMIT {k};",
+        "operator": operator,
+    }
+
+
+def check_query(sql: str, operator: str) -> list:
+    problems = []
+    match = re.search(r"ORDER BY (\w+) (<->|<#>|<=>|<\+>) ", sql)
+    if not match:
+        problems.append("ORDER BY is not a bare distance operator")
+    elif match.group(2) != operator:
+        problems.append(f"index serves {operator}, query uses {match.group(2)}")
+    if "LIMIT" not in sql:
+        problems.append("no LIMIT")
+    if re.search(r"ORDER BY .*\bDESC\b", sql):
+        problems.append("distance order must be ascending")
+    return problems
+
+
+def run_live(plan: dict) -> None:
+    import psycopg  # imported here so the recorded mode needs no database driver
+
+    rows = [(i, "office", f"[{math.sin(i):.4f},{math.cos(i):.4f},{i % 7}]") for i in range(1, 501)]
+    with psycopg.connect(os.environ["ACADEMY_PGVECTOR_DSN"]) as connection:
+        connection.execute("CREATE TEMP TABLE chunks (id int, tenant text, embedding vector(3))")
+        connection.cursor().executemany("INSERT INTO chunks VALUES (%s, %s, %s::vector)", rows)
+        connection.execute(plan["ddl"])
+        for statement in plan["settings"] + ["SET LOCAL enable_seqscan = off;"]:
+            connection.execute(statement)
+        for line in connection.execute("EXPLAIN " + plan["query"], ("office", "[0,1,2]")):
+            print(line[0])
+
+
+if __name__ == "__main__":
+    for index in ("hnsw", "ivfflat"):
+        plan = build_plan(index, "cosine", rows=50_000, k=5, scope="tenant")
+        print("\n".join([plan["ddl"], "BEGIN;"] + plan["settings"] + [plan["query"], "COMMIT;"]), end="\n\n")
+    bad = {
+        "wrong operator": "SELECT id FROM chunks ORDER BY embedding <-> %s::vector LIMIT 5;",
+        "expression": "SELECT id FROM chunks ORDER BY 1 - (embedding <=> %s::vector) DESC LIMIT 5;",
+        "no limit": "SELECT id FROM chunks ORDER BY embedding <=> %s::vector;",
+    }
+    print("plan query:", check_query(plan["query"], "<=>") or "ok")
+    for name, sql in bad.items():
+        print(f"{name}:", check_query(sql, "<=>"))
+    if "--live" in sys.argv:
+        run_live(build_plan("hnsw", "cosine", rows=500, k=5, scope="tenant"))
+
+=== output
+CREATE INDEX ON chunks USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64);
+BEGIN;
+SET LOCAL hnsw.ef_search = 100;
+SET LOCAL hnsw.iterative_scan = strict_order;
+SELECT id FROM chunks WHERE tenant = %s ORDER BY embedding <=> %s::vector LIMIT 5;
+COMMIT;
+
+CREATE INDEX ON chunks USING ivfflat (embedding vector_cosine_ops) WITH (lists = 50);
+BEGIN;
+SET LOCAL ivfflat.probes = 7;
+SET LOCAL ivfflat.iterative_scan = relaxed_order;
+SELECT id FROM chunks WHERE tenant = %s ORDER BY embedding <=> %s::vector LIMIT 5;
+COMMIT;
+
+plan query: ok
+wrong operator: ['index serves <=>, query uses <->']
+expression: ['ORDER BY is not a bare distance operator', 'distance order must be ascending']
+no limit: ['no LIMIT']
+
+=== walkthrough
+- `METRICS` تربط كل مسافة بعاملها وصنفها. القاموس هو المصدر الوحيد للاثنين، فلا يختلف الفهرس عن الاستعلام. `NAME` تقبل أسماء بسيطة فقط، لأن أسماء الجداول لا تُمرَّر معاملات في SQL ويجب فحصها بنفسك.
+- `suggest_lists` تطبق قاعدة التوثيق للبدء: `rows / 1000` حتى مليون صف، و`sqrt(rows)` بعده. هي نقطة بداية تُضبط بالقياس.
+- `build_plan` تبني أمر الإنشاء، وإعدادات الجلسة، والاستعلام. للفهرس `hnsw` تضبط `ef_search`، وللفهرس `ivfflat` تضبط `probes` بجذر عدد القوائم. إن مُرّر `scope` أضافت شرط `WHERE` وسطر `iterative_scan` المناسب لنوع الفهرس. تحمل الأوامر `%s` وهي علامة معاملات psycopg، فلا تدخل القيم في النص.
+- `check_query` تفحص ثلاثة أمور بتعبير نمطي: أن `ORDER BY` عمود ثم عامل مسافة مباشرة، وأن العامل هو عامل الفهرس، وأن `LIMIT` موجود والترتيب ليس `DESC`. هي فحص نصي مبسط، لا بديل عن `EXPLAIN`.
+- الخرج: خطتان بنوعي الفهرس لجدول 50 ألف صف، فيها `lists = 50` و`probes = 7`. استعلام الخطة يمر. المخالفات الثلاث تُكشف: عامل مختلف، وترتيب بتعبير، وغياب `LIMIT`.
+- `run_live` تستورد `psycopg` داخلها حتى لا يحتاجه الوضع الافتراضي. تنشئ جدولاً مؤقتاً، وتبني الفهرس، وتضبط الإعدادات، وتطبع خطة `EXPLAIN`. السطر `enable_seqscan = off` يشجع المخطط على الفهرس لأن الجدول صغير، وهو ما يقترحه التوثيق للتجربة. هذا المسار لم يُجرَّب.
+
+=== practice
+أنشئ الفهرس بعد تحميل البيانات الأولى، واحتفظ بالبحث الدقيق مرجعاً لقياس recall. اجعل الصنف والعامل من قاموس واحد. ضع `SET LOCAL` داخل معاملة حتى لا يتسرب الإعداد إلى استعلامات أخرى في الاتصال. لا تحاول معرفة الفهرس بالنظر إلى النتائج، افحص الخطة بـ `EXPLAIN (ANALYZE, BUFFERS)`. تذكر أن المتجهات `NULL` لا تدخل الفهرس، وأن المتجهات الصفرية لا تدخله مع جيب التمام، بحسب التوثيق. إن كان الاستعلام يصفّي بقيمة قليلة أو بمستأجر فراجع الفهرس الجزئي والتقسيم قبل الاعتماد على فهرس عام.
+
+=== mistake
+الاستعلام بطيء رغم وجود الفهرس. شغّل `EXPLAIN` على الاستعلام نفسه. إن ظهر مسح تسلسلي Seq Scan فتحقق: هل الترتيب بعامل المسافة نفسه الذي بُني عليه الفهرس، وهل هو تصاعدي، وهل يوجد `LIMIT`. وإن كان الجدول صغيراً فقد يكون المسح التسلسلي أسرع فعلاً. وإن عاد الاستعلام بصفوف أقل مما طلبت بعد إضافة `WHERE` فالمشكلة في التصفية بعد مسح الفهرس، لا في الاتصال.
+
+=== comparison
+الأسلوب الهش يكتب `CREATE INDEX` في ملف و`ORDER BY` في ملف آخر ولا يتحقق من توافقهما، ويفترض أن الفهرس مستعمل. الأسلوب المعروض يولد الاثنين من تعريف واحد، ويفحص الاستعلام قبل التشغيل، ويتأكد من الخطة بـ `EXPLAIN`، ويقيس recall بالبحث الدقيق.
+
+=== bridge
+في Laravel، من الإصدار 12.47 يمكن لـ `$table->vector('embedding', dimensions: 1536)->index()` أن يُنشئ فهرس HNSW بصنف `vector_cosine_ops`، وتوجد دوال استعلام مثل `orderByVectorDistance`. لا يوجد في Laravel فهرس IVFFlat أصلي، فيُنشأ بـ `DB::statement` وأمر SQL كما في هذا الدرس. الفرق المهم: الفهرس الجاهز مضبوط على جيب التمام، فإن كانت مسافتك غير ذلك أو احتجت معاملات `m` و`ef_construction` فاكتب الأمر بنفسك وتأكد من العامل.
+
+=== exercise
+اجعل المقياس `ip` في `build_plan("hnsw", ...)` ثم افحص استعلام الخطة بـ `check_query(plan["query"], "<=>")`. ماذا يطبع، ولماذا؟
+--- solution
+مع `metric="ip"` يصبح الصنف `vector_ip_ops` والعامل `<#>`، ويطبع الفحص `['index serves <=>, query uses <#>']` لأنك مررت عامل جيب التمام. مرّر `plan["operator"]` فيعود الفحص بلا مشكلات. العامل `<#>` يعيد الضرب الداخلي سالباً لأن Postgres يدعم الفهارس بترتيب تصاعدي فقط، فالترتيب التصاعدي صحيح.
+
+=== exercise
+استدعِ `build_plan("ivfflat", "l2", rows=2_000_000, k=5)` واقرأ `lists` و`probes`. ثم استدعِ `build_plan("ivfflat", "l1", rows=10, k=5)`.
+--- solution
+للمليونين يخرج `lists = 1414` لأن عدد الصفوف فوق المليون فتُستعمل `sqrt(rows)`، وسطر الجلسة `SET LOCAL ivfflat.probes = 37;` من `isqrt(1414)`. الاستدعاء الثاني يرفع `ValueError` لأن توثيق pgvector يعرض `ivfflat` بأصناف L2 والضرب الداخلي وجيب التمام فقط.
+
+=== exercise
+مرّر إلى `build_plan` الاسم `table="chunks; drop table users"` ثم أضف إلى `check_query` فحصاً جديداً يرفض الاستعلام إن حوى `OFFSET` ويطبع رسالة.
+--- solution
+الاستدعاء الأول يرفع `ValueError: Invalid identifier or k` بسبب `NAME.match`، فالاسم لا يصل إلى SQL. أما الفحص فأضف قبل `return problems` السطرين `if "OFFSET" in sql:` و`problems.append("OFFSET skips rows after the approximate scan")`. هذا قرار تصميم لا قاعدة من pgvector، فالتصفح العميق بـ `OFFSET` يطلب من الفهرس نتائج أكثر مما يعيد. شغّل `check_query` على استعلام فيه `OFFSET 40` فتظهر الرسالة.
+
+=== quiz
+q: بنيت فهرساً بـ `vector_cosine_ops` وكتب زميلك `ORDER BY embedding <-> %s::vector LIMIT 5`. ماذا يحدث غالباً؟
+correct: لا يستعمل المخطط الفهرس، فيمسح الجدول مسحاً دقيقاً
+wrong: يستعمل الفهرس ويحوّل المسافة تلقائياً إلى جيب التمام
+wrong: يرفع PostgreSQL خطأ ويرفض الاستعلام
+why: الفهرس يخدم عامل المسافة الذي بُني عليه. استعلام بعامل آخر صحيح نحوياً فيعمل، لكنه بلا فهرس. فلا خطأ ولا تحويل، وتظهر المشكلة في الزمن فقط.
+
+=== quiz
+q: لماذا قد يعيد استعلام مع `WHERE tenant = %s` صفوفاً أقل من `LIMIT` بعد إضافة فهرس تقريبي؟
+correct: لأن الشرط يُطبَّق على المرشحين الذين وجدهم مسح الفهرس، وقد لا يكفي عددهم
+wrong: لأن الفهرس يتجاهل عمود `tenant` فلا يعيد شيئاً من المستأجر
+wrong: لأن `LIMIT` في pgvector حد أدنى لا أقصى
+why: المسح يجلب عدداً محدوداً من المرشحين ثم يُصفّى منهم. إن كان المستأجر نادراً بقي منهم القليل. الحل: فهرس جزئي أو تقسيم أو مسح تكراري، لا تغيير معنى `LIMIT`.
+
+=== quiz
+q: أين تضبط `hnsw.ef_search` ولماذا مع `SET LOCAL`؟
+correct: في الجلسة داخل معاملة، فيسري على استعلام واحد ولا يتسرب لغيره
+wrong: في أمر `CREATE INDEX` وتُثبَّت في الفهرس
+wrong: في الاستعلام نفسه كعامل في `ORDER BY`
+why: `ef_search` معامل بحث لا بناء، يُضبط بـ `SET`. `SET LOCAL` يقصره على المعاملة الحالية، فلا تتأثر استعلامات أخرى على الاتصال نفسه.
+
+=== interview
+أضفت فهرس HNSW على جدول متجهات فتسارع البحث لكن فريق الجودة لاحظ نتائج مختلفة. كيف تتحقق وتتصرف؟
+--- answer
+أقارن نتائج الفهرس بنتائج البحث الدقيق على عينة أسئلة، وأحسب recall@k. للمقارنة أعطّل مسح الفهرس داخل معاملة بـ `SET LOCAL enable_indexscan = off`، وهذا ما يقترحه التوثيق لمراقبة recall. إن كان منخفضاً رفعت `hnsw.ef_search` أو أعدت البناء بقيم أعلى لـ `ef_construction`، ثم أعدت القياس. وأتأكد بـ `EXPLAIN` أن الاستعلام يستعمل الفهرس، وأن التصفية لا تُنقص النتائج.
+
+=== terms
+Operator class | صنف يربط فهرساً بعامل مسافة معين، مثل `vector_cosine_ops` مع `<=>`.
+HNSW | فهرس رسم بياني في pgvector يُبنى بـ `m` و`ef_construction` ويُضبط بحثه بـ `hnsw.ef_search`.
+IVFFlat | فهرس قوائم في pgvector يُنشأ بـ `lists` ويُضبط بحثه بـ `ivfflat.probes`.
+Iterative index scan | مسح يتابع الفهرس حتى تكتمل النتائج بعد التصفية بدل التوقف عند أول دفعة مرشحين.
+
+=== takeaways
+- الفهرس يخدم عامل المسافة الذي بُني عليه، ويشترط الاستعلام `ORDER BY` بالعامل مباشرة تصاعدياً مع `LIMIT`.
+- جهد البحث يُضبط في الجلسة بـ `SET LOCAL`: `ef_search` في HNSW و`probes` في IVFFlat. تأكد بـ `EXPLAIN` وقس recall بالبحث الدقيق.
+- الفهرس التقريبي مع `WHERE` قد يعيد أقل من المطلوب. استعمل فهرساً جزئياً أو تقسيماً أو المسح التكراري.

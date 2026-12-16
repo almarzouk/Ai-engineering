@@ -1,0 +1,187 @@
+=== meta
+id: php-test-doubles
+title: Testing LLM Code without the Network
+objective: اختبر عميل نماذج في PHP بناقل مزيف وردود مسجلة، وتحقق من الأعطال ومن أن الاختبار لا يرسل أي طلب حقيقي.
+reference: https://laravel.com/docs/12.x/http-client#testing
+minutes: 30
+language: php
+
+=== concept
+كل عميل كتبته في هذه المرحلة يمرر الإرسال عبر نقطة واحدة: الناقل transport. هذه النقطة هي موضع الفصل seam في الاختبار. استبدل الناقل الحقيقي بناقل مزيف fake يعيد ردوداً مكتوبة مسبقاً ويسجل الطلبات التي وصلته، فيُختبر منطق العميل كله دون شبكة ودون مفتاح ودون تكلفة.
+
+الرد الناجح في الاختبار تثبيتة fixture: نص رد حقيقي سُجّل مرة من الـ API ثم حُفظ مع الكود. نظّفه من الأسرار قبل حفظه، لأن الطلب المسجل يحمل ترويسة `Authorization`. الاختبارات الأهم هي الأعطال التي لا تستطيع إحداثها بطلب حقيقي متى شئت: انتهاء المهلة، وجسم ليس JSON، ورد مقطوع بـ `finish_reason` قيمته `length`.
+
+الناقل المزيف الصارم يفشل عند أي طلب لم يُكتب له رد. بهذا يثبت الاختبار أن الكود لم يرسل طلباً لم تتوقعه، مثل سؤال فارغ كان يجب رفضه قبل الإرسال. أما اختبار العقد contract test ضد الـ API الحقيقي فمنفصل: يعمل نادراً، بمفتاح خاص، ليتأكد أن التثبيتات ما زالت تشبه الردود الحقيقية.
+
+=== use
+فريق يطور مساعد ردود للدعم. كل تشغيل لمجموعة الاختبارات يرسل عشرات الطلبات الحقيقية: يستهلك الحصة، ويفشل عند بطء المزوّد، ويعطي نتائج مختلفة كل مرة. ولا أحد يختبر ما يحدث عند انتهاء المهلة لأنه لا يحدث عند الطلب. مع ناقل مزيف تعمل الاختبارات في أجزاء من الثانية، وتعطي النتيجة نفسها في كل مرة، وتغطي كل عطل تعرفه.
+
+=== code
+<?php
+
+declare(strict_types=1);
+
+final class ProviderTimeout extends RuntimeException {}
+final class InvalidResponse extends RuntimeException {}
+
+final readonly class SupportClient
+{
+    public function __construct(private Closure $transport, private string $apiKey) {}
+
+    public function reply(string $question): string
+    {
+        if (trim($question) === '') {
+            throw new InvalidArgumentException('Empty question');
+        }
+        $request = ['headers' => ['Authorization' => "Bearer {$this->apiKey}"],
+            'body' => ['model' => 'demo-model', 'messages' => [['role' => 'user', 'content' => $question]]]];
+        $data = json_decode(($this->transport)($request), true);
+        $choice = $data['choices'][0] ?? throw new InvalidResponse('Body is not a completion');
+        if ($choice['finish_reason'] !== 'stop') {
+            throw new InvalidResponse("Incomplete answer: {$choice['finish_reason']}");
+        }
+        return $choice['message']['content'];
+    }
+}
+
+// A fixture: a response body recorded once from the real API, stored without secrets.
+const FIXTURE = '{"choices": [{"message": {"content": "Your refund was sent."}, "finish_reason": "stop"}]}';
+
+// Replies from a script and records every request. An unscripted request fails the test.
+final class FakeTransport
+{
+    public array $sent = [];
+
+    public function __construct(private array $replies = []) {}
+
+    public function __invoke(array $request): string
+    {
+        $this->sent[] = $request;
+        $reply = array_shift($this->replies) ?? throw new LogicException('Unexpected request');
+        return $reply instanceof Throwable ? throw $reply : $reply;
+    }
+}
+
+function check(bool $condition, string $message): void
+{
+    if (!$condition) {
+        throw new RuntimeException($message);
+    }
+}
+
+function throws(string $class, Closure $action): void
+{
+    try {
+        $action();
+    } catch (Throwable $error) {
+        check($error instanceof $class, "Expected {$class}, got " . $error::class);
+        return;
+    }
+    throw new RuntimeException("Expected {$class}, nothing was thrown");
+}
+
+$ask = fn (FakeTransport $fake, string $question = 'Refund?'): string => (new SupportClient($fake(...), 'sk-test-123'))->reply($question);
+$tests = [
+    'returns the answer' => fn () => check($ask(new FakeTransport([FIXTURE])) === 'Your refund was sent.', 'wrong answer'),
+    'timeout reaches the caller' => fn () => throws(ProviderTimeout::class, fn () => $ask(new FakeTransport([new ProviderTimeout('30s')]))),
+    'invalid JSON is rejected' => fn () => throws(InvalidResponse::class, fn () => $ask(new FakeTransport(['<html>502</html>']))),
+    'truncated answer is rejected' => fn () => throws(InvalidResponse::class, fn () => $ask(new FakeTransport([str_replace('"stop"', '"length"', FIXTURE)]))),
+    'empty question sends nothing' => fn () => throws(InvalidArgumentException::class, fn () => $ask(new FakeTransport(), ' ')),
+    'recorded request has no key' => function () use ($ask): void {
+        $ask($fake = new FakeTransport([FIXTURE]));
+        $recorded = array_replace_recursive($fake->sent[0], ['headers' => ['Authorization' => 'Bearer [REDACTED]']]);
+        check(!str_contains(json_encode($recorded, JSON_THROW_ON_ERROR), 'sk-test'), 'secret in fixture');
+    },
+];
+$failed = 0;
+foreach ($tests as $name => $test) {
+    try {
+        $test();
+        echo "PASS {$name}", PHP_EOL;
+    } catch (Throwable $error) {
+        $failed++;
+        echo "FAIL {$name}: {$error->getMessage()}", PHP_EOL;
+    }
+}
+printf("%d passed, %d failed\n", count($tests) - $failed, $failed);
+exit($failed === 0 ? 0 : 1);
+
+=== output
+PASS returns the answer
+PASS timeout reaches the caller
+PASS invalid JSON is rejected
+PASS truncated answer is rejected
+PASS empty question sends nothing
+PASS recorded request has no key
+6 passed, 0 failed
+
+=== walkthrough
+- `SupportClient` يأخذ الناقل `Closure` في المُنشئ ولا يعرف إن كان curl أو مزيفاً. يرفض السؤال الفارغ قبل الإرسال، ويحوّل الجسم غير الصالح والرد غير المكتمل إلى `InvalidResponse`. `json_decode` دون `JSON_THROW_ON_ERROR` هنا مقصود: الجسم غير الصالح يعطي `null`، و`?? throw` يحوّله إلى الاستثناء نفسه الذي يرمى لرد بلا `choices`.
+- `FIXTURE` تثبيتة بشكل رد حقيقي. الرد المقطوع يُشتق منها بـ `str_replace`، فلا تُكتب تثبيتة جديدة لكل حالة.
+- `FakeTransport` صنف قابل للاستدعاء بـ `__invoke`، و`$fake(...)` يحوّله إلى `Closure`. يعيد الردود بالترتيب، ويرمي الاستثناء إذا كان الرد استثناء، فيحاكي انتهاء المهلة. ويرمي `LogicException` عند طلب غير متوقع.
+- اختبار `empty question sends nothing` يعتمد على هذه الصرامة: الناقل بلا ردود، فلو أرسل العميل طلباً لظهر `LogicException` بدل `InvalidArgumentException` وفشل الاختبار.
+- المشغّل الصغير مصفوفة من الدوال المسماة. `check` و`throws` ترميان عند الفشل، والحلقة تعد النتائج وتطبعها. `exit(1)` عند أي فشل يجعل CI يوقف الدمج، تماماً كما يفعل PHPUnit.
+
+=== practice
+اجعل كل عميل يأخذ ناقله في المُنشئ، ولا تنشئ curl داخل منطق العمل. سجّل التثبيتات من ردود حقيقية مرة واحدة، ونظفها من المفاتيح والبيانات الشخصية قبل حفظها. اكتب اختباراً لكل عطل تعالجه: المهلة، والجسم التالف، والرد المقطوع، والرد بلا نص. اجعل الناقل المزيف يفشل عند أي طلب غير متوقع. شغّل اختبارات العقد ضد الـ API الحقيقي في مهمة منفصلة ونادرة، لا مع كل تغيير.
+
+=== mistake
+عَرَض شائع: الاختبارات تنجح على جهازك وتفشل في CI أحياناً برسالة مهلة أو `401`. السبب أن أحد الاختبارات يصل إلى الشبكة لأن العميل أنشأ ناقله الحقيقي بنفسه. للتحقق شغّل الاختبارات دون اتصال أو دون متغيرات المفاتيح. أي فشل حينها يكشف اختباراً يعتمد على الشبكة. العلاج حقن الناقل وجعل الناقل المزيف يرفض الطلبات غير المتوقعة.
+
+=== comparison
+الأسلوب الهش يختبر العميل بطلبات حقيقية، فيكون بطيئاً ومكلفاً ومتقلباً، ولا يغطي المهلة ولا الرد التالف لأنهما لا يحدثان عند الطلب. الأسلوب المعروض يختبر المنطق بتثبيتات وأعطال مكتوبة في أجزاء من الثانية، ويترك التحقق من شكل الـ API الحقيقي لاختبار عقد منفصل.
+
+=== bridge
+في المرحلة التالية يحل `Http::fake()` محل `FakeTransport`، ويعيد `Http::fakeSequence()` الردود بالترتيب، ويحل `Http::preventStrayRequests()` محل `LogicException` فيرفض أي طلب بلا رد مزيف. و`Http::assertSent` تفحص الطلبات كما تفحص `$fake->sent`. هذه الأدوات تعمل لأن `Http` هو الناقل، وكل كود يرسل عبره يُزيَّف. أما curl المكتوب يدوياً داخل خدمة فلا يراه `Http::fake()`.
+
+=== exercise
+أضف اختباراً يتحقق من أن السؤال وصل في رسالة `user`: أرسل `Refund?` ثم افحص `$fake->sent[0]`.
+--- solution
+أضف `'question is sent as the user message' => function () use ($ask): void { $ask($fake = new FakeTransport([FIXTURE])); check($fake->sent[0]['body']['messages'][0]['content'] === 'Refund?', 'question not sent'); }`. الملخص يصبح `7 passed, 0 failed`. الناقل المزيف لا يعيد ردوداً فقط، بل يحفظ ما أرسله الكود لتفحصه.
+
+=== exercise
+أضف اختباراً لرد ناجح محتواه فارغ: `{"choices": [{"message": {"content": null}, "finish_reason": "stop"}]}` ويتوقع `InvalidResponse`. شغّل ثم أصلح العميل.
+--- solution
+الاختبار يفشل بـ `Expected InvalidResponse, got TypeError`، لأن `reply` تعيد `null` ونوع الإرجاع `string`. الإصلاح في آخر `reply`: `return $choice['message']['content'] ?? throw new InvalidResponse('No text in answer');`. بعده `7 passed, 0 failed`. الاختبار كشف حالة لم يعالجها الكود قبل أن تصل إلى الإنتاج.
+
+=== exercise
+اكتب اختباراً يثبت أن الناقل المزيف يرفض طلباً ثانياً لم يُكتب له رد: أنشئ `FakeTransport` برد واحد واستدعِ العميل مرتين.
+--- solution
+أضف `'second call is not scripted' => function () use ($ask): void { $fake = new FakeTransport([FIXTURE]); $ask($fake); throws(LogicException::class, fn () => $ask($fake)); }`. الاستدعاء الأول ينجح والثاني يرمي `LogicException`. هذا ما يحمي من كود يكرر الطلب بالخطأ، مثل حلقة إعادة لا تتوقف.
+
+=== quiz
+q: لماذا يرمي الناقل المزيف `LogicException` عند طلب لم يُكتب له رد؟
+correct: ليفشل الاختبار عندما يرسل الكود طلباً لم يتوقعه الاختبار
+wrong: لأن PHP لا تسمح بإعادة نص فارغ من `__invoke`
+wrong: ليحاكي انقطاع الشبكة
+why: الصرامة تجعل كل طلب زائد خطأ ظاهراً، ولهذا يثبت اختبار السؤال الفارغ أن شيئاً لم يُرسل. إعادة نص فارغ ممكنة لكنها تخفي المشكلة. انقطاع الشبكة يُحاكى برد مكتوب استثناءً مثل `ProviderTimeout`.
+
+=== quiz
+q: ما دور اختبار العقد ضد الـ API الحقيقي إذا كانت الاختبارات المزيفة تغطي المنطق؟
+correct: التأكد من أن التثبيتات ما زالت تطابق شكل الردود الحقيقية
+wrong: استبدال الاختبارات المزيفة في CI
+wrong: قياس سرعة النموذج في كل تغيير
+why: التثبيتة صورة من الماضي، والمزوّد قد يغيّر الشكل. اختبار العقد يكشف ذلك، لكنه بطيء ومكلف ومتقلب، فيعمل نادراً ولا يحل محل الاختبارات السريعة. قياس الأداء مهمة مختلفة.
+
+=== quiz
+q: سجّلت طلباً حقيقياً لاستعماله تثبيتة. ما الذي يجب فعله قبل حفظه في المستودع؟
+correct: إزالة المفاتيح والبيانات الشخصية منه
+wrong: ضغطه لتقليل حجم المستودع
+wrong: تحويله إلى مصفوفة PHP لأن JSON لا يُقرأ في الاختبارات
+why: الطلب المسجل يحمل ترويسة `Authorization` وقد يحمل رسائل عملاء حقيقية، وما يدخل Git يبقى في تاريخه. الحجم ليس المشكلة، والتثبيتة في المثال نص JSON يُفك في الاختبار نفسه.
+
+=== interview
+كيف تختبر كوداً يستدعي نموذجاً لغوياً دون أن تعتمد الاختبارات على المزوّد؟
+--- answer
+أحقن الناقل في العميل، وأستعمل في الاختبار ناقلاً مزيفاً يعيد تثبيتات مسجلة من ردود حقيقية بعد تنظيفها من الأسرار. أكتب اختباراً لكل عطل أعالجه: المهلة، والجسم غير الصالح، والرد المقطوع، والرد بلا نص. أجعل الناقل المزيف يرفض أي طلب غير متوقع، فيثبت الاختبار أن الكود لم يرسل ما لا يجب. ثم أشغّل اختبار عقد منفصلاً ضد الـ API الحقيقي بين حين وآخر للتأكد من أن التثبيتات ما زالت صحيحة.
+
+=== terms
+Seam | موضع في الكود يمكن فيه استبدال سلوك دون تعديل الكود نفسه، مثل الناقل المحقون.
+Fixture | بيانات ثابتة يستعملها الاختبار، هنا رد مسجل من الـ API الحقيقي.
+Fake | بديل يعمل فعلاً بطريقة مبسطة، يعيد ردوداً مكتوبة ويسجل ما يصله.
+Contract test | اختبار نادر ضد الخدمة الحقيقية يتأكد أن شكلها ما زال كما تفترضه التثبيتات.
+
+=== takeaways
+- الناقل المحقون هو موضع الفصل الذي يجعل العميل قابلاً للاختبار دون شبكة.
+- اختبر الأعطال بالتثبيتات والاستثناءات المكتوبة، ونظّف التثبيتات من الأسرار.
+- الناقل المزيف الصارم يثبت أن الكود لم يرسل طلباً لم تتوقعه.

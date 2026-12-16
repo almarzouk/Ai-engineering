@@ -1,0 +1,82 @@
+=== meta
+id: mcp-scoped-resources
+title: MCP Resource URIs & Scoped Lookup
+objective: اربط مورداً بمعرّف منطقي وطبّق قيد سياق العميل قبل إرجاع البيانات.
+reference: https://modelcontextprotocol.io/specification/latest/server/resources
+
+=== concept
+MCP Resource مورد يقدّم سياقاً للعميل ويُقرأ بواسطة URI. يمكن أن يمثّل URI سجلاً داخل مخزن التطبيق ولا يحتاج أن يشير إلى مسار ملف قابل للفتح. يحدد الخادم القيد الموثوق الذي يتحكم في كشف المورد، ويفحص كل طلب قراءة ضمنه.
+
+=== use
+لدى شركتين ملف بعنوان متطابق ومعرف حدث نفسه. يطلب العميل مورداً وفق invoice://events/E-1، ويعيد الخادم التمثيل الموافق لنطاق العميل. معرفة URI لا تمنح أي صلاحية للقراءة.
+
+=== code
+RESOURCES = {
+    ("office", "invoice://events/E-1"): "pending_review",
+    ("warehouse", "invoice://events/E-1"): "approved",
+}
+
+def read_resource(tenant: str, uri: str) -> str:
+    return RESOURCES.get((tenant, uri), "unavailable")
+
+if __name__ == "__main__":
+    target = "invoice://events/E-1"
+    assert read_resource("warehouse", target) == "approved"
+    assert read_resource("office", "file:///etc/hosts") == "unavailable"
+    print(read_resource("office", target), read_resource("unknown", target))
+
+=== output
+pending_review unavailable
+
+=== practice
+حافظ على تعيين واضح للموارد التي يعرضها المختبر. افصل حل المعرّف عن مسار الملفات واختبر غياب المورد لنطاق مختلف. تتضمن العينة سجلاً داخلياً ونتيجة رفض موحّدة عند غياب المورد ضمن النطاق، حتى لا تفشي وجود بيانات خارج النطاق.
+
+=== mistake
+إذا أعادت قراءة URI حالة عميل آخر، افحص معنى tenant القادم من الجلسة ونطاق مفتاح التخزين. تطابق URI وحده لا يكفي.
+
+=== comparison
+فتح URI كمسار يخلط تعريف المورد بالتفويض. ربط المعرف المنطقي بسجل محصور يجعل البيانات قابلة للضبط. افحص صلاحية السياق في كل قراءة.
+
+=== exercise
+اقرأ E-1 ضمن office وwarehouse وقارن الحالتين.
+--- solution
+اقرأ target ضمن office ثم warehouse وتوقع pending_review وapproved بالترتيب.
+
+=== exercise
+استعمل URI صحيحاً ضمن tenant مجهول وتحقق من غياب المورد.
+--- solution
+مرّر read_resource("unknown",target) وتوقع unavailable دون معلومات عن وجود السجل في نطاق آخر.
+
+=== exercise
+جرّب URI يشير لمسار ملف وتحقق من أنه لا يُفسر بوصفه ملفاً في هذا التطبيق.
+--- solution
+مرّر file:///etc/hosts ضمن office وأثبت أن النتيجة unavailable لأن المعرف ليس ضمن القاموس المصرح به.
+
+=== quiz
+q: ما الذي يمثله URI في هذا المثال؟
+correct: معرف منطقي لمورد
+wrong: صلاحية وصول بحد ذاته
+wrong: مسار محلي يجب فتحه دائماً
+why: المعرف يشير إلى مورد داخل عقد المشروع ولا يعطي إذناً أو يفرض فتح ملف.
+
+=== quiz
+q: لماذا يضم المفتاح اسم العميل؟
+correct: لعزل القيم رغم تطابق URI
+wrong: لتغيير نوع المورد
+wrong: لإلغاء الحاجة إلى تحديد URI
+why: النطاق يميّز سجل العميل. URI يبقى جزءاً ضرورياً من المفتاح ويحدد المورد داخل النطاق.
+
+=== quiz
+q: ماذا يحصل إذا غاب المرجع من نطاق العميل؟
+correct: نتيجة موحدة تفيد عدم الإتاحة
+wrong: عرض نفس المرجع من نطاق آخر
+wrong: تغيير العميل تلقائياً
+why: الخادم يبقى في النطاق الموثوق ولا يكشف محتوى أو وجود موارد خارجه.
+
+=== interview
+هل يجعل معرفة URI بيانات المورد مقروءة؟
+--- answer
+القراءة تتطلب التحقق من النطاق والقدرة التي يتيحها الخادم.
+
+=== hint
+اختبر وجود قيد النطاق حتى عندما يتطابق المعرف بين العملاء.

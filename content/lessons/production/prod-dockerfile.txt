@@ -1,0 +1,216 @@
+=== meta
+id: prod-dockerfile
+title: Containerizing an AI Service
+objective: اكتب Dockerfile لخدمة FastAPI تستدعي نماذج مستضافة، وافحصه بمدقق صغير يطبّق قواعد التثبيت والمستخدم والأسرار.
+reference: https://docs.docker.com/reference/dockerfile/
+minutes: 30
+
+=== concept
+الصورة image حزمة ثابتة فيها نظام التشغيل الأدنى ومفسّر Python ومكتباتك وشيفرتك. تشغّلها على جهازك وعلى خادم الإنتاج فتحصل على البيئة نفسها، فيختفي عذر "تعمل على جهازي". الحاوية container نسخة تعمل من الصورة. وخدمة تستدعي نماذج مستضافة عبر HTTP لا تحتاج GPU، فالحاوية تحمل خدمة ويب عادية، والنموذج يعمل عند المزوّد.
+
+الملف `Dockerfile` يصف بناء الصورة بتعليمات متتالية، ولكل تعليمة طبقة layer يخزنها Docker في ذاكرة بناء مؤقتة. إن لم تتغير التعليمة وما قبلها أعاد استعمال طبقتها. لذلك ترتب الطبقات من الأقل تغيراً إلى الأكثر: القاعدة، ثم ملف `requirements.txt` وتثبيت المكتبات، ثم شيفرتك. تعديل سطر في الشيفرة يعيد بناء طبقة الشيفرة فقط، ولا يعيد تحميل المكتبات.
+
+القاعدة `FROM` تحمل وسماً tag. الوسوم قابلة للتغيير: ناشر الصورة قد يحرّك `python:3.12-slim` إلى بناء أحدث. وسم صريح مثل `python:3.12-slim` أفضل من `latest`، وتثبيت الصورة بـ digest يضمن البناء نفسه كل مرة، لكنه يمنع التحديثات الأمنية التلقائية، ولهذا ينصح Docker بأداة مثل Dependabot لتحديثه عبر طلبات مراجعة. ولا تشغّل الخدمة بصلاحيات root: أنشئ مستخدماً بمعرّف ثابت ثم أضف `USER`، وأعطه ملكية الملفات بـ `COPY --chown`. الأسرار لا تدخل الصورة. قيم `ENV` تبقى في الصورة ويمكن عرضها بـ `docker inspect`، وتوثيق Docker يقول إن متغيرات البناء والبيئة غير مناسبة لأسرار البناء لأنها تبقى في الصورة النهائية، وللبناء يوجد `RUN --mount=type=secret`. أما مفتاح المزوّد وقت التشغيل فيصل من خارج الصورة: `docker run -e` أو `--env-file` أو مدير أسرار المنصة، ثم تقرؤه الخدمة بالأسلوب الذي رأيته في درس الإعدادات. ملف `.dockerignore` يستبعد من سياق البناء ما لا تحتاجه، وأهمه `.git` و`.env` وبيئة Python الافتراضية، فلا يدخل سر محلي إلى الصورة عبر `COPY`.
+
+آخر تفصيلين: الأمر `CMD` بصيغة المصفوفة exec form، فتصبح العملية نفسها هي الأولى في الحاوية وتصلها إشارات الإيقاف مباشرة، وهي الصيغة التي يوصي بها Docker للخدمات. والمنفذ `EXPOSE` توثيق فقط ولا ينشر المنفذ، ينشره `-p` عند التشغيل. وربما تحتاج الخدمة إلى `--host 0.0.0.0` في `uvicorn` حتى تقبل اتصالات من خارج الحاوية، فالافتراضي المحلي `127.0.0.1`.
+
+لم يُبنَ Dockerfile هذا الدرس في بيئة الكتابة لأن Docker غير مثبت فيها. المثال لا يبني الصورة ولا يشغّلها: هو مدقق بـ Python يقرأ الملف كنص ويطبّق قواعد الفحص. تعليمات الملف طُوبقت مع مرجع Dockerfile الرسمي، لكن البناء الفعلي عليك أن تجرّبه بـ `docker build`. الأسماء `/health/live` و`/health/ready` اخترناها لتطابق فصل الحيوية عن الجاهزية، وهي ليست فرضاً من Docker.
+
+=== use
+تنقل خدمة أسئلة المستندات من جهازك إلى الخادم. بلا حاوية يختلف إصدار Python والمكتبات بين الجهازين، وتظهر أعطال لا تتكرر محلياً. وبـ Dockerfile مكتوب على عجل يُنسخ `.env` بمفتاح المزوّد إلى الصورة، فيحمله كل من يسحبها، وتعاد المكتبات كلها في كل تعديل سطر، وتعمل الخدمة بصلاحيات root. مدقق يعمل في CI يكشف هذه المخالفات قبل أن تصل إلى سجل الصور.
+
+=== code
+import json
+import re
+from pathlib import Path
+
+SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD", re.I)
+BAD_SAMPLE = """FROM python:latest
+COPY . .
+RUN pip install -r requirements.txt
+ENV OPENAI_API_KEY=changeme
+CMD uvicorn main:app
+"""
+
+
+def parse(text: str) -> list:
+    """Return (INSTRUCTION, arguments) pairs, joining lines that end with a backslash."""
+    out = []
+    for line in re.sub(r"\\\n", " ", text).splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            name, _, args = line.partition(" ")
+            out.append((name.upper(), args.strip()))
+    return out
+
+
+def first(items, name, containing=""):
+    return next((i for i, (n, a) in enumerate(items) if n == name and containing in a), None)
+
+
+def declared_names(items) -> list:
+    names = []
+    for name, args in items:
+        if name in ("ENV", "ARG"):
+            names += re.findall(r"(\w+)=", args) or args.split()[:1]
+    return names
+
+
+def is_exec_form(text: str) -> bool:
+    try:
+        return isinstance(json.loads(text), list)
+    except ValueError:
+        return False
+
+
+def check(text: str, ignore_lines: list) -> dict:
+    items = parse(text)
+    names = [n for n, _ in items]
+    image = items[0][1].split()[0] if items and items[0][0] == "FROM" else ""
+    users = [a for n, a in items if n == "USER"]
+    req, pip = first(items, "COPY", "requirements"), first(items, "RUN", "pip install")
+    other = next((i for i, (n, a) in enumerate(items) if n == "COPY" and "requirements" not in a), None)
+    cmd = [a for n, a in items if n == "CMD"]
+    return {
+        "pinned_tag": "@sha256:" in image or (":" in image.split("/")[-1] and not image.endswith(":latest")),
+        "non_root_user": bool(users) and users[-1] not in ("root", "0"),
+        "deps_before_source": None not in (req, pip, other) and req < pip < other,
+        "no_secret_env": not any(SECRET_NAME.search(k) for k in declared_names(items)),
+        "exec_form_cmd": bool(cmd) and is_exec_form(cmd[-1]),
+        "has_healthcheck": "HEALTHCHECK" in names,
+        "dockerignore_secrets": {".env", ".git"} <= set(ignore_lines),
+    }
+
+
+def report(title: str, results: dict) -> None:
+    print(title)
+    for rule, ok in results.items():
+        print(f"  {'PASS' if ok else 'FAIL'} {rule}")
+
+
+if __name__ == "__main__":
+    here = Path(__file__).parent
+    ignore = [l.strip() for l in (here / ".dockerignore").read_text().splitlines() if l.strip() and l[0] != "#"]
+    report("Dockerfile", check((here / "Dockerfile").read_text(), ignore))
+    report("bad sample", check(BAD_SAMPLE, []))
+
+=== output
+Dockerfile
+  PASS pinned_tag
+  PASS non_root_user
+  PASS deps_before_source
+  PASS no_secret_env
+  PASS exec_form_cmd
+  PASS has_healthcheck
+  PASS dockerignore_secrets
+bad sample
+  FAIL pinned_tag
+  FAIL non_root_user
+  FAIL deps_before_source
+  FAIL no_secret_env
+  FAIL exec_form_cmd
+  FAIL has_healthcheck
+  FAIL dockerignore_secrets
+
+=== walkthrough
+- `FROM python:3.12-slim` وسم صريح غير `latest`. لا يقول الدرس إن هذا الوسم أصغر أو أسرع، ولا يعد بحجم صورة. الأهم أن الاختيار صريح وقابل للمراجعة.
+- `RUN groupadd ... && useradd ...` تنشئ مجموعة ومستخدماً بمعرّف ثابت 10001، لأن المعرّفات التلقائية قد تتغير بين عمليات البناء. بعدها `USER app` تجعل `CMD` والفحص يعملان بلا صلاحيات root.
+- `COPY requirements.txt ./` ثم `RUN pip install --no-cache-dir -r requirements.txt` ثم `COPY --chown=app:app src/ ./src/`. الترتيب هو ما يحفظ ذاكرة البناء: لا تتغير طبقة المكتبات إلا إذا تغير `requirements.txt`، وطبقة الشيفرة وحدها تتبدل في كل تعديل.
+- `HEALTHCHECK` تعليمة واحدة وبصيغة مصفوفة. الخيارات `--interval` و`--timeout` و`--start-period` و`--retries` موثقة في المرجع، ورمز الخروج 0 يعني صحيحاً و1 يعني غير صحي، وبايثون يخرج بالرمز 1 إذا رمى `urlopen` استثناءً. الفحص يطلب `/health/live` لا `/health/ready`، لأن عطل تبعية مؤقت لا يجب أن يجعل الحاوية غير صحية كما شرح درس الحيوية والجاهزية.
+- `parse` في المدقق تدمج الأسطر المنتهية بشرطة مائلة وتتجاهل التعليقات، وتعيد أزواج (تعليمة، وسائط). `check` تحسب سبع قواعد منها `deps_before_source`: ترتيب فهارس `COPY requirements` ثم `pip install` ثم أول `COPY` آخر.
+- قاعدة `no_secret_env` تقرأ أسماء `ENV` و`ARG` وترفض ما يحوي `KEY` أو `TOKEN` أو `SECRET` أو `PASSWORD`. قاعدة `dockerignore_secrets` تقرأ `.dockerignore` وتطلب فيه `.git` و`.env`. الخرج الأول يمر كله، والعيّنة السيئة `BAD_SAMPLE` تفشل في كل القواعد: وسم `latest`، ونسخ كل المصدر قبل المكتبات، و`ENV OPENAI_API_KEY`، وأمر `CMD` بصيغة نصية بلا مصفوفة.
+
+=== practice
+ثبّت وسم القاعدة صراحة وحدّثه بقرار مراجعة، ولا تستعمل `latest`. رتب الطبقات: المكتبات قبل الشيفرة. أنشئ مستخدماً غير root ولا تنسخ ملفاً بملكية root إلا لحاجة. لا تضع سراً في `ENV` ولا في `ARG` ولا في `COPY`، ومرّره وقت التشغيل. اكتب `.dockerignore` مع أول Dockerfile. اجعل `CMD` بصيغة المصفوفة، وأضف `HEALTHCHECK` على مسار الحيوية، وشغّل المدقق في CI قبل البناء. ابنِ الصورة فعلاً في CI وجرّبها بـ `docker run`، فالمدقق لا يغني عن البناء.
+
+=== mistake
+إن ظهر مفتاح المزوّد داخل الصورة فافحص أولاً `ENV` و`ARG`، ثم افحص `COPY . .` مع غياب `.env` في `.dockerignore`: تُنسخ الملفات المخفية مع الباقي. ولا يكفي حذف الملف في طبقة لاحقة، فالطبقة السابقة تحمله وتظل في الصورة. إن أعاد كل تعديل تثبيت المكتبات فتحقق من أن `COPY requirements.txt` يسبق نسخ الشيفرة. وإن لم تقبل الحاوية اتصالات من خارجها فافحص `--host 0.0.0.0` والمنفذ المنشور بـ `-p`.
+
+=== comparison
+الأسلوب الهش `FROM python:latest` ثم `COPY . .` ثم `pip install` ثم `ENV OPENAI_API_KEY=...` و`CMD uvicorn main:app`: قاعدة تتغير وحدها، وتثبيت مكتبات في كل تعديل، وسر داخل الصورة، وعملية تحت root. الأسلوب المعروض يثبت الوسم ويرتب الطبقات ويستعمل مستخدماً عادياً، ويمرر الأسرار عند التشغيل، ويفحص الملف آلياً.
+
+=== exercise
+بدّل `USER app` بـ `USER root` في نص الملف ثم مرّره إلى `check`. أي قاعدة تفشل؟
+--- solution
+نفّذ `check(text.replace("USER app", "USER root"), ignore)` حيث `text` محتوى `Dockerfile` و`ignore` قائمة `.dockerignore`. تفشل `non_root_user` فقط، لأن آخر `USER` هو `root`. جربتُه فعلاً: بقية القواعد تبقى `True`.
+
+=== exercise
+انقل سطر `COPY --chown=app:app src/ ./src/` قبل `COPY requirements.txt ./`. أي قاعدة تفشل، وماذا يحدث لذاكرة البناء لو بنيت هكذا؟
+--- solution
+تفشل `deps_before_source` لأن أول `COPY` غير المتطلبات صار قبل نسخ `requirements.txt`. عملياً يبطل كل تعديل في الشيفرة طبقة الشيفرة، وتبطل معها الطبقات بعدها ومنها `pip install`، فتعاد المكتبات كلها مع كل تعديل.
+
+=== exercise
+أضف السطر `ARG API_TOKEN` إلى الملف. هل تفشل `no_secret_env`؟ وأضف بعده `ENV PORT=8000`. ماذا تفعل القاعدة مع هذا الأخير؟
+--- solution
+`declared_names` تقرأ `ARG API_TOKEN` فتجد الاسم `API_TOKEN` وفيه `TOKEN`، فتفشل القاعدة (`False`)، لأن توثيق Docker يعدّ متغيرات البناء والبيئة غير مناسبة للأسرار. أما `ENV PORT=8000` وحده فتمر القاعدة معه (`True`) لأن الاسم `PORT` لا يطابق الأنماط.
+
+=== quiz
+q: لماذا يُنسخ requirements.txt ويُثبَّت قبل نسخ شيفرة التطبيق؟
+correct: لتبقى طبقة المكتبات في ذاكرة البناء ولا تُعاد إلا عند تغير requirements.txt
+wrong: لأن pip لا يعمل بعد وجود الشيفرة
+wrong: لأن COPY يتجاهل الملفات المنسوخة أخيراً
+why: Docker يعيد استعمال الطبقة إن لم تتغير هي وما قبلها. الشيفرة تتغير كثيراً والمكتبات نادراً، فتأتي الشيفرة آخراً. لا مشكلة في pip ولا في COPY مع ترتيب آخر، لكن الكلفة تتضاعف.
+
+=== quiz
+q: أين يوضع مفتاح مزوّد النماذج ليصل إلى الحاوية؟
+correct: يُمرَّر وقت التشغيل من خارج الصورة بـ docker run -e أو --env-file أو مدير أسرار
+wrong: في سطر ENV داخل Dockerfile لأن الصورة خاصة
+wrong: في ARG لأن قيمته لا تبقى بعد البناء
+why: قيم ENV تبقى في الصورة ويكشفها docker inspect، وتوثيق Docker يعد ENV وARG غير مناسبين للأسرار لأنها تبقى في الصورة النهائية. والصورة الخاصة قد تُنقل أو تُشارك لاحقاً.
+
+=== quiz
+q: ما وظيفة المدقق في المثال؟
+correct: يقرأ الملف كنص ويفحص قواعد محددة، ولا يبني الصورة ولا يثبت أنها تعمل
+wrong: يبني الصورة ويقيس حجمها
+wrong: يشغّل الحاوية ويستدعي /health/live
+why: Docker غير مثبت في بيئة الدرس، فالمدقق فحص ساكن للنص. يلتقط المخالفات المعروفة مبكراً لكنه لا يغني عن docker build وتشغيل الصورة. الحجم وفحص الصحة الفعلي يحتاجان صورة مبنية.
+
+=== interview
+ما الذي تراجعه في Dockerfile لخدمة ذكاء اصطناعي قبل نشرها؟
+--- answer
+أتأكد أن وسم القاعدة صريح ومراجَع، وأن الطبقات مرتبة فتأتي المكتبات قبل الشيفرة. أراجع أن الخدمة تعمل بمستخدم غير root، وأن لا سر في الصورة، فالمفاتيح تصل وقت التشغيل و`.dockerignore` يستبعد `.env` و`.git`. أطلب `CMD` بصيغة المصفوفة و`HEALTHCHECK` على مسار الحيوية. وأبني الصورة في CI وأشغّلها وأطلب مساري الصحة قبل الدفع إلى السجل.
+
+=== terms
+Image | حزمة ثابتة فيها النظام والمكتبات والشيفرة، تُبنى مرة وتُشغَّل في أي مكان.
+Layer | نتيجة تعليمة واحدة في Dockerfile، يخزنها Docker ويعيد استعمالها ما لم يتغير ما قبلها.
+Build context | الملفات التي يرسلها العميل إلى البناء، ويستبعد `.dockerignore` بعضها.
+Digest | بصمة ثابتة لمحتوى صورة تثبّت النسخة بدقة بخلاف الوسم القابل للتحريك.
+
+=== takeaways
+- رتّب الطبقات من الأقل تغيراً إلى الأكثر، وثبّت وسم القاعدة.
+- لا تعمل بصلاحيات root، ولا تدخل الأسرار الصورة: مررها وقت التشغيل واستبعدها بـ `.dockerignore`.
+- المدقق فحص ساكن. ابنِ الصورة فعلاً في CI وجرّبها قبل النشر.
+
+=== file .dockerignore
+.git
+.env
+.env.*
+.venv
+**/__pycache__
+**/*.pyc
+tests
+*.md
+
+=== file Dockerfile
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+RUN groupadd --system --gid 10001 app \
+    && useradd --system --uid 10001 --gid app --no-create-home app
+
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY --chown=app:app src/ ./src/
+
+USER app
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2)"]
+
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]

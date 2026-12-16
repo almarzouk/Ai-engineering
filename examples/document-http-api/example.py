@@ -1,5 +1,4 @@
 from pathlib import Path
-import sys
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
@@ -7,8 +6,7 @@ from fastapi import FastAPI, HTTPException, Response
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sqlite-repository"))
-from example import Documents
+from store import Documents
 
 class DocumentInput(BaseModel):
     title: str = Field(min_length=1, max_length=80)

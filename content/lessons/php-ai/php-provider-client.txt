@@ -1,0 +1,183 @@
+=== meta
+id: php-provider-client
+title: A Small LLM Client: Timeouts, Retries & Errors
+objective: اكتب صنف عميل نماذج في PHP بناقل HTTP محقون، واستثناءات مصنفة، وإعادة محاولة محدودة تحترم `Retry-After`.
+reference: https://www.rfc-editor.org/rfc/rfc9110#field.retry-after
+minutes: 35
+language: php
+
+=== concept
+في الدروس السابقة كانت دالة واحدة تبني الطلب وترسله وتطبع الخطأ وتنهي البرنامج. داخل تطبيق حقيقي لا يصح `exit`. الكود الذي يستدعي النموذج يحتاج أن يعرف نوع الفشل ليقرر: إعادة المحاولة، أو إظهار رسالة، أو إصلاح الطلب. لذلك يجمع صنف عميل client واحد كل ما يخص المزوّد، ويعيد نتيجة موحدة أو يرمي استثناء من عائلة واحدة.
+
+ليس كل فشل يستحق إعادة. `429` يعني تجاوز حد الطلبات، و`5xx` يعني عطلاً عند المزوّد، وكلاهما قد ينجح بعد انتظار. أما `400` و`401` و`404` فتعني أن الطلب نفسه خطأ، وإعادته تعيد الخطأ نفسه وتستهلك الحصة. عند `429` قد يرسل الخادم الترويسة `Retry-After` بعدد الثواني، فانتظرها بدل تخمين المدة. ولأي فشل آخر قابل للإعادة انتظر مدة تتضاعف backoff. وضع حداً لعدد المحاولات ولأطول انتظار.
+
+الإرسال نفسه يُحقن في المُنشئ كـ `Closure` تسمى الناقل transport، وكذلك دالة الانتظار. في الإنتاج الناقل curl والانتظار `sleep`. في المثال الناقل يعيد ردوداً مكتوبة مسبقاً، والانتظار يجمع الثواني دون أن ينام، فيعمل الاختبار في أجزاء من الثانية.
+
+=== use
+مهمة ليلية تلخص ألف فاتورة عبر نموذج. في منتصفها يرد المزوّد بـ `429` لدقائق. عميل بلا إعادة يفشل في مئات الفواتير. عميل يعيد بلا حد ولا انتظار يرسل آلاف الطلبات المرفوضة ويطيل الحظر. وعميل يعيد كل خطأ يكرر طلباً فيه اسم معامل خاطئ ثلاث مرات لكل فاتورة. العميل الصحيح ينتظر المدة التي طلبها الخادم، ويتوقف عند حد، ويرمي خطأ الطلب فوراً.
+
+=== code
+<?php
+
+declare(strict_types=1);
+
+abstract class ProviderError extends RuntimeException {}
+final class RateLimited extends ProviderError {}
+final class ProviderFailed extends ProviderError {}
+final class InvalidRequest extends ProviderError {}
+
+final readonly class HttpResponse
+{
+    public function __construct(public int $status, public string $body, public array $headers = []) {}
+}
+
+final readonly class Completion
+{
+    public function __construct(public string $text, public string $finishReason, public int $tokens, public int $attempts) {}
+}
+
+final class LlmClient
+{
+    public array $log = [];
+    /** @param Closure(array): HttpResponse $transport  @param Closure(int): void $sleep */
+    public function __construct(private Closure $transport, private Closure $sleep, private int $maxAttempts = 3, private int $maxDelay = 30) {}
+
+    public function complete(string $question): Completion
+    {
+        $body = ['model' => 'demo-model', 'messages' => [['role' => 'user', 'content' => $question]]];
+        for ($attempt = 1; ; $attempt++) {
+            $response = ($this->transport)($body);
+            if ($response->status === 200) {
+                $data = json_decode($response->body, true, flags: JSON_THROW_ON_ERROR);
+                $choice = $data['choices'][0];
+                return new Completion($choice['message']['content'], $choice['finish_reason'], $data['usage']['total_tokens'], $attempt);
+            }
+            $retryAfter = $response->headers['retry-after'] ?? '';
+            $delay = ctype_digit($retryAfter) ? (int) $retryAfter : 2 ** ($attempt - 1);
+            $error = $this->toError($response);
+            if ($error instanceof InvalidRequest || $attempt === $this->maxAttempts || $delay > $this->maxDelay) {
+                throw $error;
+            }
+            $this->log[] = "attempt {$attempt}: HTTP {$response->status}, wait {$delay}s";
+            ($this->sleep)($delay);
+        }
+    }
+
+    private function toError(HttpResponse $response): ProviderError
+    {
+        $message = json_decode($response->body, true)['error']['message'] ?? 'no error message';
+        return match (true) {
+            $response->status === 429 => new RateLimited($message, 429),
+            $response->status >= 500 => new ProviderFailed($message, $response->status),
+            default => new InvalidRequest($message, $response->status),
+        };
+    }
+}
+
+function scripted(HttpResponse ...$responses): Closure
+{
+    return function (array $body) use (&$responses): HttpResponse {
+        return array_shift($responses) ?? throw new LogicException('Unexpected extra request');
+    };
+}
+
+$ok = new HttpResponse(200, '{"choices": [{"message": {"content": "Invoice A-17 is paid."}, "finish_reason": "stop"}], "usage": {"total_tokens": 31}}');
+$scenarios = [
+    'recovers' => [new HttpResponse(429, '{"error": {"message": "Rate limit"}}', ['retry-after' => '5']), new HttpResponse(500, ''), $ok],
+    'bad request' => [new HttpResponse(400, '{"error": {"message": "Unknown parameter: temprature"}}')],
+    'gives up' => [new HttpResponse(503, ''), new HttpResponse(502, ''), new HttpResponse(503, '')],
+];
+foreach ($scenarios as $name => $responses) {
+    $slept = 0;
+    $client = new LlmClient(scripted(...$responses), function (int $seconds) use (&$slept): void { $slept += $seconds; });
+    try {
+        $result = $client->complete('Is invoice A-17 paid?');
+        $outcome = "ok: {$result->text} ({$result->finishReason}, {$result->tokens} tokens, {$result->attempts} attempts)";
+    } catch (ProviderError $error) {
+        $outcome = $error::class . " ({$error->getCode()}): {$error->getMessage()}";
+    }
+    echo "[{$name}] slept {$slept}s", PHP_EOL, '  ', implode(PHP_EOL . '  ', [...$client->log, $outcome]), PHP_EOL;
+}
+
+=== output
+[recovers] slept 7s
+  attempt 1: HTTP 429, wait 5s
+  attempt 2: HTTP 500, wait 2s
+  ok: Invoice A-17 is paid. (stop, 31 tokens, 3 attempts)
+[bad request] slept 0s
+  InvalidRequest (400): Unknown parameter: temprature
+[gives up] slept 3s
+  attempt 1: HTTP 503, wait 1s
+  attempt 2: HTTP 502, wait 2s
+  ProviderFailed (503): no error message
+
+=== walkthrough
+- عائلة الاستثناءات تبدأ بـ `ProviderError` المجرد، فيلتقط المستدعي كل أخطاء المزوّد بـ `catch (ProviderError)` أو نوعاً واحداً منها. رمز الحالة يُحفظ في `getCode()`.
+- `HttpResponse` و`Completion` صنفان `readonly`. الأول ما يعيده أي ناقل، والثاني النتيجة الموحدة التي لا يرى المستدعي غيرها، ومعها عدد المحاولات للسجلات.
+- `complete` حلقة محاولات. عند `200` تعيد `Completion`. وإلا تحسب الانتظار: `Retry-After` إن كان عدداً صحيحاً، وإلا `2 ** ($attempt - 1)` أي 1 ثم 2 ثم 4. ترمي فوراً عند `InvalidRequest`، أو عند آخر محاولة، أو إذا طلب الخادم انتظاراً أطول من `maxDelay`.
+- `toError` تحوّل الرد إلى استثناء بـ `match (true)`: `429` إلى `RateLimited`، و`5xx` إلى `ProviderFailed`، وبقية الأخطاء إلى `InvalidRequest`. الرسالة من `error.message` إن وُجدت، لأن جسم `5xx` قد يكون فارغاً أو HTML.
+- `scripted` ناقل مزيف يعيد الردود بالترتيب، ويرمي `LogicException` إذا طلب العميل أكثر مما في السيناريو. الانتظار المحقون يجمع الثواني في `$slept`، فيظهر في الخرج أن العميل انتظر 7 ثوان دون أن ينام فعلاً.
+
+=== practice
+أعد المحاولة عند `429` و`5xx` وفشل الاتصال فقط. احترم `Retry-After`، وضع سقفاً للانتظار وللمحاولات، وارمِ الخطأ عند تجاوزهما بدل أن تحجز العملية دقائق. في طلب ويب تكفي محاولة أو اثنتان، وفي مهمة خلفية يمكن أن تزيد. أضف إلى الانتظار عشوائية صغيرة jitter في الإنتاج حتى لا تعود العمليات كلها في اللحظة نفسها. اقرأ أسماء الترويسات بأحرف صغيرة، فهي غير حساسة لحالة الأحرف.
+
+=== mistake
+عَرَض شائع: بعد عطل قصير عند المزوّد يرتفع عدد أخطاء `429` بدل أن ينخفض. السبب عملاء يعيدون فوراً بلا انتظار، أو بانتظار ثابت يجعلهم يعودون معاً. للتحقق سجّل لكل محاولة رقمها ورمز الحالة ومدة الانتظار كما في `$this->log`. إذا رأيت محاولات متتالية بلا انتظار، أو انتظاراً أقصر من `Retry-After`، فالخلل في سياسة الإعادة.
+
+=== comparison
+الأسلوب الهش يلف الاستدعاء بـ `try` يعيد ثلاث مرات أي استثناء، وينام ثانية ثابتة بـ `sleep(1)` في منتصف الكود. يعيد أخطاء لا تُصلح بالإعادة، ويتجاهل طلب الخادم، ولا يُختبر إلا بانتظار حقيقي. الأسلوب المعروض يصنّف الخطأ أولاً، ويحسب الانتظار من الرد، ويحقن الناقل والانتظار، فتُختبر كل حالة في أجزاء من الثانية.
+
+=== bridge
+في المرحلة التالية يحل محل الحلقة `Http::retry(3, 1000, fn ($exception) => ...)` مع `connectTimeout` و`timeout`، ويحل `Http::fake()` محل `scripted`. لكن `retry` يعيد كل فشل افتراضياً، ولا يقرأ `Retry-After` إلا إذا كتبت ذلك في دالة الانتظار. الصنف اليدوي يريك القرارات التي يجب أن تمررها إلى `retry` صراحة.
+
+=== exercise
+أضف سيناريو `too slow` فيه رد واحد: `429` مع `Retry-After` قيمته `120`. ما الخرج ولماذا لم ينتظر العميل؟
+--- solution
+أضف `'too slow' => [new HttpResponse(429, '{"error": {"message": "Rate limit"}}', ['retry-after' => '120'])]`. الخرج `[too slow] slept 0s` ثم `RateLimited (429): Rate limit`. الانتظار 120 أكبر من `maxDelay` وهو 30، فيرمي العميل فوراً. المستدعي يقرر بعدها: تأجيل المهمة كلها، أو رسالة للمستخدم.
+
+=== exercise
+غيّر القيمة الافتراضية لـ `maxAttempts` إلى 2. ماذا يحدث لسيناريو `recovers`؟
+--- solution
+الخرج يصبح `[recovers] slept 5s` ثم `attempt 1: HTTP 429, wait 5s` ثم `ProviderFailed (500): no error message`. المحاولة الثانية هي الأخيرة، فيُرمى خطأ `500` دون انتظار. الرد الناجح الثالث لا يُطلب أبداً، ولا يرمي الناقل المزيف `LogicException`.
+
+=== exercise
+اكتب ناقلاً حقيقياً `curlTransport()` يعيد `HttpResponse` من curl، ويجمع الترويسات بأحرف صغيرة، ويرمي `ProviderFailed` عند فشل الاتصال. جرّبه مع خادم محلي.
+--- solution
+أعد `function (array $body): HttpResponse` ترسل الطلب كما في الدرس الأول، وتضيف الخيار `CURLOPT_HEADERFUNCTION` بدالة تقسم كل سطر بـ `explode(':', $line, 2)` وتخزن `$headers[strtolower(trim($name))] = trim($value)` ثم تعيد `strlen($line)`. عند `curl_exec` يعيد `false` ارمِ `new ProviderFailed(curl_error($curl))`، وإلا أعد `new HttpResponse(curl_getinfo($curl, CURLINFO_RESPONSE_CODE), $raw, $headers)`. أنشئ العميل بـ `new LlmClient(curlTransport(), sleep(...))`. مع اسم نموذج غير موجود يُرمى `InvalidRequest` من أول محاولة. لاحظ أن `ProviderFailed` الذي يرميه الناقل عند فشل الاتصال يخرج من الحلقة دون إعادة، لأنه يُرمى قبل فحص الحالة. لإعادته التقطه حول استدعاء الناقل وعامله معاملة `5xx`.
+
+=== quiz
+q: رد المزوّد بـ `400` ورسالة `Unknown parameter`. لماذا لا يعيد العميل المحاولة؟
+correct: لأن الطلب نفسه خطأ، وإعادته ترجع الخطأ نفسه وتستهلك الحصة
+wrong: لأن `400` يعني أن المزوّد متوقف مؤقتاً
+wrong: لأن `Retry-After` لا يُرسل مع `400` فلا يعرف العميل مدة الانتظار
+why: أخطاء `4xx` عدا `429` تصف خطأ في الطلب لا يتغير بمرور الوقت. التوقف المؤقت يظهر بـ `5xx`. وغياب `Retry-After` لا يمنع الإعادة، فالعميل يستعمل backoff عند غيابه.
+
+=== quiz
+q: ما فائدة حقن دالة الانتظار بدل استدعاء `sleep` داخل الصنف؟
+correct: يختبر المثال سياسة الانتظار كلها دون أن ينام فعلاً
+wrong: `sleep` لا تعمل داخل الأصناف في PHP
+wrong: الحقن يجعل المزوّد يرد أسرع
+why: الانتظار المزيف يسجل المدد فيتحقق الاختبار منها في لحظة. `sleep` تعمل في أي مكان، لكنها تجعل اختبار ثلاث محاولات يستغرق ثواني حقيقية. المزوّد لا يعرف شيئاً عن طريقة انتظارك.
+
+=== quiz
+q: الخادم أرسل `Retry-After: 120` وأقصى انتظار مسموح 30 ثانية. ما التصرف الأنسب؟
+correct: رمي `RateLimited` فوراً ليقرر المستدعي التأجيل
+wrong: الانتظار 30 ثانية ثم الإعادة
+wrong: الإعادة فوراً لأن المدة أطول من الحد
+why: الإعادة قبل انقضاء المدة التي طلبها الخادم ستُرفض غالباً وتطيل الحظر. الانتظار 120 ثانية يحجز العملية أطول مما تحتمل. الرمي يترك القرار لمن يعرف السياق، مثل طابور يؤجل المهمة.
+
+=== interview
+كيف تصمم إعادة المحاولة في عميل يستدعي API نماذج؟
+--- answer
+أصنّف الفشل أولاً: `429` و`5xx` وفشل الاتصال قابلة للإعادة، وبقية `4xx` ترمى فوراً باستثناء خاص. أحترم `Retry-After` عند وجوده، وأستعمل backoff مضاعفاً مع jitter عند غيابه. أضع حداً للمحاولات وحداً لأطول انتظار، وأرمي عند تجاوزهما بدل حجز العملية. أحقن الناقل والانتظار حتى أختبر كل سيناريو بردود مكتوبة دون شبكة ودون نوم.
+
+=== terms
+Transport | الجزء الذي يرسل الطلب فعلاً ويعيد الرد الخام، ويُحقن في العميل ليُستبدل في الاختبار.
+Retry-After | ترويسة HTTP يخبر بها الخادم بالمدة التي ينتظرها العميل قبل الإعادة، بالثواني أو بتاريخ.
+Exponential backoff | انتظار يتضاعف مع كل محاولة فاشلة حتى لا تُرهق الخدمة المتعثرة.
+Jitter | عشوائية صغيرة تضاف إلى الانتظار حتى لا يعود العملاء جميعاً في اللحظة نفسها.
+
+=== takeaways
+- صنّف الفشل قبل الإعادة: `429` و`5xx` تُعاد، وأخطاء الطلب ترمى فوراً.
+- احترم `Retry-After`، وضع سقفاً للمحاولات وللانتظار.
+- احقن الناقل والانتظار حتى تختبر سياسة الإعادة كلها في لحظة.

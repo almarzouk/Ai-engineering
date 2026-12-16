@@ -1,0 +1,83 @@
+=== meta
+id: enterprise-role-permissions
+title: Tenant Membership Roles & Action Authorization
+objective: قيّد كل إجراء بدور المستخدم داخل العميل المختار.
+reference: https://csrc.nist.gov/projects/role-based-access-control
+
+=== concept
+Role-Based Access Control يربط الإجراء بمجموعة صلاحيات تمثل دوراً. في تطبيق متعدد العملاء يستطيع الشخص أن يكون محرراً لدى شركة وقارئاً لدى أخرى. لذلك تختار العضوية الدور ضمن نطاق الطلب، ثم تتحقق من الإجراء المطلوب قبل أي تعديل.
+
+=== use
+تتيح منصة المستندات للقارئ معاينة سجل، وتتيح للمحرّر إنشاءه داخل شركته. إذا سمح التطبيق بالكتابة بناءً على دور عام من جلسة سابقة، قد تنتقل صلاحية التحرير إلى شركة أخرى. اجعل لكل عضوية عقداً واضحاً واختبر مستخدماً بأدوار مختلفة عبر عميلين.
+
+=== code
+PERMISSIONS = {"reader": {"read"}, "editor": {"read", "write"}}
+
+def can_act(memberships: dict, tenant: str, action: str) -> bool:
+    role = memberships.get(tenant)
+    return action in PERMISSIONS.get(role, set())
+
+if __name__ == "__main__":
+    memberships = {"office": "editor", "warehouse": "reader"}
+    assert not can_act(memberships, "unknown", "read")
+    print(
+        can_act(memberships, "office", "write"),
+        can_act(memberships, "warehouse", "write"),
+        can_act(memberships, "warehouse", "read"),
+    )
+
+=== output
+True False True
+
+=== practice
+اعتمد جدولاً صريحاً للأدوار والأفعال. إذا كان الدور غير معروف أو الإجراء غير معلن، ارفض بصورة افتراضية. اختبر القراءة والكتابة لنفس المستخدم في نطاقين. أضف تسجيل أحداث الصلاحيات إلى تطبيق الإنتاج حسب احتياجات التدقيق.
+
+=== mistake
+إذا حصل قارئ على قدرة تعديل بعد عضوية في شركتين، افحص أي مفتاح استُعمل لاختيار الدور. ينبغي أن تُختار العضوية للعميل المطلوب بالضبط.
+
+=== comparison
+دور عام يسهل البداية لكنه لا يمثل اختلاف الصلاحيات عبر العملاء. جدول دور وفعل يوضح القرار. اجعل رفض القيم غير المعروفة سياسة افتراضية.
+
+=== exercise
+جرّب write لـ office وread لـ warehouse وتوقع الموافقة.
+--- solution
+أكّد can_act(memberships,"office","write") وcan_act(memberships,"warehouse","read") بلا خطأ.
+
+=== exercise
+أرسل write لـ warehouse وتأكد من الرفض.
+--- solution
+استعمل can_act(memberships,"warehouse","write") وتوقع False.
+
+=== exercise
+أضف دوراً غير مسجل أو فعلاً غير معروف وتأكد من رفضهما افتراضياً.
+--- solution
+أضف دور trainee بلا سياسات ثم استعمل الفعل archive. يجب رفض كل حالة لا توجد لها قاعدة صريحة.
+
+=== quiz
+q: ما نطاق الدور في المثال؟
+correct: عضوية عميل واحد
+wrong: كل موارد النظام
+wrong: المعرف النصي للوثيقة
+why: المفتاح يطابق اسم العميل ضمن العضويات. دور نطاق آخر لا يُطبق هنا.
+
+=== quiz
+q: من يستطيع تنفيذ write وفق الجدول؟
+correct: editor
+wrong: reader
+wrong: كل عضو مهما كان دوره
+why: مجموعات الأفعال تختلف حسب الدور، ولا تحمل عضوية القراءة صلاحية إنشاء.
+
+=== quiz
+q: ماذا يحدث لدور غير مسجل؟
+correct: يرفض الفعل افتراضياً
+wrong: تضاف إليه كل الأفعال
+wrong: يتحول إلى editor
+why: get يرجع مجموعة فارغة للدور غير المعروف. هذا يحافظ على عقد الأفعال المحدد مسبقاً.
+
+=== interview
+هل ينتقل دور المحرر تلقائياً إلى شركات المستخدم الأخرى؟
+--- answer
+الدور مرتبط بعضوية ضمن العميل المحدد، ويجب التحقق منه في ذلك النطاق.
+
+=== hint
+اختبر الدور والإجراء داخل نطاق محدد وليس دوراً عاماً فقط.

@@ -1,0 +1,165 @@
+=== meta
+id: http-bearer-jwt
+title: Bearer Tokens & JWT Verification
+objective: تحقق من رمز JWT موقّع بالترتيب الصحيح، وارفض المنتهي والمعدَّل والمجهول الخوارزمية.
+reference: https://datatracker.ietf.org/doc/html/rfc7519
+minutes: 30
+
+=== concept
+المصادقة authentication تجيب: من أنت؟ والتفويض authorization يجيب: ماذا يُسمح لك أن تفعل؟ الواجهة تفحص الأولى أولاً ثم الثانية. الأسلوب الشائع لإثبات الهوية في واجهات HTTP هو الرمز الحامل bearer token: يرسل العميل الترويسة `Authorization: Bearer <token>` مع كل طلب، ومن يحمل الرمز يُعامل صاحبه. لذلك لا يُرسل الرمز إلا عبر HTTPS ولا يُسجَّل في السجلات.
+
+JWT رمز ذاتي المحتوى من ثلاثة أجزاء مفصولة بنقطة: ترويسة header فيها الخوارزمية `alg`، وحمولة payload فيها المطالبات claims مثل `sub` صاحب الرمز و`aud` الجهة المقصودة و`exp` وقت الانتهاء، وتوقيع signature. الأجزاء مرمّزة بـ base64url وليست مشفّرة. أي شخص يقرأ الحمولة، فلا تضع فيها سراً. التوقيع هو ما يمنع التعديل: يُحسب من الترويسة والحمولة بمفتاح لا يعرفه المهاجم، وأي تغيير في حرف يبطله.
+
+ترتيب التحقق هو الدرس. أولاً ثبّت الخوارزمية المقبولة في الكود ولا تثق بما تقوله الترويسة، لأن رمزاً بـ `alg: none` لا توقيع له أصلاً وقد يمرّ إذا قبلت ما يعلنه المرسل. ثانياً تحقق من التوقيع قبل أن تثق بأي مطالبة. قارنه بـ `hmac.compare_digest` لأن المقارنة العادية تتوقف عند أول حرف مختلف فيتسرب منها زمن يكشف التوقيع. ثالثاً افحص `exp` و`aud`. الرمز الصالح لخدمة أخرى لا يجوز قبوله عندك. في الإنتاج لا تكتب هذا بيدك، بل استعمل مكتبة مصانة مثل PyJWT مع المعامل `algorithms=[...]` ومفاتيح عامة تأتي من مزوّد الهوية، فلا يحتفظ خادمك بمفتاح التوقيع نفسه.
+
+=== use
+واجهة دعم داخلية يستدعيها عملاء كثر برمز في الترويسة. مهاجم يأخذ رمزاً صالحاً ويبدّل `sub` إلى `admin` ويعيد إرساله. لو قرأ الكود الحمولة دون فحص التوقيع لصار المهاجم مديراً. ولو قبل الكود رمزاً منتهياً أو صادراً لواجهة أخرى لاستمر الوصول بعد انتهائه أو عبر خدمة لم تُمنح له. والفحص الصحيح يرد 401 عند فشل المصادقة، و403 عندما تنجح المصادقة ويُمنع التفويض.
+
+=== code
+import base64
+import hashlib
+import hmac
+import json
+
+SECRET = b"demo-secret-change-me"
+AUDIENCE = "support-api"
+
+
+def b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def unb64(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def sign(header: dict, claims: dict) -> str:
+    head = b64(json.dumps(header, separators=(",", ":")).encode())
+    body = b64(json.dumps(claims, separators=(",", ":")).encode())
+    mac = hmac.new(SECRET, f"{head}.{body}".encode(), hashlib.sha256).digest()
+    return f"{head}.{body}.{b64(mac)}"
+
+
+def verify(token: str, now: int) -> dict:
+    try:
+        head, body, signature = token.split(".")
+        header, claims = json.loads(unb64(head)), json.loads(unb64(body))
+        given = unb64(signature)
+    except ValueError:
+        raise ValueError("malformed token") from None
+    if not isinstance(header, dict) or header.get("alg") != "HS256":
+        raise ValueError("unsupported algorithm")
+    expected = hmac.new(SECRET, f"{head}.{body}".encode(), hashlib.sha256).digest()
+    if not hmac.compare_digest(expected, given):
+        raise ValueError("bad signature")
+    if claims.get("aud") != AUDIENCE:
+        raise ValueError("wrong audience")
+    if claims.get("exp", 0) <= now:
+        raise ValueError("token expired")
+    return claims
+
+
+def bearer(authorization: str) -> str:
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise ValueError("expected Authorization: Bearer <token>")
+    return token
+
+
+def attempt(label: str, token: str, now: int) -> None:
+    try:
+        print(label, "->", verify(token, now)["sub"])
+    except ValueError as error:
+        print(label, "-> rejected:", error)
+
+
+if __name__ == "__main__":
+    header, claims = {"alg": "HS256", "typ": "JWT"}, {"sub": "agent-7", "aud": AUDIENCE, "exp": 1000}
+    token = sign(header, claims)
+    attempt("valid", bearer("Bearer " + token), now=900)
+    attempt("expired", token, now=1000)
+    head, body, signature = token.split(".")
+    forged = b64(json.dumps({**claims, "sub": "admin", "exp": 9999}).encode())
+    attempt("tampered", f"{head}.{forged}.{signature}", now=900)
+    unsigned = b64(json.dumps({"alg": "none"}).encode()) + "." + body + "."
+    attempt("alg none", unsigned, now=900)
+    attempt("wrong aud", sign(header, {**claims, "aud": "other-api"}), now=900)
+
+=== output
+valid -> agent-7
+expired -> rejected: token expired
+tampered -> rejected: bad signature
+alg none -> rejected: unsupported algorithm
+wrong aud -> rejected: wrong audience
+
+=== walkthrough
+- `b64` و`unb64` تحوّلان إلى base64url وتعيدان الأجزاء بلا حشو `=`، كما يشترط JWT. `-len(text) % 4` يعيد الحشو الناقص قبل فك الترميز.
+- `sign` تبني الترويسة والحمولة، وتحسب HMAC بخوارزمية SHA-256 على النص `head.body` بالمفتاح `SECRET`. هذه هي HS256. المفتاح ثابت في الكود لأن المثال تعليمي فقط، وفي مشروعك يأتي من البيئة.
+- `verify` تفك الأجزاء الثلاثة وتعيد `malformed token` لأي شكل مكسور، ثم تتحقق بالترتيب: الخوارزمية، ثم التوقيع بـ `hmac.compare_digest`، ثم `aud`، ثم `exp`. لا تُقرأ أي مطالبة إلا بعد نجاح التوقيع.
+- الوقت `now` يُمرَّر كوسيط، فيصبح الاختبار حتمياً بلا ساعة النظام. الرمز ينتهي عند `now >= exp`، فالقيمة `1000` عند `exp=1000` تُرفض.
+- حالة `tampered` تغيّر `sub` و`exp` في الحمولة وتُبقي التوقيع القديم، فيفشل التوقيع. حالة `alg none` تحذف التوقيع وتعلن `none`، فتُرفض عند فحص الخوارزمية.
+- `bearer` تستخرج الرمز من قيمة الترويسة وتشترط الكلمة `Bearer` بحرف غير حساس للحالة. من يرسل `Basic ...` يُرفض قبل أي فك.
+
+=== practice
+ثبّت الخوارزمية المقبولة في الكود، ولا تقرأها من الرمز. تحقق من التوقيع قبل قراءة أي مطالبة، ثم افحص `exp` و`aud` ومصدر الرمز `iss` إن وُجد. استعمل `hmac.compare_digest` لأي مقارنة بين أسرار أو توقيعات. اجعل العمر قصيراً، فالرمز المسروق ينفع حتى ينتهي. لا تضع بيانات حساسة في الحمولة. أعد 401 مع ترويسة `WWW-Authenticate: Bearer` عند فشل المصادقة، و403 عند منع التفويض، ولا تذكر للعميل سبب فشل التوقيع بالتفصيل. في الإنتاج اعتمد مكتبة مصانة ومفاتيح غير متماثلة من مزوّد هوية.
+
+=== mistake
+تمرّ رموز معدّلة أو بلا توقيع. السبب أن الكود يفك الحمولة بـ `jwt.decode` أو ما يشبهه دون فحص التوقيع، أو يقبل الخوارزمية التي يعلنها الرمز. اكتب اختباراً يمرّر رمزاً بتوقيع قديم وحمولة جديدة، وآخر بـ `alg: none`، وتأكد أن الاثنين يُرفضان. عَرَض ثانٍ: مستخدم يُقبل رمزه بعد أن انتهى. افحص ساعة الخادم، وتأكد أن المقارنة تستعمل `exp` بالثواني وبالتوقيت نفسه الذي تُصدر به.
+
+=== comparison
+الأسلوب الهش يفك الحمولة ويقرأ `sub` ويثق به، أو يقبل الخوارزمية من الترويسة. الأسلوب المعروض يثبّت الخوارزمية، ويتحقق من التوقيع بمقارنة آمنة، ثم يفحص الجمهور والانتهاء، ولا يعيد المطالبات إلا لرمز اجتاز كل ذلك.
+
+=== bridge
+Laravel Sanctum يصدر رموزاً معتمة opaque: يخزّن Laravel بصمته SHA-256 في جدول واحد في قاعدة البيانات، ويبحث عنه في كل طلب. JWT مختلف: الرمز نفسه يحمل الهوية ومدة الصلاحية وتوقيعها، فيتحقق الخادم منه بلا قاعدة بيانات. الفرق المهم هو الإلغاء. في Sanctum تحذف سجل الرمز عبر العلاقة `tokens` فيتوقف الرمز فوراً. أما JWT فيبقى صالحاً حتى `exp` ما لم تحتفظ بقائمة منع، ولهذا يُجعل عمره قصيراً. اختر Sanctum عندما تتحكم في الجهة المصدرة وتريد الإلغاء الفوري. اختر JWT عندما يصدر الرمز مزوّد هوية خارجي وتتحقق منه خدمات كثيرة.
+
+=== exercise
+مرّر `abc` و`a.b.c` إلى `attempt`. ما الرسالة، ولماذا لا يظهر خطأ غير متوقع؟
+--- solution
+كلاهما يطبع `rejected: malformed token`. `abc` لا يتفكك إلى ثلاثة أجزاء، و`a.b.c` لا يحمل JSON صالحاً بعد فك الترميز، وكلا الخطأين `ValueError` يلتقطه `verify` ويحوّله إلى رسالة واحدة.
+
+=== exercise
+فك حمولة رمز صالح دون معرفة `SECRET`: نفّذ `json.loads(unb64(token.split(".")[1]))`. ماذا تستنتج؟
+--- solution
+يطبع الأمر المطالبات كاملة: `{'sub': 'agent-7', 'aud': 'support-api', 'exp': 1000}` لرمز المثال. الحمولة مرمّزة لا مشفّرة، فلا يُوضع فيها كلمة مرور أو بيانات خاصة.
+
+=== exercise
+غيّر `SECRET` إلى قيمة جديدة بعد توقيع رمز، ثم تحقق منه. ماذا تتوقع وماذا يعني ذلك لتدوير المفاتيح؟
+--- solution
+اضبط `SECRET = b"rotated"` ثم نفّذ `attempt` على الرمز القديم. النتيجة `rejected: bad signature`. كل الرموز الموقّعة بالمفتاح القديم تسقط فوراً، ولهذا يحتاج التدوير الحقيقي إلى قبول مفتاحين معاً لفترة انتقالية، وهو ما تتيحه مفاتيح JWKS عند مزوّد الهوية.
+
+=== quiz
+q: لماذا تُفحص الخوارزمية قبل التوقيع ولا تُؤخذ من الترويسة؟
+correct: لأن المرسل يتحكم في الترويسة، وقد يعلن `none` أو خوارزمية أضعف
+wrong: لأن الترويسة تُشفَّر ولا يمكن قراءتها
+wrong: لأن HS256 هي الخوارزمية الوحيدة في JWT
+why: الترويسة غير موثوقة مثل أي جزء آخر قبل التحقق. تثبيت الخوارزمية في الكود يمنع هجوم `alg: none` وتبديل الخوارزمية.
+
+=== quiz
+q: وصل رمز JWT بتوقيع صحيح لكن `aud` يشير إلى واجهة أخرى. ما التصرف؟
+correct: رفضه، فالتوقيع الصحيح لا يعني أن الرمز مقصود لواجهتك
+wrong: قبوله لأن التوقيع صحيح
+wrong: قبوله إن لم تنتهِ صلاحيته
+why: التوقيع يثبت من أصدر الرمز ولا يثبت لمن صدر. قبول رمز لواجهة أخرى يسمح لخدمة قليلة الحماية بأن تفتح خدمة أحمى.
+
+=== quiz
+q: ما الفرق في الإلغاء بين رمز Sanctum ورمز JWT؟
+correct: Sanctum يُلغى بحذف الصف فوراً، وJWT يبقى صالحاً حتى `exp` ما لم تحتفظ بقائمة منع
+wrong: JWT يُلغى فوراً، وSanctum ينتظر انتهاء المدة
+wrong: كلاهما يُلغى بتغيير كلمة مرور المستخدم تلقائياً
+why: Sanctum يبحث في قاعدة البيانات في كل طلب. JWT يتحقق منه الخادم من التوقيع وحده، فلا يعرف أنك أردت إلغاءه.
+
+=== interview
+كيف تتحقق من JWT في واجهة API، ولماذا تستعمل `compare_digest`؟
+--- answer
+أثبّت الخوارزمية المقبولة وأرفض `none`، ثم أتحقق من التوقيع قبل قراءة أي مطالبة، ثم أفحص `exp` و`aud` والمصدر. أستعمل `hmac.compare_digest` لأن المقارنة العادية تتوقف عند أول فرق فيتسرب زمنها، وهو يقارن في زمن ثابت. في الإنتاج أستعمل مكتبة مصانة ومفاتيح عامة من مزوّد الهوية بدل كتابة التحقق يدوياً.
+
+=== terms
+Bearer token | رمز يُرسل في ترويسة `Authorization`، ومن يحمله يُعامل كصاحبه.
+JWT | رمز ذاتي المحتوى من ترويسة وحمولة وتوقيع، مرمّز بـ base64url وغير مشفّر.
+Claim | حقل في حمولة JWT مثل `sub` و`aud` و`exp`.
+HMAC | توقيع يُحسب من نص ومفتاح سري مشترك، ويتغير بتغير أي حرف.
+
+=== takeaways
+- JWT موقّع لا مشفّر: لا تضع فيه سراً، ولا تثق بمطالبة قبل التحقق من التوقيع.
+- ثبّت الخوارزمية في الكود، وافحص `exp` و`aud`، وقارن التوقيع بـ `hmac.compare_digest`.
+- استعمل مكتبة مصانة ومفاتيح من مزوّد هوية في الإنتاج.

@@ -1,14 +1,22 @@
-from pathlib import Path
+from dataclasses import dataclass
 import re
-from runpy import run_path
 import subprocess
 import sys
 
 import pytest
 
-InvoiceItem = run_path(
-    str(Path(__file__).resolve().parents[1] / "dataclasses" / "example.py")
-)["InvoiceItem"]
+@dataclass(frozen=True)
+class InvoiceItem:
+    quantity: int
+    unit_cents: int
+
+    def __post_init__(self) -> None:
+        if self.quantity < 1 or self.unit_cents < 0:
+            raise ValueError("Invalid invoice item")
+
+    @property
+    def total_cents(self) -> int:
+        return self.quantity * self.unit_cents
 
 @pytest.mark.parametrize(
     ("quantity", "unit_cents", "total"),

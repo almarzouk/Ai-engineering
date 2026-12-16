@@ -1,0 +1,167 @@
+=== meta
+id: llm-finetune-dataset
+title: Fine-Tuning Data: JSONL, Validation & Splits
+objective: افحص ملف تدريب بصيغة المحادثة سطراً سطراً، واستبعد المعطوب والمكرر، ثم قسّم الباقي إلى تدريب وتحقق بقسمة حتمية لا تسرّب فيها.
+reference: https://developers.openai.com/api/docs/guides/supervised-fine-tuning
+minutes: 35
+
+=== concept
+درس اختيار التقنية في مرحلة الأساسيات شرح متى يستحق الضبط الدقيق fine-tuning مكانه، ولن نعيد ذلك هنا. هذا الدرس عن البيانات، لأن جودتها تحدد النتيجة أكثر من أي إعداد. الصيغة الشائعة ملف JSONL: كائن في كل سطر فيه `messages`، وهي قائمة رسائل بأدوار `system` و`user` و`assistant` كما في Chat Completions، وآخرها رد `assistant` الذي تريد أن يتعلمه النموذج. دليل OpenAI يوثق هذه الصيغة، ومكتبات مفتوحة مثل TRL من Hugging Face تقبل الشكل نفسه. والدليل نفسه يعلن الآن إيقاف منصة OpenAI للضبط الدقيق تدريجياً وإغلاقها أمام المستخدمين الجدد، فتحقق مما يقدمه مزوّدك قبل أن تخطط.
+
+مئة مثال صحيح ومتسق أنفع من آلاف الأمثلة المتناقضة. افحص كل سطر قبل التدريب: JSON صالح، وأدوار معروفة، ورسالة `assistant` في الآخر، ولا محتوى فارغاً، والتصنيف من القائمة المسموحة. ثم انظر إلى المجموعة كلها: توازن التصنيفات، والتكرار، لأن المثال المكرر يتعلمه النموذج بوزن أكبر.
+
+قسّم البيانات إلى تدريب وتحقق بقسمة حتمية مبنية على بصمة hash للمدخل بعد تطبيعه. هكذا يذهب المدخل نفسه دائماً إلى الجانب نفسه، حتى بعد إضافة أمثلة جديدة، ولا يتسرب مثال إلى الجانبين. وبعد التدريب قارن النموذج المضبوط بالنموذج الأساسي على مجموعة تقييم محجوزة نفسها، فالدليل يطلب التقييم قبل الاستثمار في الضبط. وتذكر الكلفة المستمرة: كل تغيير في التصنيفات أو في النموذج الأساسي يعني بيانات جديدة وتدريباً جديداً وتقييماً جديداً.
+
+=== use
+فريق الدعم جمع ألفي تذكرة مصنفة من سجلات سنتين لتدريب مصنّف. أول تدريب أعطى دقة ممتازة على بيانات التحقق وضعيفة في الإنتاج. الفحص كشف أن ربع التذاكر مكرر بصيغ مختلفة قليلاً، وأن القسمة العشوائية وضعت نسخاً من التذكرة نفسها في التدريب والتحقق، فقاس التحقق الحفظ لا التعميم. وكشف أيضاً تصنيفاً قديماً اسمه `refund` لم يعد في النظام.
+
+=== code
+import hashlib
+import json
+from collections import Counter
+
+LABELS = {"billing", "shipping", "returns", "other"}
+SYSTEM = "Classify the support ticket. Reply with one label."
+TICKETS = [
+    ("I was charged twice for order 1182", "billing"), ("The invoice shows the wrong VAT number", "billing"),
+    ("My card was declined but the money left my account", "billing"), ("My parcel has not arrived after ten days", "shipping"),
+    ("Can you ship my order to a PO box?", "shipping"), ("The tracking page shows no updates", "shipping"),
+    ("The shoes are too small, how do I send them back?", "returns"), ("I want to return a damaged kettle", "returns"),
+    ("هل يمكنني إرجاع الحذاء بعد أسبوعين؟", "returns"), ("Do you have a store in Cairo?", "other"),
+    ("Do you sell gift cards?", "other"), ("i was charged TWICE for order 1182 ", "billing"),
+]
+LINES = [json.dumps({"messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": text},
+                                  {"role": "assistant", "content": label}]}, ensure_ascii=False) for text, label in TICKETS]
+LINES += [
+    '{"messages": [{"role": "user", "content": "Where is my refund?"}, {"role": "assistant", "content": "billing"}',
+    '{"messages": [{"role": "user", "content": "Where is my refund?"}, {"role": "bot", "content": "billing"}]}',
+    '{"messages": [{"role": "system", "content": "x"}, {"role": "user", "content": "Is the blue mug back in stock?"}]}',
+    '{"messages": [{"role": "user", "content": "   "}, {"role": "assistant", "content": "other"}]}',
+    '{"messages": [{"role": "user", "content": "Refund my order"}, {"role": "assistant", "content": "refund"}]}',
+]
+
+
+def problem(line: str):
+    try:
+        messages = json.loads(line)["messages"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return "not a JSON object with messages"
+    if any(m.get("role") not in ("system", "user", "assistant") for m in messages):
+        return "unknown role"
+    if not messages or messages[-1]["role"] != "assistant":
+        return "last message is not from the assistant"
+    if any(not str(m.get("content", "")).strip() for m in messages):
+        return "empty content"
+    if messages[-1]["content"] not in LABELS:
+        return f"label {messages[-1]['content']!r} is not allowed"
+    return None
+
+
+def key(messages: list) -> str:
+    user_text = " ".join(m["content"] for m in messages if m["role"] == "user")
+    return " ".join(user_text.lower().split())
+
+
+def split(examples: list, validation_percent: int = 30):
+    train, validation = [], []
+    for messages in examples:
+        bucket = int(hashlib.sha256(key(messages).encode("utf-8")).hexdigest(), 16) % 100
+        (validation if bucket < validation_percent else train).append(messages)
+    return train, validation
+
+
+if __name__ == "__main__":
+    valid, seen = [], set()
+    for number, line in enumerate(LINES, 1):
+        reason = problem(line)
+        messages = None if reason else json.loads(line)["messages"]
+        if messages and key(messages) in seen:
+            reason = "duplicate input"
+        if reason:
+            print(f"line {number}: {reason}")
+            continue
+        seen.add(key(messages))
+        valid.append(messages)
+    print("valid:", len(valid), "labels:", dict(sorted(Counter(m[-1]["content"] for m in valid).items())))
+    train, validation = split(valid)
+    assert not {key(m) for m in train} & {key(m) for m in validation}
+    print("train:", len(train), "validation:", len(validation))
+    print("validation inputs:", [m[1]["content"] for m in validation])
+
+=== output
+line 12: duplicate input
+line 13: not a JSON object with messages
+line 14: unknown role
+line 15: last message is not from the assistant
+line 16: empty content
+line 17: label 'refund' is not allowed
+valid: 11 labels: {'billing': 3, 'other': 2, 'returns': 3, 'shipping': 3}
+train: 9 validation: 2
+validation inputs: ['I was charged twice for order 1182', 'Do you sell gift cards?']
+
+=== walkthrough
+- `LINES` اثنا عشر سطراً بالصيغة الصحيحة، منها سطر مكرر بحروف كبيرة ومسافة زائدة، ثم خمسة أسطر معطوبة عمداً: JSON ناقص، ودور `bot`، ومحادثة بلا رد، ومحتوى فارغ، وتصنيف غير مسموح.
+- `problem` تفحص السطر وحده بالترتيب وتعيد أول مشكلة أو `None`. لا تصحح شيئاً، لأن التصحيح الآلي لبيانات التدريب يخفي مصدر الخطأ.
+- `key` تطبّع نص المستخدم: حروف صغيرة ومسافات موحدة. بها يُكشف السطر 12 مكرراً للسطر 1 رغم اختلاف الشكل.
+- `split` تحسب `sha256` للمفتاح وتأخذ الباقي من 100. ما دون `validation_percent` يذهب إلى التحقق. النتيجة لا تتغير بين تشغيل وآخر ولا بترتيب الأسطر.
+- سطر `labels` يعرض التوازن قبل التدريب، و`assert` يثبت أن لا مدخل مشترك بين التدريب والتحقق.
+
+=== practice
+افحص الملف كله قبل أي رفع، واطبع رقم السطر وسبب رفضه حتى يصلحه من جمع البيانات. طبّع النص قبل كشف التكرار. اقسم بالبصمة لا بالعشوائية، واحفظ مجموعة تقييم ثالثة لا تدخل التدريب أبداً. اعرض توزيع التصنيفات قبل التدريب واجمع أمثلة للتصنيفات القليلة. اجعل التعليمات في الأمثلة هي نفسها التي سترسلها في الإنتاج. وقارن النموذج المضبوط بالأساسي على التقييم نفسه قبل أي قرار.
+
+=== mistake
+العَرَض: دقة التحقق أعلى بكثير من دقة الإنتاج. السبب الشائع تسرب: نسخ من المدخل نفسه في التدريب والتحقق، بسبب قسمة عشوائية أو تكرار لم يُطبَّع. للتحقق احسب مفتاح كل مثال في الجانبين وابحث عن التقاطع كما يفعل `assert` في المثال. عَرَض آخر: رفض المزوّد للملف عند الرفع، وسببه غالباً سطر معطوب واحد كان الفحص المحلي سيكشفه برقمه.
+
+=== comparison
+الأسلوب الهش يصدّر السجلات كما هي، ويخلطها عشوائياً، ويأخذ أول خمس كمجموعة تحقق. السطور المعطوبة تُكتشف عند الرفع، والمكرر يتسرب إلى الجانبين، وكل تشغيل يعطي قسمة مختلفة فلا تقارن نتيجتين. الأسلوب المعروض يفحص كل سطر بسبب واضح، ويحذف المكرر بعد التطبيع، ويقسم بالبصمة فتبقى القسمة ثابتة وقابلة للإعادة.
+
+=== exercise
+أضف تذكرة جديدة `("Please cancel my order", "other")` إلى `TICKETS` وشغّل المثال. هل تغيّر مكان أي مثال قديم؟
+--- solution
+بصمة النص الجديد تقع في الخانة 24، فيذهب إلى التحقق، ويصبح الخرج `train: 9 validation: 3`. المثالان القديمان في التحقق باقيان فيه، وكل مثال تدريب باقٍ في التدريب، لأن مكان كل مثال يعتمد على نصه وحده. القسمة العشوائية كانت ستعيد خلط الجميع.
+
+=== exercise
+احذف فحص التكرار من حلقة `__main__` مؤقتاً وشغّل القسمة. أين يذهب السطران المتشابهان، ولماذا ما زلت تحتاج الفحص؟
+--- solution
+يصبح عدد الأمثلة الصالحة 12، والتحقق 3، والنسختان من `charged twice` معاً في التحقق لأن مفتاحهما المطبّع واحد فبصمتهما واحدة. القسمة بالبصمة تمنع التسرب حتى مع التكرار. لكنك تحتاج الفحص لأن المثال المكرر في التدريب يأخذ وزناً مضاعفاً.
+
+=== exercise
+اكتب دالة `imbalanced(counts, ratio=2)` تعيد التصنيفات التي عددها أقل من نصف عدد أكبر تصنيف. جرّبها بعد حذف `Do you sell gift cards?`.
+--- solution
+احسب `top = max(counts.values())` وأعد `sorted(label for label, count in counts.items() if count < top / ratio)`. على البيانات الحالية تعيد قائمة فارغة. بعد الحذف يصبح `other` مثالاً واحداً مقابل 3، فتعيد `['other']`، وهذه إشارة لجمع أمثلة قبل التدريب.
+
+=== quiz
+q: لماذا تقسم بالبصمة بدل `random.shuffle`؟
+correct: لأن المدخل نفسه يذهب دائماً إلى الجانب نفسه، فلا تسرب ولا تتغير القسمة
+wrong: لأن البصمة أسرع من الخلط العشوائي
+wrong: لأن البصمة تضمن توازن التصنيفات في الجانبين
+why: القسمة بالبصمة حتمية وتعتمد على النص وحده، فتصمد أمام الإضافة والتكرار. السرعة لا تهم هنا، والتوازن لا تضمنه البصمة بل تفحصه أنت.
+
+=== quiz
+q: أي سطر يجب أن يُرفض قبل التدريب؟
+correct: محادثة آخر رسالة فيها من `user`
+wrong: محادثة بلا رسالة `system`
+wrong: محادثة نص المستخدم فيها بالعربية
+why: النموذج يتعلم من رد `assistant` الأخير، والسطر بلا رد لا يعلّمه شيئاً. رسالة `system` اختيارية في المثال، والعربية مدخل مشروع.
+
+=== quiz
+q: النموذج المضبوط حصل على 94% في التحقق. ما الخطوة التالية؟
+correct: قارنه بالنموذج الأساسي على مجموعة التقييم المحجوزة نفسها
+wrong: انشره لأن النسبة عالية
+wrong: درّبه مرة أخرى على بيانات التحقق لرفع النسبة
+why: الرقم وحده لا يقول هل تحسن شيء. المقارنة بالأساسي على التقييم نفسه هي الدليل، وتدريبه على التحقق يفسد القياس.
+
+=== interview
+كيف تجهز بيانات ضبط دقيق لمصنّف تذاكر؟
+--- answer
+أصدّر الأمثلة بصيغة JSONL بقائمة `messages` آخرها رد `assistant`، وبالتعليمات نفسها التي سأستعملها في الإنتاج. أفحص كل سطر: JSON صالح، وأدوار معروفة، ولا محتوى فارغ، وتصنيف مسموح، ثم أحذف المكرر بعد التطبيع وأراجع توازن التصنيفات. أقسم إلى تدريب وتحقق ببصمة المدخل حتى لا يتسرب مثال، وأحجز مجموعة تقييم لا تدخل التدريب. بعد التدريب أقارن بالنموذج الأساسي على التقييم نفسه، وأحسب كلفة إعادة التدريب عند كل تغيير.
+
+=== terms
+Fine-tuning | تدريب إضافي لنموذج جاهز على أمثلة من مهمتك حتى يقلد شكلها وأسلوبها.
+Train/validation split | قسمة البيانات إلى جزء يتدرب عليه النموذج وجزء يُقاس عليه أثناء التدريب.
+Data leakage | وجود المثال نفسه أو نسخة منه في التدريب والقياس معاً، فتبدو النتيجة أفضل من حقيقتها.
+
+=== takeaways
+- الصيغة سطر JSON لكل مثال فيه `messages` آخرها رد `assistant`.
+- افحص كل سطر واحذف المكرر بعد التطبيع وراجع توازن التصنيفات.
+- اقسم ببصمة المدخل، وقارن بالنموذج الأساسي على تقييم محجوز.

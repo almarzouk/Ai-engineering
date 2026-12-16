@@ -1,0 +1,85 @@
+=== meta
+id: mcp-tool-errors
+title: MCP Call Results & Error Handling
+objective: فرّق بين نتيجة أداة ناجحة وخطأ أداة وانقطاع جلسة النقل.
+reference: https://modelcontextprotocol.io/specification/latest/server/tools
+
+=== concept
+يمكن لاستدعاء أداة MCP أن يعيد نتيجة ناجحة أو نتيجة تحمل isError للإبلاغ عن إخفاق تشغيل الأداة. فشل على طبقة البروتوكول أو النقل قد يظهر كاستثناء في العميل. يظل نوع النتيجة جزءاً من عقد التطبيق حتى إذا تشابهت رسالة الخطأ المعروضة للمستخدم.
+
+=== use
+قد تُرفض معاملة أو تتعذر قراءة مورد داخل أداة، بينما يستطيع العميل متابعة الجلسة وطلب معلومات أخرى. أما انقطاع عملية الخادم فيؤثر على الطلبات التالية، ويحتاج الطرف المضيف إلى تشخيص النقل وإعادة التهيئة عند الحاجة. لا تعالج كل حالات الفشل بإعادة الطلب آلياً.
+
+=== code
+def tool_outcome(result: dict) -> dict:
+    if result.get("isError") is True:
+        return {"status": "tool_error"}
+    content = result.get("content")
+    if not isinstance(content, list) or len(content) != 1:
+        raise ValueError("Unexpected content shape")
+    item = content[0]
+    if not isinstance(item, dict) or item.get("type") != "text" or not isinstance(item.get("text"), str):
+        raise ValueError("Expected text content")
+    return {"status": "ok", "text": item["text"]}
+
+if __name__ == "__main__":
+    success = tool_outcome({"content": [{"type": "text", "text": "pending_review"}]})
+    rejected = tool_outcome({"isError": True, "content": [{"type": "text", "text": "Tool rejected input"}]})
+    assert "text" not in rejected
+    print(success["status"], rejected["status"])
+
+=== output
+ok tool_error
+
+=== practice
+تُحوّل العينة بنية MCP اصطناعية إلى قرار تطبيق. افحص isError أولاً ثم قارِن نوع عناصر content بالعقد المتوقع. أبقِ خطأ الشبكة أو العملية مساراً مستقلاً في نقطة استدعاء العميل، ولا تعرض رسالة تشخيص داخلية للنموذج على أنها معلومة عمل موثوقة.
+
+=== mistake
+إذا ظهر خطأ الأداة للمستخدم بوصفه نتيجة عمل، افحص isError قبل قراءة content. خزّن حالة الخطأ على نحو منفصل عن نص المصدر.
+
+=== comparison
+تحويل كل الردود إلى نص يخلط بين فشل التشغيل والبيانات الصالحة. فحص علامة الخطأ ونوع المحتوى يفصل المسارين. معالجة النقل تبقى عند حدود الجلسة.
+
+=== exercise
+مرّر محتوى نصياً صالحاً وتحقق من status=ok.
+--- solution
+مرّر {"content":[{"type":"text","text":"available"}]} وتوقع status=ok وtext=available.
+
+=== exercise
+مرّر isError=true وتحقق من غياب النص من المخرجات.
+--- solution
+أضف isError=True للنتيجة وتأكد من أن القاموس النهائي يحوي status=tool_error فقط.
+
+=== exercise
+مرّر نتيجة من نوع صورة إلى محلل الأداة النصية وتوقع رفض العقد.
+--- solution
+مرّر عنصراً type=image وتوقع ValueError. ثم أعد طلباً صحيحاً ضمن الجلسة التجريبية لتُظهر استقلال صلاحية النتيجة عن الاتصال.
+
+=== quiz
+q: ماذا تفحص أولاً في نتيجة الأداة؟
+correct: علامة isError
+wrong: طول URI
+wrong: معرّف العملية المحلية
+why: العلامة تعلن إخفاق الأداة حتى لو وُجد نص. تفاصيل المورد والعملية لا تحسم طبيعة النتيجة.
+
+=== quiz
+q: ماذا تفعل عند فشل ناقل الاتصال؟
+correct: تعالج الفشل على مستوى الجلسة
+wrong: تفسره مباشرة بوصفه حالة فاتورة
+wrong: تستعمل النص الأخير بوصفه نتيجة جديدة
+why: الناقل منفصل عن نتيجة الأداة. تحويله إلى قيمة عمل أو إعادة قيمة قديمة يخفي الانقطاع.
+
+=== quiz
+q: ما المطلوب عند نتيجة محتواها صورة في هذه العينة؟
+correct: رفضها لعدم توافق عقد النص
+wrong: تحويل البكسلات إلى نص آلياً
+wrong: تجاهل النوع وقبولها
+why: المثال يطلب شكلاً نصياً محدداً. معالجة صورة تحتاج عقداً آخر ولا ينجزها حذف فحص النوع.
+
+=== interview
+كيف يختلف خطأ الأداة عن انقطاع النقل؟
+--- answer
+قد تبقى الجلسة مفتوحة بعد خطأ أداة، بينما انقطاع النقل يعني تعذر متابعة الاتصال الحالي.
+
+=== hint
+اختبر بنية النتيجة وحالة الخطأ دون إعادة محاولة ضمن المحلل.

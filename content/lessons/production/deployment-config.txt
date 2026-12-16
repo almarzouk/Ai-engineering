@@ -1,0 +1,93 @@
+=== meta
+id: deployment-config
+title: Deployment Settings & Fail-Fast Validation
+objective: تحقق مبكراً من إعدادات النشر وأبقِ مفاتيح الخدمات خارج سجلات الإقلاع.
+reference: https://12factor.net/config
+
+=== concept
+Deployment Configuration مجموعة القيم التي تتغير حسب البيئة، مثل مسار التخزين ومدة فحص الجاهزية. تمر القيم من متغيرات البيئة أو مدير أسرار إلى دالة تحقق صريحة عند الإقلاع. أخطاء الإعداد ينبغي تشخيصها بذكر الحقل المعيب دون عرض القيمة السرية أو مسار خاص في سجل عام.
+
+=== use
+تشغّل المؤسسة نسخة تطوير على ملف مؤقت ونسخة مختبر على تخزين دائم. تمرير مسار واضح يمنع خدمة من فتح قاعدة أخرى بالخطأ. يمكن للمختبر تعيين defaults آمنة، بينما تطلب بيئة النشر حقولاً إضافية وفق عقدها.
+
+=== code
+from dataclasses import dataclass, field
+from typing import Mapping
+
+@dataclass(frozen=True)
+class Deployment:
+    ready_timeout: int
+    provider_key: str = field(repr=False)
+
+def parse_settings(values: Mapping[str, str]) -> Deployment:
+    key = values.get("PROVIDER_KEY", "").strip()
+    if not key:
+        raise ValueError("PROVIDER_KEY is required")
+    try:
+        timeout = int(values.get("READY_TIMEOUT", "2"))
+    except ValueError:
+        raise ValueError("READY_TIMEOUT must be an integer") from None
+    if not 1 <= timeout <= 5:
+        raise ValueError("READY_TIMEOUT must be between 1 and 5")
+    return Deployment(timeout, key)
+
+if __name__ == "__main__":
+    config = parse_settings({"PROVIDER_KEY": "classroom-only"})
+    assert "classroom-only" not in repr(config)
+    print(f"ready_timeout={config.ready_timeout}")
+
+=== output
+ready_timeout=2
+
+=== practice
+في المثال يقبل محلل المهلة ثواني بين 1 و5. يحتفظ بمفتاح الخدمة دون طباعته؛ وحتى repr لكائن الإعدادات يستثنيه. افحص فشل القيمة الفارغة والفشل عند قيمة عددية خارج المجال قبل أن يفتح التطبيق مسارات إنتاج.
+
+=== mistake
+إذا بدأ التطبيق بالاتصال بمخزن خاطئ فتحقق من القيم الفعلية بعد إنشاء الإعدادات دون طباعة الأسرار. فشل مبكر باسم الحقل أسرع للتشخيص من خطأ طلب لاحق.
+
+=== comparison
+التكوين الثابت في المصدر يتطلب بناءً جديداً عند النشر. متغيرات البيئة تفصل البيانات المتغيرة. تحقق الأنواع وقيود النشر مع إخفاء الأسرار عند التسجيل يحمي التشغيل.
+
+=== exercise
+مرّر PROVIDER_KEY تجريبياً بلا قيمة مهلة وتوقع القيمة 2.
+--- solution
+استعمل parse_settings({"PROVIDER_KEY":"dummy"}) وتوقع ready_timeout == 2.
+
+=== exercise
+مرّر READY_TIMEOUT بقيمة abc ثم 0 وتحقق من رفض كل منهما.
+--- solution
+مرّر READY_TIMEOUT بقيمة abc وتوقع خطأ التحويل، ثم 0 وتوقع خطأ المجال.
+
+=== exercise
+اختبر أن repr لا يضم المفتاح، ثم اكتب اختباراً لغياب المفتاح من البيئة.
+--- solution
+أنشئ config بقيمة dummy وأكد أن "dummy" غائبة من repr، ثم مرّر {} وتحقق من PROVIDER_KEY is required.
+
+=== quiz
+q: متى تُحوّل قيمة READY_TIMEOUT إلى عدد؟
+correct: أثناء تحميل إعدادات التطبيق
+wrong: بعد أول تعطل في التخزين
+wrong: بعد كل استعلام فقط
+why: الفشل المبكر يمنع إطلاق نسخة تعمل بقيمة غير صالحة. التحويل ليس عملية خاصة بطلب استعلام.
+
+=== quiz
+q: هل repr=False يكفي لحجب المفتاح عن كل تسجيل؟
+correct: يحجبه عن repr فقط
+wrong: يشفّره دائماً
+wrong: يحذفه من متغير البيئة
+why: يبقى المفتاح في كائن الإعدادات. تحتاج مسارات السجل إلى قائمة حقول صريحة حتى عند وجود repr آمن.
+
+=== quiz
+q: ماذا يخرج عند READY_TIMEOUT=0؟
+correct: خطأ مجال الحقل
+wrong: استخدام 0 بصمت
+wrong: طباعة المفتاح لتشخيص المشكلة
+why: المجال المعلن 1 إلى 5، والدالة تعلن خطأ الحقل دون أسرار.
+
+=== interview
+لماذا يفضل فشل الإقلاع قبل استقبال طلبات بإعداد غير صالح؟
+--- answer
+كي يُكتشف خطأ النشر مبكراً ولا تصل الخدمة إلى مسار لا يستطيع التنفيذ بصورة متوقعة.
+
+=== hint
+افصل تحقق وجود الحقل عن تحقق شكله ومجاله.

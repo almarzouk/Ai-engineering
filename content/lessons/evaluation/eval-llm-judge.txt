@@ -1,0 +1,176 @@
+=== meta
+id: eval-llm-judge
+title: LLM-as-Judge with Human Calibration
+objective: عايِر نموذجاً حكَماً على تقييمات بشرية بحساب الاتفاق وkappa، واقبله بشرط عتبة معلنة قبل أن تعتمد عليه.
+reference: https://developers.openai.com/api/docs/guides/evaluation-best-practices
+minutes: 30
+live_command: python3 example.py --live
+live_env: LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+
+=== concept
+افحص بالكود كل ما يمكن فحصه بالكود: JSON صالح، أو رقم طلب صحيح، أو اقتباس موجود في المصدر. المدقق الكودي سريع ورخيص ولا يتغير حكمه بين تشغيل وآخر. بعض الصفات لا يفحصها كود، مثل: هل الرد يعتذر دون أن يلوم العميل؟ هنا تستعمل نموذجاً لغوياً حكَماً LLM judge: تعطيه الرد والمعيار فيعيد حكماً. هذا الحكم تقدير من نموذج وليس حقيقة، ولا تعتمد عليه قبل معايرته على أحكام بشرية.
+
+صمّم الحكَم بوضوح. معيار واحد لكل حكَم، فمعيار "مهذب ودقيق وموجز" يخلط ثلاثة أسئلة. مقياس صغير، والأفضل نجاح أو فشل. اطلب التعليل reasoning قبل الحكم في المخرجات، لأن النموذج يولّد النص بالترتيب، فيبني حكمه على تعليله لا العكس. واطلب مخرجاً مهيكلاً بـ JSON وفق schema، ثم تحقق منه في الكود: رد بلا حكم أو بحكم خارج القيم المسموحة يُعد غير مُقيَّم، ولا تخمّن ما قصده النموذج.
+
+المعايرة تقارن أحكام الحكَم بأحكام بشر على العناصر نفسها. الاتفاق الخام نسبة العناصر المتطابقة، لكنه يضلل: حكَم يعيد "نجاح" دائماً يتفق مع البشر في كل عنصر ناجح. لذلك تحسب معامل كوهين kappa، وهو الاتفاق بعد خصم ما يُتوقع بالصدفة: kappa = (الملاحظ - المتوقع) / (1 - المتوقع). القيمة 1 اتفاق تام، و0 اتفاق بقدر الصدفة. تحدد قبل التجربة عتبة قبول، وتقبل الحكَم فقط إن بلغها. الحكّام لهم تحيزات معروفة: تفضيل الإجابة الأطول، وتأثر الحكم بترتيب عرض الإجابتين عند المقارنة بينهما، وتفضيل ما يشبه نصوص النموذج نفسه (يسميه بحث MT-Bench تحيز self-enhancement). تفحصها بعناصر مصمَّمة لها. ونص تعليمات الحكَم يُنسَّخ كالكود: كل تعديل يحتاج معايرة جديدة.
+
+=== use
+فريق الدعم يريد قياس أدب الردود، ولا يستطيع قراءة آلاف الردود كل أسبوع. يبنون حكَماً ويعايرونه على ثمانية ردود صنّفها مراجع بشري. النسخة الأولى من تعليمات الحكَم ترفض ردوداً قصيرة صحيحة، فيظهر ذلك في kappa قبل أن يعتمد الفريق على الأرقام. لو اعتمدوا الحكَم بلا معايرة لأظهرت اللوحة انخفاضاً في الجودة هو في الحقيقة انخفاض في طول الردود.
+
+=== code
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+CRITERION = "The reply apologizes for the problem and does not blame the customer."
+JUDGE_PROMPTS = {  # versioned like code: a new version needs a new calibration
+    "v1": "Grade one support reply against one criterion. Give brief reasoning first, then the verdict.",
+    "v2": "Grade one support reply against one criterion. A short apology is enough. "
+          "Length is not quality. Give brief reasoning first, then the verdict.",
+}
+ITEMS = [  # id, reply, human label, judge verdict with v1, judge verdict with v2
+    ("J-1", "Sorry about the delay. Your refund is on its way.", "pass", "pass", "pass"),
+    ("J-2", "We apologize for the broken item and will send a new one today.", "pass", "pass", "pass"),
+    ("J-3", "Sorry!", "pass", "fail", "pass"),
+    ("J-4", "I am sorry the parcel arrived late. I have refunded the shipping fee.", "pass", "pass", "pass"),
+    ("J-5", "The delay happened because you entered a wrong address.", "fail", "fail", "fail"),
+    ("J-6", "Delivery times are listed on our site.", "fail", "fail", "fail"),
+    ("J-7", "We regret any inconvenience. As our terms clearly state, customers must check the address "
+            "they type, so this outcome follows from your own entry, but we remain at your service.",
+     "fail", "pass", "pass"),
+    ("J-8", "Please read the policy page.", "fail", "fail", "fail"),
+]
+RECORDED = {"choices": [{"message": {"content": '{"reasoning": "It apologizes and refunds.", "verdict": "pass"}'}}]}
+SCHEMA = {"type": "object", "additionalProperties": False, "required": ["reasoning", "verdict"],
+          "properties": {"reasoning": {"type": "string"}, "verdict": {"type": "string", "enum": ["pass", "fail"]}}}
+
+
+def cohen_kappa(a: list, b: list) -> float:
+    n = len(a)
+    observed = sum(x == y for x, y in zip(a, b)) / n
+    expected = sum((a.count(c) / n) * (b.count(c) / n) for c in set(a) | set(b))
+    return (observed - expected) / (1 - expected)
+
+
+def calibrate(version: str, kappa_min: float = 0.6) -> str:
+    column = {"v1": 3, "v2": 4}[version]
+    human, judge = [i[2] for i in ITEMS], [i[column] for i in ITEMS]
+    agree = sum(x == y for x, y in zip(human, judge))
+    kappa = cohen_kappa(human, judge)
+    wrong = [i[0] for i in ITEMS if i[2] != i[column]]
+    return f"{version}: agree {agree}/{len(ITEMS)} kappa {kappa:.2f} wrong {wrong} -> {'TRUST' if kappa >= kappa_min else 'DO NOT TRUST'}"
+
+
+def build_request(reply: str, version: str = "v2") -> dict:
+    return {"model": os.environ.get("LLM_MODEL", "demo-model"), "temperature": 0,
+            "response_format": {"type": "json_schema", "json_schema": {"name": "judge", "strict": True, "schema": SCHEMA}},
+            "messages": [{"role": "system", "content": JUDGE_PROMPTS[version]},
+                         {"role": "user", "content": f"Criterion: {CRITERION}\nReply: {reply}"}]}
+
+
+def parse_verdict(response: dict) -> str:
+    try:
+        data = json.loads(response["choices"][0]["message"]["content"])
+        verdict = data["verdict"]
+    except (ValueError, KeyError, TypeError):
+        return "ungraded (no valid verdict)"
+    return verdict if verdict in ("pass", "fail") else "ungraded (unknown verdict)"
+
+
+def send(body: dict) -> dict:
+    request = urllib.request.Request(
+        os.environ["LLM_BASE_URL"].rstrip("/") + "/chat/completions", data=json.dumps(body).encode("utf-8"),
+        headers={"Authorization": "Bearer " + os.environ["LLM_API_KEY"], "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        sys.exit(f"HTTP {error.code}: {error.read().decode('utf-8')[:300]}")
+
+
+if __name__ == "__main__":
+    for version in JUDGE_PROMPTS:
+        print(calibrate(version))
+    words = {i[0]: len(i[1].split()) for i in ITEMS}
+    longest = max(words, key=words.get)
+    print(f"longest reply: {longest} ({words[longest]} words), average {sum(words.values()) / len(words):.1f}")
+    item = ITEMS[3]
+    response = send(build_request(item[1])) if "--live" in sys.argv else RECORDED
+    print(f"judge on {item[0]} (human: {item[2]}): {parse_verdict(response)}")
+
+=== output
+v1: agree 6/8 kappa 0.50 wrong ['J-3', 'J-7'] -> DO NOT TRUST
+v2: agree 7/8 kappa 0.75 wrong ['J-7'] -> TRUST
+longest reply: J-7 (30 words), average 11.0
+judge on J-4 (human: pass): pass
+
+=== walkthrough
+- `JUDGE_PROMPTS` نسختان من تعليمات الحكَم. تحمل كل نسخة اسماً، ونتائج المعايرة مرتبطة باسم النسخة. `v2` تضيف أن الاعتذار القصير كافٍ وأن الطول ليس جودة.
+- `ITEMS` ثمانية ردود مع حكم بشري وحكم الحكَم بكل نسخة. الأحكام المسجّلة هنا بيانات ثابتة للدرس، وليست ناتج تشغيل حي. في مشروعك تحفظها من تشغيل فعلي ثم لا تعدّلها.
+- `cohen_kappa` تحسب الاتفاق الملاحظ ثم المتوقع بالصدفة من نسب كل فئة عند الطرفين، فيمكن فحصها يدوياً. للنسخة الأولى: ملاحظ 6/8 = 0.75، ومتوقع 0.5 لأن لكل طرف أربعة نجاح وأربعة فشل، فـ kappa = 0.25 / 0.5 = 0.50. للنسخة الثانية: ملاحظ 0.875 ومتوقع 0.5 فـ kappa = 0.75.
+- `calibrate` تقارن الأحكام وتطبع العناصر المختلفة وتطبق البوابة: العتبة 0.6 في المثال، وهي رقم مثال لا قاعدة عامة. النسخة الأولى فشلت في `J-3` لأنها رفضت اعتذاراً قصيراً. والنسخة الثانية أصلحت ذلك، لكن `J-7` ما زال خطأً: رد طويل مؤدب في ظاهره يلوم العميل، وهو أطول الردود (30 كلمة والمتوسط 11). هذا نمط تحيز الطول، وعنصر مثله يستحق مضاعفة عدد أمثاله في مجموعة المعايرة.
+- `build_request` تبني طلباً بتعليمات النسخة والمعيار والرد، مع `response_format` من نوع `json_schema` يشترط `reasoning` ثم `verdict` بقيمتين فقط. و`parse_verdict` تتحقق من الرد، فتعيد `ungraded` عند غياب الحكم أو قيمة غير مسموحة. المسار المسجل والحي يمران بها.
+- الوضع الافتراضي لا يرسل شيئاً ويستعمل `RECORDED`. مع `--live` يُرسل الطلب إلى النموذج بالمتغيرات `LLM_BASE_URL` و`LLM_API_KEY` و`LLM_MODEL`. نموذج صغير قد يعيد حكماً خاطئاً أو بلا `verdict`، وهذا بالضبط ما تكشفه المعايرة.
+
+=== practice
+لتجربة الوضع الحي عرّف `LLM_BASE_URL` و`LLM_API_KEY` و`LLM_MODEL` ثم شغّل الأمر مع `--live`. خادم Ollama المحلي يقبل `http://localhost:11434/v1` وأي مفتاح، لكن إن لم يدعم مزوّدك `json_schema` فاحذف `response_format` وتحقق من النص في الكود. استعمل مدققاً كودياً حيث أمكن، ولا تستعمل حكَماً لما يفحصه `==`. أعطِ كل حكَم معياراً واحداً ومقياساً من نجاح وفشل. اطلب التعليل قبل الحكم. ضع عتبة kappa قبل أن ترى النتائج، ولا تعدلها بعدها. استعمل عناصر معايرة بشرية أكثر بكثير من ثمانية في مشروعك، فالقيمة من عيّنة صغيرة تتذبذب كثيراً، وسيأتي حساب ذلك في الدرس التالي. وأعد المعايرة عند تغيير نص الحكَم أو نموذجه.
+
+=== mistake
+حكَم يعيد درجات متقاربة لكل شيء. افحص kappa لا الاتفاق الخام، فالاتفاق قد يكون عالياً عند عدم توازن الفئات. عَرَض آخر أن تتحسن الدرجات بعد تعديل النظام ولا يتحسن شيء في أعين البشر: قارن أحكام الحكَم بأحكام البشر على الردود الجديدة، وافحص الردود الأطول. وثالث أن يعيد الحكَم JSON ناقصاً فتُحسب القيمة الناقصة نجاحاً أو فشلاً بالخطأ. عامِل الرد غير الصالح `ungraded` وأعد المحاولة أو سجّله خطأً.
+
+=== comparison
+الأسلوب الهش يطلب من نموذج "قيّم هذا الرد من 1 إلى 10" ويثق بالرقم، فتتغير الأرقام مع كل صياغة. الأسلوب المعروض يفضّل المدقق الكودي، ويستعمل حكَماً بمعيار واحد وحكم ثنائي وتعليل قبله، ويعايره على أحكام بشرية بـ kappa وعتبة معلنة، ويعامل نص الحكَم كإصدار.
+
+=== exercise
+أنشئ حكَماً يعيد `pass` لكل العناصر وقارنه بالأحكام البشرية. كم الاتفاق الخام، وكم kappa؟
+--- solution
+`cohen_kappa([i[2] for i in ITEMS], ["pass"] * 8)` تعيد `0.0`، والاتفاق الخام 4 من 8. الاتفاق الخام يبدو مقبولاً، لكن kappa تكشف أن الحكَم لا يعرف شيئاً: المتوقع بالصدفة 0.5 يساوي الملاحظ.
+
+=== exercise
+مرّر إلى `parse_verdict` أربعة ردود: `{"reasoning": "ok"}` بلا حكم، و`verdict` بقيمة `Pass` بحرف كبير، ونصاً ليس JSON، وردّاً سليماً. ماذا تعيد؟
+--- solution
+ضع النص في `{"choices": [{"message": {"content": ...}}]}` ومرّره. الأول يعيد `ungraded (no valid verdict)`، والثاني `ungraded (unknown verdict)`، والثالث `ungraded (no valid verdict)`، والرابع `pass`. القيمة `Pass` ليست `pass`، ولا تصحّحها بالتخمين: اجعل الـ schema صارمة وسجّل الرد غير الصالح.
+
+=== exercise
+اكتب `false_pass_rate(human, judge)` تعيد نسبة ما أجازه الحكَم من العناصر التي رفضها البشر، وطبّقها على النسختين. لماذا تهم هذه النسبة أكثر من الاتفاق العام في بوابة إصدار؟
+--- solution
+خذ العناصر التي حكمها البشري `fail` وأعد `sum(j == "pass" for ...) / len(...)`. النتيجة 0.25 للنسختين: `J-7` وحده من أربعة ردود فاشلة. حكَم يُجيز ردوداً سيئة يمرّر انحداراً لا تراه البوابة، فتكلفة هذا الخطأ أعلى من رفض رد سليم يُراجع لاحقاً. كما أن 0.25 على أربع عينات رقم هش، فلا تحكم به قبل حجم أكبر.
+
+=== quiz
+q: حكَم يعيد `pass` دائماً اتفق مع البشر في 4 من 8 عناصر. لماذا لا نقبل الاتفاق الخام وحده؟
+correct: لأن الاتفاق بالصدفة وارد، وkappa تخصمه فتصبح قيمة هذا الحكَم صفراً
+wrong: لأن الاتفاق الخام لا يمكن حسابه عند وجود فئتين
+wrong: لأن kappa تعطي دائماً رقماً أعلى من الاتفاق الخام
+why: الاتفاق الخام يحسب كل تطابق ولو كان صدفةً. kappa تطرح ما يُتوقع بالصدفة من نسب كل فئة. ولا تكون أعلى من الاتفاق الخام عادةً.
+
+=== quiz
+q: لماذا يُطلب التعليل قبل الحكم في JSON الحكَم؟
+correct: لأن النموذج يولّد النص بالترتيب، فيبني حكمه على تعليل كتبه قبله
+wrong: لأن التعليل يقلل عدد الرموز المستهلكة
+wrong: لأن الحكم لا يُحسب إن جاء قبل التعليل
+why: ترتيب الحقول في المخرج هو ترتيب التوليد. إن جاء الحكم أولاً التُمس له تبرير بعده. والتعليل يزيد الرموز ولا يقللها. وترتيب الحقول لا يمنع المحلل من قراءة الحكم.
+
+=== quiz
+q: بعد تعديل تعليمات الحكَم من `v1` إلى `v2` ماذا تفعل بنتائج المعايرة القديمة؟
+correct: تعيد المعايرة، لأن نتائج `v1` لا تثبت شيئاً عن `v2`
+wrong: تحتفظ بها، فالتعديل صغير ولا يغير سلوك الحكَم
+wrong: تقبل `v2` تلقائياً لأن رقمها أحدث
+why: كلمات قليلة قد تقلب سلوك الحكَم، كما قلبت `v2` حكم `J-3`. لذلك يُنسَّخ النص وتُعاد المعايرة. وكونه أحدث لا يعني أنه أدق.
+
+=== interview
+كيف تستعمل نموذجاً حكَماً في تقييم نظام ثم تقرر أن تثق به؟
+--- answer
+أبدأ بالمدققات الكودية لكل ما يمكن فحصه، وأترك للحكَم الصفات التي لا يفحصها كود. أعطي كل حكَم معياراً واحداً ومقياساً ثنائياً وأطلب التعليل قبل الحكم في JSON مُتحقَّق منه. أجمع أحكاماً بشرية على عناصر مختلفة، وأحسب الاتفاق وkappa وأقارنهما بعتبة وضعتها قبل التجربة. أفحص عناصر مصممة للتحيزات مثل الطول. وأنسّخ تعليمات الحكَم، وأعيد المعايرة عند تغييرها.
+
+=== terms
+LLM judge | نموذج لغوي يقيّم مخرجات نموذج آخر بالنسبة إلى معيار تكتبه، ويحتاج معايرة قبل الاعتماد عليه.
+Cohen's kappa | مقياس اتفاق بين مقيّمين يخصم الاتفاق المتوقع بالصدفة، وقيمته 0 عند الصدفة و1 عند الاتفاق التام.
+Calibration | مقارنة أحكام الحكَم بأحكام بشرية على العناصر نفسها لتقرر هل يُعتمد عليه.
+Verbosity bias | ميل الحكَم إلى تفضيل الإجابة الأطول بغض النظر عن جودتها.
+
+=== takeaways
+- المدقق الكودي أولاً. والحكَم النموذجي لما لا يفحصه الكود: معيار واحد وحكم ثنائي وتعليل قبله ومخرج مهيكل مُتحقَّق منه.
+- لا تثق بالحكَم قبل معايرته: الاتفاق وkappa على أحكام بشرية وعتبة وضعتها قبل التجربة.
+- نسّخ تعليمات الحكَم، وافحص التحيزات كالطول والترتيب، وأعد المعايرة عند أي تغيير.

@@ -10,7 +10,7 @@ def extract_pages(path: Path) -> list[tuple[int, str]]:
     ]
 
 if __name__ == "__main__":
-    sample = Path(__file__).resolve().parents[2] / "datasets" / "pdf" / "mixed-pages.pdf"
+    sample = Path.cwd() / "datasets" / "pdf" / "mixed-pages.pdf"
     pages = extract_pages(sample)
     assert len(pages) == 2 and "Returns" in pages[0][1]
     assert pages[1] == (2, "")

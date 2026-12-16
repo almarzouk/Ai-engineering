@@ -2,7 +2,7 @@ from pathlib import Path
 import pymupdf
 
 if __name__ == "__main__":
-    sample = Path(__file__).resolve().parents[2] / "datasets" / "invoice-processing" / "invoice-scan.pdf"
+    sample = Path.cwd() / "datasets" / "invoice-processing" / "invoice-scan.pdf"
     with pymupdf.open(sample) as document:
         page = document[0]
         assert not page.get_text().strip()

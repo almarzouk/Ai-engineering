@@ -1,0 +1,85 @@
+=== meta
+id: rag-citation-contract
+title: Verifiable Citation Identifiers & Exact Quotes
+objective: اربط اقتباس الإجابة بمقتطف معروض وحدد مصدره من بيانات موثوقة.
+reference: https://docs.python.org/3/library/stdtypes.html#text-sequence-type-str
+
+=== concept
+Citation معرّف يعود إلى دليل عرضه التطبيق ضمن سياق الاسترجاع لذلك الطلب. يمكن للرد تضمين اقتباس، ثم يستطيع التطبيق فحص مطابقته لمقطع متاح. يثبت الفحص وجود النص في المصدر؛ وتظل ملاءمة الاقتباس للسؤال وصحة أي استنتاج إضافي موضوعاً للتقييم.
+
+=== use
+إذا أجاب المساعد عن سياسة الإرجاع مستشهداً بصفحة سياسة صحيحة، يظهر للمستخدم رقم الصفحة الذي استخرجه النظام عند الفهرسة. يرفض التطبيق معرّفاً غير موجود أو اقتباساً تغيرت فيه الكلمات حتى لو كان النص مقنعاً.
+
+=== code
+def cite(quote: str, identifier: str, evidence: dict) -> dict:
+    item = evidence.get(identifier)
+    if item is None or not quote.strip() or quote not in item["text"]:
+        raise ValueError("Citation is not grounded in supplied evidence")
+    return {"quote": quote, "file": item["file"], "page": item["page"], "chunk_id": identifier}
+
+if __name__ == "__main__":
+    evidence = {"P-2": {"file": "policy.pdf", "page": 2, "text": "Returns require a receipt."}}
+    result = cite("require a receipt", "P-2", evidence)
+    for quote, identifier in [("before 45 days", "P-2"), ("require a receipt", "P-7")]:
+        try:
+            cite(quote, identifier, evidence)
+        except ValueError:
+            continue
+        raise AssertionError("Invalid citation accepted")
+    print(f"{result['file']}:{result['page']}")
+
+=== output
+policy.pdf:2
+
+=== practice
+خزّن معرفات المقتطفات التي أُرسلت ضمن قاموس. اطلب معرفاً واقتباساً، ثم طابق النص حرفياً من هذا السياق وأعد رقم الصفحة من البيانات المسترجعة. اختبار الإسناد منفصل عن اختبار الاسترجاع الذي يقيس وصول الدليل أصلاً.
+
+=== mistake
+إذا أعاد الرد اقتباساً غير قابل للإسناد فافحص قائمة السياق الفعلية. قد يكون المعرف خارج المقتطفات أو تكون الكلمات تغيّرت عند إعادة صياغة الجملة.
+
+=== comparison
+قبول أسماء صفحات أوجدها النموذج يجعل الإسناد غير قابل للتحقق. تحديد المقتطف ثم فحص الاقتباس يسمح باستشهاد ثابت. يظل التقييم منفصلاً لاختبار ملاءمة الدليل للسؤال.
+
+=== exercise
+اعرض اقتباساً مطابقاً من P-2 وتوقع page تساوي 2.
+--- solution
+استعمل cite("require a receipt","P-2",evidence) وقارن page بالعدد 2.
+
+=== exercise
+استعمل نصاً صالحاً مع معرف P-7 وتوقع رفض الإسناد.
+--- solution
+استعمل cite("require a receipt","P-7",evidence) واعترض ValueError لأن P-7 لا يوجد في السياق.
+
+=== exercise
+أضف محاولة تزعم أن الصفحة 9. أظهر أن صفحة التطبيق تثبت من بيانات المصدر وتبقى 2.
+--- solution
+اجعل رد النموذج التجريبي يحوي page=9، ومرّر quote وidentifier فقط إلى cite. أكّد أن الصفحة الناتجة 2.
+
+=== quiz
+q: ماذا يثبت اختبار التطابق الحرفي؟
+correct: وجود الاقتباس في نص المقتطف المحدد
+wrong: صحة كل ادعاء إضافي في الجواب
+wrong: أن كل سياق البحث اكتمل
+why: يطابق العقد اقتباساً بعينه. صحة الاستنتاج وتغطية الاسترجاع تحتاج معيارين منفصلين.
+
+=== quiz
+q: هل يقبل المثال اقتباساً مكوناً من مسافات؟
+correct: يرفضه
+wrong: يقبله إن وجدت مسافة
+wrong: يحوّله إلى معرف للمصدر
+why: يتحقق المثال من quote.strip قبل المطابقة. النص الفارغ بعد التجريد لا يكون استشهاداً.
+
+=== quiz
+q: من يقرر page في النتيجة؟
+correct: البيانات المسترجعة المرافقة للمقتطف
+wrong: رقم يرسله النموذج بحرية
+wrong: ترتيب ظهور الإجابة في المحادثة
+why: صفحة الأصل تُقرأ من السياق الموثوق، لا من ادعاء الرد ولا موقعه في المحادثة.
+
+=== interview
+من أين يحصل التطبيق على رقم صفحة الاستشهاد؟
+--- answer
+من سجل الاسترجاع الموثوق للمقتطف الذي عرضه على النموذج.
+
+=== hint
+اختبر حدّ كل مدخل على حدة دون تغيير قاموس السياق لمطابقة ما اقترحه النموذج.

@@ -1,0 +1,170 @@
+=== meta
+id: eval-synthetic-cases
+title: Building Eval Sets: Synthetic Cases & Coverage
+objective: ابنِ مجموعة تقييم من حالات حقيقية وأخرى مولّدة بقوالب، وافحص مصفوفة التغطية، وافصل مجموعة التحقق بحسب العائلة.
+reference: https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents
+minutes: 30
+
+=== concept
+ابدأ مجموعة التقييم من الأخطاء الحقيقية: سجلات المحادثات، وشكاوى المستخدمين، والحالات التي كشفها فحص يدوي. عشرون إلى خمسين حالة حقيقية تكفي للبداية، وكل حالة تمثل خطأً وقع فعلاً. ثم تكتشف أن بعض أنواع الأسئلة لم تظهر في السجلات بعد، فتولّد حالات تملأ هذه الفجوات. التوليد بقوالب وخانات slots يعطي نتيجة حتمية يمكن مراجعتها، والتوليد بنموذج لغوي يوسّع التنوع لكن يلزمه فحص بشري أدق.
+
+كل حالة تحمل وسوماً، وهي الشرائح slices التي ستقيس عليها لاحقاً: النية intent، واللغة، وهل للسؤال جواب في المصادر. وتحمل أصلها provenance: هل هي من سجل حقيقي أم مولّدة، لأن نتائج الحقيقية والمولّدة لا تُقرأ بالثقة نفسها. وتحمل مجموعتها group: عائلة الحالات المتشابهة. أزل المكررات بعد تطبيع النص، أي توحيد حالة الأحرف والمسافات وعلامات الترقيم، واحتفظ بالحقيقية عند التطابق.
+
+مصفوفة التغطية تعدّ الحالات في كل خلية من الأبعاد. الخلية الفارغة فجوة قياس: لن تعرف كيف يتصرف النظام هناك. وفي مثالنا تظهر فجوات في الأسئلة التي لا جواب لها، وهي من أهم ما يُختبر، وقد وصى مقال Anthropic عن تقييم الوكلاء بموازنة حالات يجب أن يحدث فيها السلوك وأخرى يجب ألا يحدث. أما الفصل بين مجموعة التطوير ومجموعة التحقق heldout فيكون بحسب العائلة لا بحسب الحالة، فلا تقع حالتان متشابهتان على جانبين مختلفين، وتحتفظ كل لغة بعائلة في التحقق. وتُعدَّل الإعدادات على التطوير فقط، ولا يُنظر إلى التحقق عند الضبط. ويراجع إنسان عيّنة من الحالات المولّدة قبل اعتمادها.
+
+=== use
+فريق الدعم يملك ثلاث حالات حقيقية فشل فيها المساعد، ويحتاج مجموعة أكبر تغطي الاسترداد والشحن والفواتير بالعربية والإنجليزية. يولّد الحالات من قوالب ويرى في المصفوفة أن أي سؤال بلا جواب في الفواتير غير مختبَر. لو اكتفى بتوليد المزيد من الأسئلة السهلة لارتفعت الدرجات وبقيت الأخطاء الخطرة غير مقيسة. ولو وُضعت أسئلة متشابهة في التطوير والتحقق لبدت نتيجة التحقق أفضل من الحقيقة.
+
+=== code
+import random
+import re
+
+INTENTS, COLUMNS = ["refund", "shipping", "invoice"], [("en", True), ("en", False), ("ar", True), ("ar", False)]
+REAL = [  # failures found in support logs: (log id, text, intent, language, answerable)
+    ("log-0412", "Where is my refund for order A-7?", "refund", "en", True),
+    ("log-0431", "متى يصل طلبي رقم B-2؟", "shipping", "ar", True),
+    ("log-0475", "Can you refund me in bitcoin?", "refund", "en", False),
+]
+TEMPLATES = {  # (intent, language, answerable) -> template; the gaps are on purpose
+    ("refund", "en", True): "How do I get a refund for order {order}?",
+    ("refund", "ar", True): "كيف أسترد مبلغ الطلب {order}؟",
+    ("shipping", "en", True): "When will order {order} arrive?",
+    ("shipping", "en", False): "Which courier will deliver order {order} next year?",
+    ("invoice", "en", True): "Send me the invoice for order {order}.",
+    ("invoice", "ar", True): "أرسل لي فاتورة الطلب {order}.",
+}
+ORDERS = ["A-7", "B-2", "a-7", "C-9"]
+
+
+def normalize(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s-]", "", text.lower()).split())
+
+
+def build_cases() -> list:
+    cases = [{"text": t, "intent": i, "lang": lang, "answerable": a, "origin": "real", "group": f"{i}-{lang}-{a}"}
+             for _log_id, t, i, lang, a in REAL]
+    for (intent, lang, answerable), template in TEMPLATES.items():
+        for order in ORDERS:
+            cases.append({"text": template.format(order=order), "intent": intent, "lang": lang,
+                          "answerable": answerable, "origin": "synthetic", "group": f"{intent}-{lang}-{answerable}"})
+    seen, unique = set(), []
+    for case in cases:  # real cases come first, so a real case wins over a synthetic twin
+        key = normalize(case["text"])
+        if key not in seen:
+            seen.add(key)
+            unique.append(case)
+    groups = sorted({c["group"] for c in unique})
+    # a group = the real and synthetic twins of one cell, and it moves as one; each language keeps one group held out
+    heldout = {max(g for g in groups if g.split("-")[1] == lang) for lang in ("en", "ar")}
+    for number, case in enumerate(unique, 1):
+        case["id"] = f"C-{number:02d}"
+        case["split"] = "heldout" if case["group"] in heldout else "dev"
+    return unique
+
+
+def coverage(cases: list) -> tuple:
+    rows, empty = [], []
+    for intent in INTENTS:
+        cells = []
+        for lang, answerable in COLUMNS:
+            hit = [c for c in cases if (c["intent"], c["lang"], c["answerable"]) == (intent, lang, answerable)]
+            real = sum(c["origin"] == "real" for c in hit)
+            cells.append(f"{real}r+{len(hit) - real}s" if hit else "-")
+            if not hit:
+                empty.append(f"{intent}/{lang}/{'answerable' if answerable else 'unanswerable'}")
+        rows.append(f"{intent:9}" + " ".join(f"{cell:>7}" for cell in cells))
+    return rows, empty
+
+
+if __name__ == "__main__":
+    cases = build_cases()
+    print(f"cases: {len(cases)} after removing {len(REAL) + len(TEMPLATES) * len(ORDERS) - len(cases)} duplicates")
+    rows, empty = coverage(cases)
+    print("coverage       en/yes  en/no  ar/yes  ar/no")
+    print("\n".join(rows))
+    print("empty cells:", ", ".join(empty))
+    print("split:", {s: sum(c["split"] == s for c in cases) for s in ("dev", "heldout")},
+          "| held-out languages:", sorted({c["lang"] for c in cases if c["split"] == "heldout"}))
+    rng = random.Random(11)
+    synthetic = [c for c in cases if c["origin"] == "synthetic"]
+    review = sorted(synthetic, key=lambda c: rng.random())[:3]
+    print("human review sample:", sorted(c["id"] for c in review))
+
+=== output
+cases: 21 after removing 6 duplicates
+coverage       en/yes  en/no  ar/yes  ar/no
+refund     1r+3s   1r+0s   0r+3s       -
+shipping   0r+3s   0r+3s   1r+0s       -
+invoice    0r+3s       -   0r+3s       -
+empty cells: refund/ar/unanswerable, shipping/ar/unanswerable, invoice/en/unanswerable, invoice/ar/unanswerable
+split: {'dev': 17, 'heldout': 4} | held-out languages: ['ar', 'en']
+human review sample: ['C-14', 'C-16', 'C-19']
+
+=== walkthrough
+- `REAL` ثلاث حالات من سجلات الدعم بمعرّفات السجل. `TEMPLATES` ستة قوالب لخلايا (النية، اللغة، هل لها جواب). الفجوات في القوالب مقصودة: لا يوجد قالب للأسئلة غير المجابة في الفواتير.
+- `normalize` توحّد النص: أحرف صغيرة، وحذف علامات الترقيم، ومسافة واحدة. `A-7` و`a-7` يصبحان نصاً واحداً.
+- `build_cases` تبني الحالات الحقيقية أولاً ثم تملأ كل قالب بكل رقم طلب في `ORDERS`. عند حذف المكررات تبقى الحقيقية لأنها وردت أولاً. من 27 مرشحة حُذفت 6 مكررات، واحد لكل قالب، وبقيت 21 حالة.
+- كل حالة تأخذ `origin` و`group`. المجموعة هي الخلية نفسها، فالحقيقية والمولّدة المتشابهة في خلية واحدة تنتقلان معاً. تحتفظ كل لغة بعائلة واحدة في `heldout`، فيظهر في السطر `split` أن 17 حالة للتطوير و4 للتحقق وأن اللغتين موجودتان في التحقق.
+- `coverage` تعدّ الحالات في كل خلية من النية واللغة وهل لها جواب، وتكتب `1r+3s` أي حالة حقيقية وثلاث مولّدة. الخلايا الفارغة تُعاد قائمة: أربع خلايا، كلها للأسئلة بلا جواب. ظهور هذه الخلايا بعد دمج الحقيقية بالمولّدة هو الغرض من المصفوفة.
+- عيّنة المراجعة تُختار بـ `random.Random(11)` وترتيب بمفتاح `rng.random()`، فتتكرر بين التشغيلات. تراجع بشرياً ثلاث حالات مولّدة قبل اعتماد المجموعة.
+
+=== practice
+اجمع الحالات الحقيقية من السجلات أولاً، وانزع منها البيانات الشخصية. ولّد بعدها حالات تملأ خلايا فارغة في المصفوفة، لا حالات تكرر ما عندك. ضع وسوماً تكفي لقطع النتائج: النية واللغة والصعوبة وهل لها جواب وأصل الحالة. أزل المكررات بعد التطبيع. افصل التطوير عن التحقق بالعائلة، واجعل التحقق يمثل الشرائح كلها. لا تعدّل الإعدادات ولا التعليمات بحسب نتائج التحقق، واحتفظ بمجموعة ثالثة جديدة إن احتجت. اطلب مراجعة بشرية لعيّنة من المولّدة، وسجّل نسبة ما رُفض. وأعد النظر في المصفوفة كلما ظهرت أخطاء جديدة في الإنتاج.
+
+=== mistake
+درجات عالية في التقييم وأخطاء كثيرة في الإنتاج: افحص مصفوفة التغطية، فقد تكون المجموعة كلها أسئلة سهلة مولّدة. نتائج التحقق تتحسن بسرعة غريبة: ابحث عن حالات متشابهة وقعت في التطوير والتحقق، أو عن ضبط تم بعد النظر إلى التحقق. والعَرَض الثالث أن تتضخم المجموعة بتكرارات تبدو حالات كثيرة. طبّع النص وعدّ الحالات الفريدة. ولا تقرأ الحقيقية والمولّدة بثقة واحدة، فافصل نتائجهما بحسب `origin`.
+
+=== comparison
+الأسلوب الهش يطلب من نموذج "ولّد 500 سؤالاً" ويقسم الملف عشوائياً. الأسلوب المعروض يبدأ من الأخطاء الحقيقية، ويولّد حيث تُظهر المصفوفة فجوة، ويطبّع ويحذف المكرر، ويقسم بالعائلة، ويراجع بشرياً عيّنة، ويوسم الأصل لتقرأ كل مجموعة بحجمها وثقتها.
+
+=== exercise
+أضف قالباً عربياً للشحن بلا جواب: `("shipping", "ar", False): "أي شركة شحن ستوصل الطلب {order} العام القادم؟"` ثم شغّل. كم حالة تصبح، وما الخلايا الفارغة؟
+--- solution
+أضف القالب إلى `TEMPLATES` قبل البناء. عدد الحالات يصبح 24: ثلاث حالات جديدة بعد حذف تكرار `a-7`. الخلايا الفارغة ثلاث بدل أربع: `refund/ar/unanswerable` و`invoice/en/unanswerable` و`invoice/ar/unanswerable`. خلية الشحن العربي بلا جواب امتلأت.
+
+=== exercise
+اكتب دالة تأخذ عيّنة مراجعة موزعة: حالة مولّدة واحدة لكل نية، بالبذرة 11 نفسها. أي معرّفات تعيد على المجموعة الأصلية؟
+--- solution
+لكل نية: `sorted(pool, key=lambda c: rng.random())[0]` على الحالات المولّدة بتلك النية، مع `rng = random.Random(11)` واحد يمر على النيات بالترتيب. المعرّفات: `C-04` و`C-14` و`C-19`. العيّنة الموزعة تضمن أن كل نية تُراجع، بينما العيّنة العشوائية البسيطة قد تفوّت نية قليلة الحالات.
+
+=== exercise
+اكتب `disjoint(cases)` ترفع `ValueError` إذا ظهرت مجموعة واحدة في التطوير والتحقق معاً. ثم انقل حالة واحدة يدوياً إلى الجانب الآخر وتأكد من الرفض.
+--- solution
+احسب مجموعتي `group` لحالات `dev` ولحالات `heldout` وارفع الخطأ عند تقاطعهما: `if dev & held: raise ValueError(...)`. على البناء الأصلي تمر الدالة بسلام. بعد تغيير `split` للحالة `C-01` من `dev` إلى `heldout` ترفع `ValueError: shared groups: refund-en-True`. هذا الفحص يصون الفصل من أي تعديل لاحق على الكود.
+
+=== quiz
+q: لماذا نقسم التطوير والتحقق بحسب العائلة لا بحسب الحالة؟
+correct: لأن الحالات المتشابهة على جانبين مختلفين تجعل التحقق يعيد ما رآه الضبط، فيبدو الأداء أفضل من الحقيقة
+wrong: لأن القسمة بالحالة تُنتج أحجاماً غير متساوية دائماً
+wrong: لأن العائلات أسرع في الحساب
+why: القسمة العشوائية بالحالة قد تضع صياغتين لسؤال واحد على الجانبين، فيتسرب ما ضُبط عليه الإعداد إلى التحقق. الأحجام يمكن ضبطها في الطريقتين، والسرعة ليست السبب.
+
+=== quiz
+q: ماذا تعني خلية فارغة في مصفوفة التغطية؟
+correct: لا توجد حالات تقيس ذلك الجزء، فنتائجك لا تقول شيئاً عنه
+wrong: النظام ينجح دائماً في ذلك الجزء
+wrong: الجزء غير مهم فيمكن تجاهله
+why: غياب الحالات يعني غياب القياس لا غياب الأخطاء. وقد يكون الجزء من أخطر الحالات، مثل أسئلة بلا جواب في المصادر.
+
+=== quiz
+q: لماذا يوسم كل مولّد بأصله `origin`؟
+correct: لأن نتائج الحالات الحقيقية والمولّدة لا تُقرأ بالثقة نفسها، فتُقاس كل مجموعة على حدة
+wrong: لأن الحالات المولّدة لا تدخل في المصفوفة
+wrong: لأن الأصل يحدد الإجابة الصحيحة
+why: الحقيقية تمثل ما وقع فعلاً، والمولّدة تمثل ما توقعناه. الجمع بلا فصل يخفي أيهما يتحسن. والأصل لا يحدد الإجابة، وكلاهما يدخل المصفوفة.
+
+=== interview
+كيف تبني مجموعة تقييم لميزة جديدة لا سجلات لها بعد؟
+--- answer
+أبدأ بما لدي: حالات يدوية وأخطاء كشفتها التجارب، فهي نواة حقيقية. أحدد الأبعاد التي يهمني قياسها وأبني مصفوفة تغطية، ثم أولّد بالقوالب حالات تملأ الخلايا الفارغة، وأوسمها بالأصل والمجموعة. أطبّع وأحذف المكرر، وأراجع عيّنة بشرياً. أقسم التطوير والتحقق بالعائلة وأضبط على التطوير فقط. وبعد الإطلاق أضيف الأخطاء الحقيقية وأعيد النظر في المصفوفة.
+
+=== terms
+Slice | مجموعة فرعية من الحالات تُقاس نتيجتها وحدها، مثل الأسئلة العربية أو الأسئلة بلا جواب.
+Provenance | أصل الحالة: هل جاءت من سجل حقيقي أم وُلّدت بقالب أو نموذج.
+Coverage matrix | جدول يعدّ الحالات في كل تركيب من الأبعاد ويكشف الخلايا الفارغة.
+Held-out set | حالات محجوزة للتحقق النهائي لا يُضبط عليها أي إعداد.
+
+=== takeaways
+- ابدأ بالأخطاء الحقيقية، ولّد لملء فجوات المصفوفة، وأزل المكرر بعد التطبيع، ووسم الأصل والشرائح.
+- الخلية الفارغة فجوة قياس لا نجاح. وزّن الحالات التي يجب أن يحدث فيها السلوك والتي يجب ألا يحدث.
+- اقسم بالعائلة، واضبط على التطوير فقط، وراجع عيّنة من المولّد بشرياً.

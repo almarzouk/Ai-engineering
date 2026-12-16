@@ -1,0 +1,170 @@
+=== meta
+id: agent-live-tool-loop
+title: A Live Tool-Calling Loop
+objective: ابنِ حلقة تستدعي الأدوات عبر Chat Completions، وتحوّل كل خطأ من النموذج إلى نتيجة أداة بدل انهيار.
+reference: https://platform.openai.com/docs/api-reference/chat/create
+minutes: 35
+live_command: python3 example.py --live
+live_env: LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+
+=== concept
+النموذج لا ينفذ أدوات. هو يكتب طلباً منظماً بصيغة JSON، وكودك هو الذي ينفذه ثم يعيد النتيجة. في واجهة Chat Completions يمر ذلك على الخط كما يلي. تُرسل مع الطلب قائمة `tools`، وكل عنصر فيها `{"type": "function", "function": {"name", "description", "parameters"}}` و`parameters` مخطط JSON Schema. إن قرر النموذج استعمال أداة جاء الرد برسالة `assistant` فيها `tool_calls`، ولكل استدعاء `id` و`function.name` و`function.arguments`، وهذه الأخيرة نص JSON لا كائن، وسبب التوقف `finish_reason` فيه `tool_calls`.
+
+بعد ذلك تضيف رسالة `assistant` كما جاءت إلى قائمة الرسائل، ثم تضيف رسالة واحدة بدور `tool` لكل استدعاء، فيها `tool_call_id` المطابق للمعرّف و`content` نصي بالنتيجة. ثم تعيد إرسال القائمة كاملة. تتكرر الدورة حتى يعيد النموذج رداً سببه `stop`. هذه الحلقة هي ما يجعل البرنامج وكيلاً agent.
+
+التوثيق نفسه يحذر من أن النموذج لا يعيد دائماً JSON صالحاً، فحلل `arguments` وتحقق منها قبل أي تنفيذ. أداة غير موجودة أو معاملات خاطئة لا ترفع استثناءً يوقف الحلقة. تعيدها نتيجة `tool` فيها رسالة خطأ قصيرة، فيرى النموذج الخطأ ويصحح طلبه. وتحدد ميزانية خطوات، فحلقة بلا حد قد لا تنتهي.
+
+=== use
+مساعد دعم يجيب عن "أين طلبي A-17؟". يحتاج استدعاء `order_status` ثم صياغة جواب. إن انهار الكود عند أول `arguments` مشوهة يرى العميل خطأ داخلياً. وإن استمر النموذج في طلب الأداة نفسها بلا حد فالتكلفة بلا سقف. الحلقة المعروضة تحوّل الخطأ إلى نتيجة وتتوقف عند الميزانية.
+
+=== code
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+
+STATUS = {"A-17": "shipped"}
+TOOLS = [{"type": "function", "function": {
+    "name": "order_status", "description": "Return the status of one order.",
+    "parameters": {"type": "object", "properties": {"order_id": {"type": "string"}},
+                   "required": ["order_id"], "additionalProperties": False}}}]
+# Recorded replies in the Chat Completions shape: turn 1 asks for two tools, turn 2 answers.
+RECORDED = [
+    {"choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant", "content": None, "tool_calls": [
+        {"id": "call_1", "type": "function", "function": {"name": "order_status", "arguments": '{"order_id": "A-17"}'}},
+        {"id": "call_2", "type": "function", "function": {"name": "refund_order", "arguments": "{}"}}]}}]},
+    {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "Order A-17 has shipped."}}]},
+]
+
+
+def post(messages: list) -> dict:
+    body = {"model": os.environ.get("LLM_MODEL", "demo"), "messages": messages, "tools": TOOLS}
+    request = urllib.request.Request(
+        os.environ["LLM_BASE_URL"].rstrip("/") + "/chat/completions", data=json.dumps(body).encode("utf-8"),
+        headers={"Authorization": "Bearer " + os.environ["LLM_API_KEY"], "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        sys.exit(f"HTTP {error.code}: {error.read().decode('utf-8').strip()[:200]}")
+
+
+def execute(call: dict) -> str:
+    function = call["function"]
+    if function["name"] != "order_status":
+        return json.dumps({"error": "unknown tool " + function["name"]})
+    try:
+        arguments = json.loads(function["arguments"])
+        if set(arguments) != {"order_id"} or not re.fullmatch(r"[A-Z]-\d+", str(arguments["order_id"])):
+            raise ValueError("order_id must look like A-17")
+    except ValueError as error:  # includes JSON errors
+        return json.dumps({"error": str(error)})
+    return json.dumps({"status": STATUS.get(arguments["order_id"], "unknown")})
+
+
+def run(send, question: str, budget: int = 4) -> str:
+    messages = [{"role": "user", "content": question}]
+    for step in range(1, budget + 1):
+        choice = send(messages)["choices"][0]
+        message = choice["message"]
+        messages.append(message)
+        print(f"step {step}: finish_reason={choice['finish_reason']}, roles={[m['role'] for m in messages]}")
+        if choice["finish_reason"] != "tool_calls":
+            return message["content"]
+        for call in message["tool_calls"]:  # one tool message per call
+            result = execute(call)
+            print(f"  {call['id']} {call['function']['name']} -> {result}")
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
+    return "stopped: step budget reached"
+
+
+if __name__ == "__main__":
+    replies = iter(RECORDED)
+    send = post if "--live" in sys.argv else (lambda messages: next(replies))
+    print("answer:", run(send, "Where is order A-17?"))
+
+=== output
+step 1: finish_reason=tool_calls, roles=['user', 'assistant']
+  call_1 order_status -> {"status": "shipped"}
+  call_2 refund_order -> {"error": "unknown tool refund_order"}
+step 2: finish_reason=stop, roles=['user', 'assistant', 'tool', 'tool', 'assistant']
+answer: Order A-17 has shipped.
+
+=== walkthrough
+- `TOOLS` تصف أداة واحدة بالشكل الذي يستقبله الخادم. `RECORDED` ردّان مسجلان بشكل الرد الحقيقي: الأول يطلب أداتين، إحداهما `refund_order` غير موجودة، والثاني جواب نهائي. المحتوى `None` في رسالة الأدوات طبيعي.
+- `post` ترسل الرسائل والأدوات إلى `LLM_BASE_URL`. عند خطأ HTTP تطبع سطراً واحداً برمز الحالة ورسالة المزوّد وتنهي البرنامج، بلا traceback.
+- `execute` تنفذ استدعاءً واحداً. اسم غير معروف أو `arguments` لا تُحلَّل أو حقول زائدة أو رقم طلب بشكل خاطئ، كلها ترجع نص JSON فيه `error`. الاستثناء `json.JSONDecodeError` فرع من `ValueError`، فيلتقطه `except` نفسه.
+- `run` هي الحلقة. تضيف رد المساعد كما هو، فإن كان `finish_reason` غير `tool_calls` أعادت النص. وإلا أضافت رسالة `tool` لكل استدعاء بالمعرّف نفسه. `budget` يحدد أقصى عدد جولات، وعند بلوغه ترجع عبارة توقف.
+- الخرج يبين الجولة الأولى بأدوارها: `user` و`assistant`، ثم رسالتي `tool`، ثم الجولة الثانية التي تنتهي بـ `stop`. الأداة المجهولة أعطت `error` ولم توقف الحلقة.
+- الوضع الافتراضي لا يستعمل الشبكة. الخيار `--live` يمرر الحلقة نفسها إلى `post`، ويحتاج نموذجاً يدعم استدعاء الأدوات.
+
+=== practice
+لتشغيل الوضع الحي عرّف `LLM_BASE_URL` و`LLM_API_KEY` و`LLM_MODEL` لخدمة ونموذج يدعمان استدعاء الأدوات، ثم أضف `--live`. نموذج لا يدعمها يرد بـ HTTP 400 وتطبعه `post` في سطر واحد، وهذا ما يحدث مع نموذج محلي صغير بلا دعم أدوات.
+
+حلّل `arguments` بنفسك وتحقق منها قبل التنفيذ، مهما بدت سليمة. أعد الخطأ نصاً قصيراً مفهوماً للنموذج، لا تفاصيل داخلية.
+
+أضف رسالة `tool` لكل `tool_call_id`، ولا تتخط واحداً منها، فالنموذج يحتاج نتيجة كل استدعاء ليكمل.
+
+ضع ميزانية خطوات صغيرة، وأعد سبب توقف صريحاً عند بلوغها.
+
+لا تنفذ الأدوات ذات الأثر الجانبي بلا فحص صلاحيات وموافقة. هذه الحلقة لقراءة فقط.
+
+=== mistake
+العَرَض: خطأ HTTP 400 من المزوّد بعد أول أداة. السبب المحتمل أن رسالة `assistant` لم تُضَف قبل رسائل `tool`، أو أن `tool_call_id` لا يطابق أي استدعاء، وتقرأ رسالة الخطأ لتعرف. العَرَض الثاني: `TypeError` عند `json.loads` على `arguments`، لأن بعض الأكواد تفترض أنها كائن بينما هي نص. التحقق: اطبع أدوار القائمة قبل كل طلب كما يفعل المثال، وقارن المعرّفات.
+
+=== comparison
+الأسلوب الهش ينفذ ما يطلبه النموذج بالاسم عبر `globals()[name](**arguments)`، فيترك النموذج يشغّل أي دالة بأي معاملات، وينهار عند أول JSON مشوه. الأسلوب المعروض ينفذ قائمة مسموحة فقط، ويحلل المعاملات ويفحصها، ويحوّل كل خطأ إلى نتيجة، ويحد الجولات.
+
+=== exercise
+اجعل `arguments` في `call_1` تساوي `'{"order_id":'` (JSON ناقص) وشغّل المثال. ماذا تعيد الأداة وهل تتوقف الحلقة؟
+--- solution
+عدّل `RECORDED` ثم شغّل. تطبع الحلقة `call_1 order_status -> {"error": "Expecting value: line 1 column 13 (char 12)"}` وتكمل إلى الجولة الثانية. خطأ التحليل صار نتيجة أداة، ولم يصل إلى المستخدم.
+
+=== exercise
+أضف `"tenant": "other"` إلى `arguments` في `call_1`، أي `'{"order_id": "A-17", "tenant": "other"}'`. ما النتيجة ولماذا؟
+--- solution
+تعيد `execute` الخطأ `{"error": "order_id must look like A-17"}`، لأن فحص `set(arguments) != {"order_id"}` يرفض الحقول الزائدة قبل أن يصل الكود إلى القراءة. النموذج لا يحدد النطاق، والتطبيق هو الذي يحدده. رسالة الخطأ عامة وتشمل الحالتين.
+
+=== exercise
+مرّر `budget=1` لـ `run` مع الردين المسجلين. وماذا لو كان المزوّد يعيد طلب الأداة دائماً مع `budget=3`؟
+--- solution
+في الحالة الأولى تنفذ جولة واحدة وتطبع نتيجتي الأداتين ثم تعيد `stopped: step budget reached`، فلا يصل الجواب النهائي. وفي الحالة الثانية تطبع ثلاث جولات كلها `finish_reason=tool_calls` وتعيد العبارة نفسها. اجعل دالة الإرسال تعيد الرد نفسه كل مرة، مثل `lambda messages: loop_reply`.
+
+=== quiz
+q: ما نوع القيمة `function.arguments` في `tool_calls`؟
+correct: نص JSON يجب تحليله والتحقق منه
+wrong: كائن جاهز يمكن استعماله مباشرة
+wrong: قائمة وسائط بترتيب معاملات الدالة
+why: التوثيق يصفها بأنها نص JSON ولدّه النموذج، وقد لا يكون صالحاً. من يتعامل معها ككائن يحصل على `TypeError`، ومن لا يفحصها ينفذ ما لا يريد.
+
+=== quiz
+q: بعد استدعاءين للأداة في رد واحد، ماذا تضيف إلى الرسائل قبل الطلب التالي؟
+correct: رسالة المساعد كما جاءت ثم رسالة `tool` لكل استدعاء بمعرّفه
+wrong: رسالة `user` واحدة تجمع النتيجتين
+wrong: رسالة `tool` واحدة بمعرّف الاستدعاء الأول
+why: المعرّف يربط كل نتيجة باستدعائها. دمج النتائج في رسالة `user` يضيع هذا الربط، وإغفال نتيجة يترك النموذج بلا جواب عن أحد طلباته.
+
+=== quiz
+q: طلب النموذج أداة غير موجودة. ما التصرف الأنسب؟
+correct: إرجاع نتيجة `tool` فيها خطأ، فيصحح النموذج طلبه أو يجيب بدونها
+wrong: رفع استثناء يوقف الحلقة ويعيد 500 للمستخدم
+wrong: تنفيذ أقرب أداة في الاسم
+why: الخطأ المفهوم يعطي النموذج فرصة للتصحيح داخل الميزانية. الإنهاء يضيع الطلب، وتخمين الأداة قد ينفذ فعلاً لم يُطلب.
+
+=== interview
+اشرح حلقة استدعاء الأدوات عبر Chat Completions وما الذي تحميه في كودك.
+--- answer
+أرسل الرسائل مع `tools`، فإن عاد `finish_reason` بقيمة `tool_calls` أضيف رسالة المساعد إلى القائمة، ثم أنفذ كل استدعاء بعد تحليل `arguments` وفحصها، وأضيف رسالة `tool` لكل `tool_call_id` وأعيد الإرسال. تنتهي الحلقة عند `stop` أو عند بلوغ ميزانية الخطوات. أحمي الكود بقائمة أدوات مسموحة، وبفحص المعاملات، وبتحويل الأخطاء إلى نتائج بدل استثناءات، وبتحديد الخطوات لأن النموذج قد يكرر الطلب بلا نهاية.
+
+=== terms
+Tool Call | اقتراح من النموذج باسم أداة ومعاملاتها بصيغة JSON، ينفذه كودك لا النموذج.
+tool_call_id | معرّف يربط رسالة نتيجة `tool` باستدعاء محدد من استدعاءات المساعد.
+Step Budget | أقصى عدد جولات تسمح به الحلقة قبل أن تتوقف بسبب معلن.
+Tool Message | رسالة بدور `tool` تحمل نتيجة استدعاء واحد إلى النموذج.
+
+=== takeaways
+- النموذج يطلب والكود ينفذ: حلل `arguments` وتحقق منها قبل أي تنفيذ.
+- أضف رسالة المساعد ثم رسالة `tool` لكل استدعاء بمعرّفه، وأعد الإرسال.
+- حوّل الأخطاء إلى نتائج أدوات، وحدّد ميزانية خطوات.

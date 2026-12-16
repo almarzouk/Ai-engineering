@@ -1,0 +1,134 @@
+=== meta
+id: http-error-envelope
+title: FastAPI Error Response Contracts
+objective: وحّد شكل أخطاء المجال وأخطاء التحقق في غلاف JSON واحد مع الاحتفاظ بدلالة رمز HTTP.
+reference: https://fastapi.tiangolo.com/tutorial/handling-errors/
+minutes: 25
+
+=== concept
+عندما يفشل الطلب، يحتاج العميل إلى معرفة السبب بطريقة يقرؤها الكود لا الإنسان فقط. الحل غلاف أخطاء Error Envelope: شكل JSON ثابت لكل خطأ، مثل `error.code` و`error.message`. رمز HTTP يقول النوع العام (غير موجود، مدخل غير صالح). الحقل `error.code` يقول الحالة بدقة ويبقى ثابتاً حتى لو تغيّر نص الرسالة أو تُرجم.
+
+في FastAPI يوجد مساران للخطأ. الأول استثناء مجال domain exception تعرّفه أنت، مثل `DocumentNotFound`، وترفعه من منطق العمل. والثاني `RequestValidationError` الذي يرفعه FastAPI نفسه عندما لا يطابق الطلب التواقيع، قبل أن تبدأ دالة المسار. بلا معالجين، يخرج الأول خطأ 500 ويخرج الثاني بشكل `detail` الافتراضي، فيختلف الشكلان.
+
+يربط `@app.exception_handler` كل نوع استثناء بدالة تبني الرد. المثال يسجّل معالجين يمرّان على الدالة نفسها `error_response`، فيخرج الخطأ بالشكل ذاته من المسارين. هذا مهم في أنظمة الذكاء الاصطناعي لأن العميل غالباً برنامج آخر، مثل وكيل agent أو واجهة، ويقرر خطوته التالية من `error.code` لا من نص الرسالة.
+
+=== use
+واجهة موظف تبحث في فهرس المستندات. إن كان المعرّف غير صالح، تطلب الواجهة من الموظف تصحيح الحقل. وإن كان المستند غائباً، تعرض له رسالة بديلة وتقترح بحثاً آخر. الواجهة تفرّق بين الحالتين من `error.code`، ويتغير نص الرسالة حسب اللغة دون أن ينكسر شيء في الواجهة أو في الاختبارات.
+
+=== code
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
+
+class DocumentNotFound(Exception):
+    pass
+
+def error_response(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={
+        "error": {"code": code, "message": message},
+    })
+
+app = FastAPI()
+
+@app.exception_handler(DocumentNotFound)
+async def missing_document(request: Request, error: DocumentNotFound) -> JSONResponse:
+    return error_response(404, "document_not_found", "Document not found")
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
+    return error_response(422, "invalid_request", "Check request fields")
+
+@app.get("/documents/{identifier}")
+def get_document(identifier: int) -> dict:
+    if identifier != 1:
+        raise DocumentNotFound()
+    return {"id": identifier, "title": "Shipping terms"}
+
+if __name__ == "__main__":
+    with TestClient(app) as client:
+        assert client.get("/documents/1").json()["title"] == "Shipping terms"
+        missing = client.get("/documents/2")
+        invalid = client.get("/documents/not-a-number")
+        assert missing.status_code == 404 and invalid.status_code == 422
+        assert set(invalid.json()["error"]) == {"code", "message"}
+        print(missing.json()["error"]["code"], invalid.json()["error"]["code"])
+
+=== output
+document_not_found invalid_request
+
+=== walkthrough
+- `DocumentNotFound` استثناء مجال بلا حقول. منطق العمل يرفعه، والمعالج وحده يقرر رمز HTTP ونص الرد.
+- `error_response` الدالة الوحيدة التي تبني الغلاف `{"error": {"code": ..., "message": ...}}`. مرور كل الأخطاء منها يمنع اختلاف الشكل بين المسارات.
+- `missing_document` المسجّل بـ `@app.exception_handler(DocumentNotFound)` يحوّل الاستثناء إلى 404 مع الرمز `document_not_found`.
+- `invalid_request` يلتقط `RequestValidationError` ويعيد 422 مع رسالة ثابتة. لا يمرّر النص الخام للمدخل ولا تفاصيل التحقق الداخلية إلى العميل.
+- `get_document` تعلن `identifier: int`، فيرفض FastAPI قيمة مثل `not-a-number` قبل دخول الدالة. أما `identifier != 1` فيرفع استثناء المجال.
+- كتلة `__main__` تطلب الحالات الثلاث بـ `TestClient` وتتحقق من الرموز ومن أن مفاتيح `error` هي `code` و`message` فقط، ثم تطبع الرمزين.
+
+=== practice
+اختبر 404 لمعرّف عددي غير موجود، و422 لنص حيث يُطلب عدد. اجعل `error.code` قيمة ثابتة بأحرف صغيرة وشرطة سفلية، ولا تغيّرها بعد نشرها للعملاء. ضع في الرسالة نصاً محدداً مسبقاً، ولا تضمّن فيها المدخل الخام أو تفاصيل داخلية مثل نص استثناء قاعدة البيانات. أبقِ اختبار النجاح بعد تسجيل المعالجات، لتتأكد أن الرد الناجح لم يتأثر.
+
+=== mistake
+العَرَض: يصلك رد 422 بشكل `detail` الافتراضي بدل غلافك، أو يصلك 500 عند غياب المستند. السبب أن المعالج لم يسجَّل لنوع الاستثناء الصحيح. اطبع `response.json()` للطلب الفاشل وانظر إلى المفاتيح. إن ظهر `detail` فالمعالج المسجّل لا يخص `RequestValidationError`، وهو النوع الذي يرفعه FastAPI لأخطاء التحقق. وإن ظهر 500 فاستثناء المجال لا معالج له.
+
+=== comparison
+الأسلوب الهش يعيد 200 مع نص مثل `"error: not found"`. فيعدّ العميل والوكلاء والمراقبة الطلب ناجحاً، ويضطر الكود إلى تحليل النص. الأسلوب المعروض يحافظ على رمز HTTP الصحيح ويضيف غلافاً بحقل `error.code` ثابت. العميل يتفرّع على الرمز، والرسالة للقراءة البشرية فقط.
+
+=== bridge
+المقابل في Laravel هو تخصيص عرض الاستثناءات في `bootstrap/app.php` عبر `withExceptions`: تستدعي `$exceptions->render(...)` بدالة تستقبل نوع الاستثناء والطلب وتعيد الرد، كما تفعل `@app.exception_handler` هنا. وإن لم تعد الدالة قيمة، يستعمل Laravel عرضه الافتراضي. الفكرة واحدة: استثناء مجال يُرفع في العمق ويُحوَّل إلى رد عند الحدود. الفرق المهم في التحقق. Laravel يعيد عند فشل التحقق رد 422 بمفتاحين `message` و`errors` عندما يتوقع الطلب JSON. في FastAPI الشكل الافتراضي مختلف (`detail`)، ولا يطابق شكل Laravel. لذلك سجّل المعالج صراحةً، ولا تفترض أن واجهة مبنية على شكل Laravel ستقرأ ردود FastAPI.
+
+=== exercise
+أرسل GET إلى `/documents/2` وتحقق من رمز الحالة ومن محتوى `error` كاملاً.
+--- solution
+`response = client.get("/documents/2")` ثم `assert response.status_code == 404` و`assert response.json()["error"] == {"code": "document_not_found", "message": "Document not found"}`. النتيجة أن الشرطين يتحققان، لأن المعالج المسجّل لـ `DocumentNotFound` يمر على `error_response`.
+
+=== exercise
+أرسل GET إلى `/documents/unknown` وتحقق من 422 ومن مفاتيح `error`، وتأكد أن النص `unknown` لا يظهر في الرد.
+--- solution
+`response = client.get("/documents/unknown")` ثم `assert response.status_code == 422` و`assert set(response.json()["error"]) == {"code", "message"}` و`assert "unknown" not in response.text`. تنجح الشروط الثلاثة، والجسم هو `{"error":{"code":"invalid_request","message":"Check request fields"}}`.
+
+=== exercise
+أضف استثناء مجال لمستند قيد المراجعة واختر له رمز حالة، ثم تأكد أن 404 و422 لم يتغيرا.
+--- solution
+عرّف `class DocumentUnderReview(Exception)` وسجّل له معالجاً بـ `@app.exception_handler(DocumentUnderReview)` يعيد `error_response(409, "document_under_review", "Document is under review")`، وأضف مساراً يرفعه. الطلب إلى هذا المسار يعيد 409 والرمز `document_under_review`، أما `/documents/2` فيبقى 404 بالرمز `document_not_found` و`/documents/unknown` يبقى 422 بالرمز `invalid_request`.
+
+=== quiz
+q: ما الرمز الذي يتوقعه العميل عندما يكون المعرّف صالحاً شكلاً لكن المستند غير موجود؟
+correct: 404
+wrong: 422
+wrong: 200 مع `error.code`
+why: المعرّف عدد صحيح مقبول، والمورد غائب، وهذا معنى 404. الرمز 422 للمدخل الذي لا يطابق التواقيع. الرد 200 يخبر العميل والمراقبة أن الطلب نجح.
+
+=== quiz
+q: طلبت `/documents/not-a-number` فوصلك الشكل الافتراضي `detail` رغم وجود معالج لـ `DocumentNotFound`. ما التفسير؟
+correct: لم يُسجَّل معالج لـ `RequestValidationError`، وهو ما يرفعه FastAPI قبل دخول الدالة
+wrong: معالج `DocumentNotFound` يلتقط أخطاء التحقق أيضاً
+wrong: `error_response` لا تعمل مع رمز 422
+why: التحقق من نوع `identifier` يحدث قبل تنفيذ الدالة، فلا يُرفع `DocumentNotFound` أصلاً. معالج كل نوع يخص نوعه فقط، ولا علاقة لـ `error_response` برمز الحالة.
+
+=== quiz
+q: لماذا يبقى `error.code` ثابتاً حين تُترجم الرسالة؟
+correct: لأن العميل يتفرّع عليه، فيجب ألا يتغير مع نص الرسالة
+wrong: لأن رمز HTTP يتغير مع اللغة
+wrong: لأن الرسالة يجب أن تتضمن المدخل الخام للمستخدم
+why: الرمز معرّف للسلوك والرسالة نص للبشر. تغيير الرمز مع اللغة يكسر كل فرع في العميل. وتضمين المدخل الخام في الرسالة قد يسرّب بيانات.
+
+=== interview
+لماذا تعيد أخطاءك بغلاف JSON فيه `error.code` بدل أن تعيد رسالة نصية فقط؟
+--- answer
+العميل غالباً كود آخر، وهو يحتاج قيمة مستقرة يتفرّع عليها. رمز HTTP يعطي النوع العام، و`error.code` يعطي الحالة الدقيقة، والرسالة للبشر وقد تتغير أو تُترجم. أسجّل معالجاً لاستثناءات المجال ومعالجاً لـ `RequestValidationError`، وكلاهما يبني الرد من دالة واحدة حتى يتطابق الشكل. وأحتفظ برمز HTTP الصحيح حتى تعمل المراقبة وإعادة المحاولة بشكل سليم.
+
+=== terms
+Error Envelope | شكل JSON ثابت تُعاد به كل الأخطاء، فيه رمز مستقر ورسالة للقراءة.
+Domain exception | استثناء يعبّر عن حالة في منطق العمل، مثل مستند غائب، ويُحوَّل إلى رد عند حدود التطبيق.
+Exception handler | دالة تُسجَّل لنوع استثناء وتبني الرد عندما يُرفع.
+RequestValidationError | الاستثناء الذي يرفعه FastAPI عندما لا يطابق الطلب تواقيع المسار، قبل تنفيذ الدالة.
+
+=== takeaways
+- أعد كل الأخطاء بغلاف واحد، وابنِه من دالة واحدة.
+- أبقِ رمز HTTP صحيحاً، وتفرّع في العميل على `error.code` لا على نص الرسالة.
+- سجّل معالجاً لاستثناءات المجال ولـ `RequestValidationError` معاً، ولا تمرّر المدخل الخام في الرسالة.
+
+=== file requirements.txt
+fastapi==0.128.8
+httpx==0.28.1

@@ -1,0 +1,176 @@
+=== meta
+id: php-embeddings-search
+title: Embeddings & Cosine Search in PHP
+objective: احسب تشابه جيب التمام في PHP ورتّب أقرب المقالات لسؤال، مع رفض المتجه الصفري واختلاف الأبعاد.
+reference: https://developers.openai.com/api/docs/guides/embeddings
+minutes: 30
+language: php
+live_command: php example.php --live
+live_env: LLM_BASE_URL, LLM_API_KEY, LLM_EMBEDDING_MODEL
+
+=== concept
+التضمين embedding قائمة أرقام يعيدها نموذج تضمين لنص. النصوص المتقاربة في المعنى تعطي متجهات تشير إلى اتجاهات متقاربة. في PHP المتجه مصفوفة `list<float>`، والبحث الدلالي حساب بسيط: قارن متجه السؤال بمتجه كل مقالة، ورتّب النتائج، وخذ أفضل `k`.
+
+المقياس الشائع تشابه جيب التمام cosine similarity: حاصل الضرب النقطي مقسوماً على حاصل ضرب طولي المتجهين. النتيجة بين `-1` و`1`، وكلما اقتربت من `1` تشابه الاتجاهان. القسمة تفشل في حالتين يجب أن يرفضهما الكود صراحة: متجه طوله صفر، ومتجهان بعدد أبعاد مختلف. الحالة الثانية تحدث عندما تخلط متجهات من نموذجي تضمين مختلفين، والمقارنة بينهما بلا معنى حتى لو تساوى عدد الأبعاد.
+
+في الوضع الحي ترسل النصوص إلى `POST /embeddings` مع اسم النموذج في `LLM_EMBEDDING_MODEL`، فيعيد الرد قائمة `data` لكل عنصر فيها `embedding` و`index` يربطه بالنص الذي أرسلته.
+
+=== use
+قاعدة معرفة لفريق الدعم فيها مقالات عن الاسترداد والشحن والفواتير. العميل يسأل متى يعود ماله، ولا يذكر كلمة refund. البحث بالكلمات لا يجد المقالة، والبحث بالتضمين يجدها. لكن صفاً واحداً بمتجه صفري، أو مقالة ضُمّنت بنموذج قديم، يكفي لرمي `DivisionByZeroError` أو لإعطاء نتيجة بلا معنى إن لم يرفضهما الكود.
+
+=== code
+<?php
+
+declare(strict_types=1);
+
+final class VectorError extends InvalidArgumentException {}
+
+/** @param list<float> $a @param list<float> $b */
+function cosine(array $a, array $b): float
+{
+    if (count($a) !== count($b)) {
+        throw new VectorError('dimension mismatch (' . count($a) . ' vs ' . count($b) . ')');
+    }
+    $dot = $normA = $normB = 0.0;
+    foreach ($a as $i => $value) {
+        $dot += $value * $b[$i];
+        $normA += $value ** 2;
+        $normB += $b[$i] ** 2;
+    }
+    if ($normA == 0.0 || $normB == 0.0) {
+        throw new VectorError('zero vector');
+    }
+    return $dot / (sqrt($normA) * sqrt($normB));
+}
+
+/** @return array<string, float> the $k best ids with their scores, best first */
+function topK(array $query, array $vectors, int $k): array
+{
+    $scores = [];
+    foreach ($vectors as $id => $vector) {
+        try {
+            $scores[$id] = cosine($query, $vector);
+        } catch (VectorError $error) {
+            echo "skipped {$id}: {$error->getMessage()}", PHP_EOL;
+        }
+    }
+    arsort($scores);
+    return array_slice($scores, 0, $k, true);
+}
+
+function embed(array $texts): array
+{
+    $body = ['model' => getenv('LLM_EMBEDDING_MODEL'), 'input' => array_values($texts)];
+    $curl = curl_init(rtrim((string) getenv('LLM_BASE_URL'), '/') . '/embeddings');
+    curl_setopt_array($curl, [CURLOPT_POSTFIELDS => json_encode($body, JSON_THROW_ON_ERROR), CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . getenv('LLM_API_KEY'), 'Content-Type: application/json'],
+        CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 60]);
+    $raw = curl_exec($curl);
+    if ($raw === false || curl_getinfo($curl, CURLINFO_RESPONSE_CODE) !== 200) {
+        fwrite(STDERR, 'Embedding request failed: ' . ($raw === false ? curl_error($curl) : trim(substr($raw, 0, 300))) . PHP_EOL);
+        exit(1);
+    }
+    $data = json_decode($raw, true, flags: JSON_THROW_ON_ERROR)['data'];
+    usort($data, fn (array $x, array $y): int => $x['index'] <=> $y['index']);
+    return array_combine(array_keys($texts), array_column($data, 'embedding'));
+}
+
+$articles = [
+    'refund-policy' => 'Refunds reach your card within 5 working days.',
+    'shipping-times' => 'Parcels arrive in 2 to 4 days.',
+    'invoice-copy' => 'Download a copy of any invoice from your account.',
+    'empty-note' => '',
+    'legacy-faq' => 'Old answer embedded with a previous model.',
+];
+$question = 'When will I get my money back?';
+// Recorded tiny vectors. Real embeddings have hundreds or thousands of dimensions.
+$vectors = in_array('--live', $argv, true) ? embed(array_filter([...$articles, 'query' => $question])) : [
+    'refund-policy' => [0.9, 0.1, 0.0, 0.2],
+    'shipping-times' => [0.1, 0.9, 0.2, 0.0],
+    'invoice-copy' => [0.6, 0.0, 0.1, 0.7],
+    'empty-note' => [0.0, 0.0, 0.0, 0.0],
+    'legacy-faq' => [0.8, 0.2, 0.1],
+    'query' => [0.8, 0.1, 0.0, 0.3],
+];
+$query = $vectors['query'];
+unset($vectors['query']);
+foreach (topK($query, $vectors, 2) as $id => $score) {
+    printf("%.3f %s: %s\n", $score, $id, $articles[$id]);
+}
+
+=== output
+skipped empty-note: zero vector
+skipped legacy-faq: dimension mismatch (4 vs 3)
+0.990 refund-policy: Refunds reach your card within 5 working days.
+0.865 invoice-copy: Download a copy of any invoice from your account.
+
+=== walkthrough
+- `cosine` تفحص عدد الأبعاد أولاً، ثم تجمع الضرب النقطي ومربعي الطولين في حلقة واحدة. الطول الصفري يرمي `VectorError` قبل القسمة، فلا يظهر `DivisionByZeroError` ولا `NAN`.
+- `topK` تحسب درجة كل متجه وتتخطى المرفوض مع سطر يذكر السبب. `arsort` ترتب تنازلياً مع حفظ المفاتيح، و`array_slice($scores, 0, $k, true)` تأخذ أفضل `k`.
+- الترتيب في PHP 8 مستقر، فالدرجتان المتساويتان تبقيان بترتيب الإدخال. هذا يجعل النتيجة حتمية في الاختبارات.
+- `embed` ترسل النصوص كلها في طلب واحد إلى `/embeddings`. ترتّب `data` بـ `index` قبل ربطها بالمفاتيح، لأن الربط بالموضع وحده افتراض لا تحتاجه. `array_filter` تحذف النص الفارغ قبل الإرسال، لأن المزوّد يرفض الإدخال الفارغ.
+- المتجهات المسجّلة من 4 أبعاد للتوضيح فقط. السؤال عن المال يقترب من مقالة الاسترداد بـ `0.990` دون كلمة مشتركة، وهذا ما تفعله المتجهات الحقيقية بمئات الأبعاد.
+
+=== practice
+خزّن مع كل متجه اسم النموذج الذي أنتجه، ولا تقارن إلا متجهات من النموذج نفسه. ضمّن السؤال والمستندات بالنموذج نفسه. أرسل النصوص دفعات في طلب واحد بدل طلب لكل نص. حلقات PHP كافية لبضعة آلاف من المتجهات في الذاكرة. بعد ذلك يصير التحميل والحساب في كل طلب مكلفاً، وينتقل البحث إلى قاعدة البيانات مع pgvector وفهرس متجهي. حدّد عتبة درجة تحتها لا تُعرض النتيجة، فأقرب نتيجة ليست بالضرورة نتيجة مناسبة.
+
+=== mistake
+عَرَض شائع: نتائج البحث صارت عشوائية بعد تغيير نموذج التضمين، دون أي خطأ. السبب أن متجهات السؤال من النموذج الجديد ومتجهات المقالات من القديم، وعدد الأبعاد متساوٍ بالصدفة أو مقصوص. فحص الأبعاد في `cosine` يلتقط بعض هذه الحالات فقط. للتحقق اطبع اسم النموذج المخزن مع كل متجه وعدد أبعاده، وأعد تضمين كل المستندات عند تغيير النموذج.
+
+=== comparison
+الأسلوب الهش يحسب `$dot / ($normA * $normB)` دون فحص، ويقرأ `$b[$i] ?? 0` حتى لا يظهر تحذير. المتجه الأقصر يُكمّل بأصفار بصمت، والمتجه الصفري يرمي `DivisionByZeroError` في منتصف الترتيب. الأسلوب المعروض يرفض الحالتين بسبب مكتوب، ويكمل ترتيب بقية المتجهات.
+
+=== bridge
+في المرحلة التالية ينتقل البحث إلى PostgreSQL مع pgvector، وتنشئ Laravel AI SDK المتجهات بـ `Str::of($text)->toEmbeddings()` وتبحث بـ `whereVectorSimilarTo`. قاعدة البيانات تحسب المسافة وتستعمل الفهرس، فلا تحمّل المتجهات إلى PHP. القواعد نفسها تبقى: نموذج واحد للسؤال والمستندات، وعتبة للدرجة.
+
+=== exercise
+غيّر `k` من 2 إلى 3. ما السطر الجديد ولماذا درجته منخفضة؟
+--- solution
+يظهر `0.213 shipping-times: Parcels arrive in 2 to 4 days.`. متجه الشحن يتجه إلى البعد الثاني بقوة، ومتجه السؤال يتجه إلى الأول. `k` يحدد عدد النتائج لا صلاحيتها، فالنتيجة الثالثة تُعاد مهما كانت بعيدة.
+
+=== exercise
+لا تعرض إلا النتائج التي درجتها `0.9` أو أكثر.
+--- solution
+لف النتيجة: `array_filter(topK($query, $vectors, 2), fn (float $score): bool => $score >= 0.9)`. يبقى سطر `refund-policy` وحده. العتبة تعتمد على نموذج التضمين، فاختر قيمتها من أمثلة مقيّمة لا من هذا المثال.
+
+=== exercise
+اكتب `normalize(array $vector): array` تقسم كل عنصر على طول المتجه، ثم احسب الضرب النقطي فقط بين السؤال ومقالة الاسترداد بعد التطبيع.
+--- solution
+احسب الطول بـ `sqrt(array_sum(array_map(fn ($x) => $x ** 2, $vector)))` وأعد `array_map(fn ($x) => $x / $length, $vector)`. الضرب النقطي `array_sum(array_map(fn ($x, $y) => $x * $y, $q, $r))` يعطي `0.990`، أي الدرجة نفسها. إذا طبّعت المتجهات مرة عند تخزينها صار البحث ضرباً نقطياً فقط.
+
+=== quiz
+q: لماذا ترمي `cosine` خطأ عند اختلاف عدد الأبعاد بدل إكمال المتجه الأقصر بأصفار؟
+correct: لأن الاختلاف يعني غالباً نموذجين مختلفين، ومقارنة متجهاتهما بلا معنى
+wrong: لأن PHP لا تستطيع جمع مصفوفتين بطولين مختلفين
+wrong: لأن الأصفار تجعل الدرجة أكبر من 1
+why: كل نموذج تضمين يبني فضاءه الخاص، فالبعد الأول في نموذج لا يقابل البعد الأول في آخر. PHP تستطيع الإكمال بالأصفار، والدرجة تبقى بين `-1` و`1`، لكن الرقم الناتج مضلل.
+
+=== quiz
+q: متى تنقل البحث من حلقة PHP إلى قاعدة البيانات؟
+correct: عندما يكثر عدد المتجهات حتى يصير تحميلها وحسابها في كل طلب مكلفاً
+wrong: من أول متجه، لأن PHP لا تدعم الأرقام العشرية بدقة كافية
+wrong: عندما يتجاوز عدد الأبعاد 4
+why: الحلقة صحيحة وسهلة الاختبار مع بضعة آلاف من المتجهات. مع الكثرة يصير الحمل والحساب الخطي عبئاً، وقاعدة البيانات تحسب المسافة قرب البيانات وتستعمل فهرساً. دقة `float` كافية، وعدد الأبعاد في النماذج الحقيقية أكبر بكثير من 4.
+
+=== quiz
+q: لماذا ترتّب `embed` عناصر `data` بـ `index` قبل ربطها بأسماء المقالات؟
+correct: لأن `index` هو ما يربط كل متجه بموضع نصه في الطلب
+wrong: لأن المزوّد يعيد المتجهات مرتبة من الأشبه إلى الأبعد
+wrong: لأن `array_combine` تتطلب مصفوفة مرتبة رقمياً
+why: الحقل `index` يحدد النص الذي يخص كل متجه، والترتيب به يجعل الربط صحيحاً دون افتراض. المزوّد لا يعرف سؤالك فلا يرتب بالتشابه. و`array_combine` تربط بالموضع ولا تفحص الترتيب، ولذلك يجب أن يكون صحيحاً قبلها.
+
+=== interview
+كيف تبني بحثاً دلالياً صغيراً في تطبيق PHP، ومتى تتجاوزه؟
+--- answer
+أضمّن المستندات مرة واحدة بدفعات وأخزن المتجه مع اسم النموذج. عند السؤال أضمّنه بالنموذج نفسه، وأحسب تشابه جيب التمام مع كل متجه، وأرفض المتجه الصفري واختلاف الأبعاد، وأرتب وأطبق عتبة. هذا يكفي لبضعة آلاف من المستندات. بعدها أنقل التخزين والبحث إلى pgvector بفهرس، وأقيس جودة النتائج بأسئلة معروفة الإجابة قبل التغيير وبعده.
+
+=== terms
+Embedding | قائمة أرقام يعيدها نموذج تضمين لنص، وتعبّر عن معناه كاتجاه في فضاء متعدد الأبعاد.
+Cosine similarity | الضرب النقطي لمتجهين مقسوماً على حاصل ضرب طوليهما، ويقيس تقارب الاتجاهين.
+Top-k | أفضل `k` نتائج بعد ترتيب الدرجات تنازلياً.
+Dimension | عدد الأرقام في المتجه، ويحدده نموذج التضمين.
+
+=== takeaways
+- البحث الدلالي مقارنة متجه السؤال بمتجهات المستندات ثم ترتيب الدرجات.
+- ارفض المتجه الصفري واختلاف الأبعاد، ولا تقارن متجهات من نموذجين مختلفين.
+- حلقات PHP تكفي لبضعة آلاف من المتجهات، وبعدها يبحث pgvector في قاعدة البيانات.

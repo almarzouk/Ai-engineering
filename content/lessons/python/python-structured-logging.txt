@@ -1,0 +1,112 @@
+=== meta
+id: python-structured-logging
+title: Structured Logging & Explicit Event Fields
+objective: حوّل حدث تطبيق إلى JSON بأسماء حقول محددة وأثبت غياب قيم خارج العقد.
+reference: https://docs.python.org/3/howto/logging-cookbook.html
+minutes: 25
+
+=== concept
+السجل العادي سطر نصي يقرأه إنسان. السجل المهيكل structured log يكتب كل حدث بحقول لها أسماء، فتستطيع الأدوات أن تعدّ الأحداث وتفرزها: كم فاتورة رُفضت، وأي عملية تأخرت. يجعل ذلك السجل مصدراً للمقاييس لا مجرد نص تبحث فيه.
+
+في مكتبة `logging` يتحول كل استدعاء مثل `logger.info(...)` إلى كائن `LogRecord` يحمل الرسالة وكل ما مرّرته في `extra` خصائص عليه. ثم يمرر `Handler` السجل إلى `Formatter`، والمنسّق وحده يقرر النص الذي يخرج. فوجود قيمة في `LogRecord` لا يعني ظهورها في السجل. إذا كتب المنسّق حقلين فقط، يخرج حقلان فقط.
+
+هذا مهم في أنظمة الذكاء الاصطناعي لأن السجلات تلامس نصوصاً حساسة: مستندات العملاء ومحتوى الطلبات والردود. يقرر عقد الحقول الصريح ما يُسمح بخروجه من التطبيق. المثال يمرر حقل `raw` في `extra`، ويثبت أن المخرج JSON فيه `event` و`outcome` فقط، وأن النص `private value` لم يظهر.
+
+=== use
+يريد مشغلو خدمة الفواتير عدّ العمليات التي انتهت بالنتيجة `invalid`، دون نشر معرّفات الفواتير ولا نصوص المستندات في نظام السجلات. يسجلون في كل حدث اسم العملية ونتيجتها فقط. ثم يفحصون القنوات الأخرى التي تكتب السجل أيضاً، لأن كل قناة قد تنسّق السجل بطريقتها.
+
+=== code
+from io import StringIO
+import json
+import logging
+
+class EventFormatter(logging.Formatter):
+    def format(self, record):
+        return json.dumps({"event": record.getMessage(), "outcome": record.outcome})
+
+if __name__ == "__main__":
+    output = StringIO()
+    handler = logging.StreamHandler(output)
+    handler.setFormatter(EventFormatter())
+    logger = logging.Logger("invoice", level=logging.INFO)
+    logger.addHandler(handler)
+    logger.info("invoice.checked", extra={"outcome": "invalid", "raw": "private value"})
+
+    rendered = output.getvalue()
+    data = json.loads(rendered)
+    assert set(data) == {"event", "outcome"} and "private value" not in rendered
+    print(data["event"], data["outcome"])
+
+=== output
+invoice.checked invalid
+
+=== walkthrough
+- `EventFormatter` يرث `logging.Formatter` ويعيد تعريف `format`. تبني الدالة قاموساً بحقلين ثابتين وتحوّله إلى JSON بـ `json.dumps`، فلا شيء آخر يخرج.
+- `record.getMessage()` يعطي اسم الحدث، و`record.outcome` يقرأ الحقل الذي مرّرناه في `extra`. حقول `extra` تصبح خصائص في `LogRecord`.
+- `StringIO` يحل محل ملف السجل، فيجمع الاختبار المخرجات في الذاكرة دون ملف خارجي.
+- `handler.setFormatter(EventFormatter())` يربط المنسّق بالـ handler، و`logger.addHandler` يربط الـ handler بالـ logger.
+- في `logger.info(...)` يحمل `extra` الحقلين `outcome` و`raw`. المنسّق لا يقرأ `raw`.
+- بعد التشغيل يحلل المثال المخرج بـ `json.loads` ويثبت أن مفاتيحه `{"event", "outcome"}` فقط، وأن `private value` غير موجودة في النص.
+
+=== practice
+اختبر السجل الناتج لا الاستدعاء: اجمع المخرجات في `StringIO` وحللها بـ `json.loads`. قارن مفاتيح JSON بقائمة الحقول المسموحة. لا تضع في اسم الحدث نصاً أتى من المستخدم أو رسالة استثناء خام، لأن اسم الحقل يقيّد المفتاح لا المحتوى. وفكّر في كل handler أضيف إلى الـ logger، لأن لكل منها منسّقاً.
+
+=== mistake
+عَرَضان. الأول: ظهرت قيمة `raw` في ملف السجل مع أن الاختبار يمرّ. السبب غالباً handler ثانٍ بمنسّق مختلف، مثل handler الإطار أو الجذر. اطبع `logger.handlers` وتحقق من `formatter` لكل واحد. الثاني: لم يظهر السجل وطُبع على stderr نص يبدأ بـ `--- Logging error ---` ثم `AttributeError`. هذا يعني أن `extra` ينقصه `outcome`، وlogging لا يرفع الخطأ إلى مستدعي `info`. اقرأ آخر سطر في الأثر لتعرف الحقل الناقص.
+
+=== comparison
+الأسلوب الهش يكتب نص الحدث بـ f-string فيه معرّف الفاتورة والقيم، فيصعب فرزه، وقد يحمل بيانات خاصة دون أن يقصد أحد. الأسلوب المعروض يعلن حقولاً ثابتة في المنسّق، فيمكن عدّ `outcome` مباشرة، ويثبت الاختبار أن ما عداها لا يخرج.
+
+=== bridge
+في Laravel تمرّر سياقاً مع الرسالة: `Log::info('User {id} failed to login.', ['id' => $user->id])`. التشابه أن الرسالة والبيانات منفصلتان، والمنسّق يقرر شكل المخرج. الفرق المهم أن المنسّق الافتراضي لقناة `monolog` هو `LineFormatter`، ويُعرَض فيه السياق مع الرسالة. أما في Python فما لم يقرأه `Formatter` الذي تكتبه لا يخرج أبداً. ويمكن في Laravel تغيير المنسّق بخيار `formatter` أو بـ `tap`، فالتحكم في الخروج يحدث في المكان نفسه: عند المنسّق.
+
+=== exercise
+شغّل المثال وتحقق من أن الحدث `invoice.checked` يحمل النتيجة `invalid`.
+--- solution
+شغّل `example.py` فيطبع `invoice.checked invalid`. وفي المثال افحص `data == {"event": "invoice.checked", "outcome": "invalid"}` فهي صحيحة.
+
+=== exercise
+أضف معرّف فاتورة إلى `extra` وتأكد من عدم ظهوره في JSON.
+--- solution
+مرّر `extra={"outcome": "invalid", "invoice_id": "D-private"}`. بعد التشغيل `"D-private" not in rendered` صحيحة، والمفاتيح كما هي `event` و`outcome`، لأن المنسّق لا يقرأ `invoice_id`.
+
+=== exercise
+أضف حقلاً مستقراً جديداً إلى المنسّق، ثم اكتب اختباراً يرفض أي حقل غيره.
+--- solution
+في `format` أضف `"event_version": 1` إلى القاموس. غيّر الاختبار إلى `set(data) == {"event", "outcome", "event_version"}`. يبقى `raw` خارج المخرج، فإن ظهر أي مفتاح غير هذه الثلاثة فشل الاختبار.
+
+=== quiz
+q: ما الذي يحدد النص الذي يُكتب في السجل؟
+correct: الـ `Formatter` المربوط بالـ handler
+wrong: الحقول الموجودة في `extra`
+wrong: اسم الـ logger
+why: `extra` يضيف خصائص إلى `LogRecord` فقط. المنسّق هو الذي يقرر أي خصائص تُكتب وبأي شكل.
+
+=== quiz
+q: أضفت handler ثانياً إلى الـ logger نفسه بمنسّق يطبع كل خصائص `LogRecord`، فظهر `raw` في مخرجاته. ما التفسير؟
+correct: كل handler يكتب حسب منسّقه، وتقييد `EventFormatter` لا يمتد إلى الـ handlers الأخرى
+wrong: `logging` يعطّل `EventFormatter` عند وجود handler ثانٍ
+wrong: `StringIO` ينسخ كل الحقول من `extra`
+why: لكل handler منسّقه. لذلك يُفحص كل handler مضاف إلى الـ logger، لا الأول فقط.
+
+=== quiz
+q: ماذا يحدث إذا استدعيت `logger.info("x")` بلا `extra` مع `EventFormatter`؟
+correct: يُطبع `Logging error` على stderr، ولا يرفع `info` الخطأ إلى مستدعيه
+wrong: يُكتب JSON فيه `outcome` فارغ
+wrong: يرفع `info` الاستثناء `AttributeError` إلى البرنامج
+why: `record.outcome` غير موجود فيرفع المنسّق `AttributeError` داخل الـ handler، فيعالجه handler بطباعة الأثر على stderr. السجل نفسه لا يُكتب.
+
+=== interview
+لماذا تختبر سجلّك المهيكل بتحليل مخرجه فعلياً؟
+--- answer
+الإعدادات والمنسّقات تقرر ما يخرج، وقد يختلف عما نويت كتابته. أجمع المخرج في `StringIO` وأحلله بـ `json.loads`، وأقارن مفاتيحه بقائمة الحقول المسموحة. هذا يثبت أن كل حقل خارج العقد، مثل نص مستند، لا يصل إلى نظام السجلات. وأفحص كل handler مضاف لأن لكل منها منسّقاً خاصاً به.
+
+=== terms
+Structured logging | تسجيل كل حدث بحقول لها أسماء، فيمكن فرز السجل وعدّه آلياً.
+LogRecord | كائن يحمل بيانات استدعاء التسجيل، ومنها الرسالة وحقول `extra`.
+Formatter | كائن يحوّل `LogRecord` إلى النص الذي يُكتب فعلاً.
+
+=== takeaways
+- المنسّق Formatter يقرر ما يخرج، ووجود الحقل في `LogRecord` لا يكفي لظهوره.
+- اختبر السجل الناتج بتحليل JSON ومقارنة مفاتيحه بقائمة مسموحة.
+- لكل handler منسّقه، فافحصها كلها.

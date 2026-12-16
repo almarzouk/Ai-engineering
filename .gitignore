@@ -12,3 +12,4 @@ node_modules/
 /workflow.db-wal
 /workflow.db-shm
 /hub-members.local.json
+/.claude/

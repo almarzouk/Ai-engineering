@@ -1,63 +1,69 @@
-"""Generate independent HTML entry points for the static academy."""
+"""Assemble the single-file academy: template, styles, script, curriculum and lab files become index.html."""
+import base64
 import json
-from html import escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGES = {
-    'index': 'الأكاديمية', 'dashboard': 'لوحة التقدم', 'roadmap': 'خريطة التعلم',
-    'projects': 'المشاريع', 'glossary': 'القاموس', 'resources': 'المصادر',
-    'playground': 'مختبر الأكواد', 'interview': 'المقابلات',
-    'best-practices': 'أفضل الممارسات', 'settings': 'الإعدادات',
-    'bookmarks': 'المحفوظات', 'notes': 'الملاحظات', 'assessments': 'التقييم والمراجعة',
-}
+SRC = ROOT / 'src'
+OUTPUT = ROOT / 'index.html'
+# Fields the page never reads; dropping them keeps the published file smaller.
+UNUSED = {'levels': (), 'stages': (), 'lessons': ('example',), 'projects': ()}
 
 
-def page(path, title, view, identifier=''):
-    base = '../' * (len(path.parts) - 1)
-    target = ROOT / path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(f'''<!doctype html>
-<html lang="ar" dir="rtl">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{escape(title)} | Applied AI Engineering Academy</title>
-<link rel="stylesheet" href="{base}assets/academy.css">
-<script type="module" src="{base}assets/academy.js"></script>
-</head>
-<body data-view="{view}" data-id="{identifier}" data-base="{base}">
-<a class="skip" href="#content">انتقل إلى المحتوى</a>
-<header class="top">
-<a class="brand" href="{base}index.html"><span class="logo" aria-hidden="true">⌘</span><span lang="en" dir="ltr">Applied AI Engineering Academy</span></a>
-<button id="search-open" aria-keyshortcuts="Control+k Meta+k">بحث <kbd>⌘ K</kbd></button>
-<a class="quick" href="{base}dashboard.html">لوحة التقدم <span id="percent"></span></a>
-<a id="resume" class="quick" href="{base}roadmap.html">تابع التعلم</a>
-<button id="theme" aria-pressed="false">المظهر الداكن</button>
-</header>
-<div class="layout">
-<aside aria-label="التنقل"><details id="navigation" open><summary>التنقل والمنهج</summary><nav id="nav"><a href="{base}roadmap.html">خريطة التعلم</a></nav></details></aside>
-<main id="content" tabindex="-1"><h1>{escape(title)}</h1><p role="status">جارٍ تحميل المحتوى…</p><noscript>فعّل JavaScript لعرض محتوى الأكاديمية.</noscript></main>
-</div>
-<dialog id="search-dialog" aria-labelledby="search-title"><form method="dialog"><button>إغلاق</button></form>
-<h2 id="search-title">البحث العام</h2><label>عبارة البحث <input type="search" id="query"></label>
-<label>الفئة <select id="search-kind"><option value="">الكل</option></select></label><div id="results" aria-live="polite"></div></dialog>
-<p id="status" role="status" class="toast"></p>
-</body></html>
-''', encoding='utf-8')
+def referenced_files(data):
+    """Paths of every downloadable file that lessons and projects point to."""
+    paths = []
+    for lesson in data['lessons']:
+        if 'requirements' in lesson:
+            paths.append(lesson['requirements'])
+        paths += [file['path'] for file in lesson.get('companion_files', [])]
+    for project in data['projects']:
+        paths += [project[key] for key in ('sample', 'starter', 'implementation', 'tests') if key in project]
+        for milestone in project['milestones']:
+            paths += [file['url'] for file in milestone.get('files', [])]
+    return sorted(set(paths))
+
+
+def embed(path):
+    content = (ROOT / path).read_bytes()
+    try:
+        return {'text': content.decode('utf-8')}
+    except UnicodeDecodeError:
+        return {'base64': base64.b64encode(content).decode('ascii')}
+
+
+def bundle():
+    data = json.loads((ROOT / 'data/curriculum.json').read_text(encoding='utf-8'))
+    page_data = {
+        key: [{name: value for name, value in item.items() if name not in UNUSED[key]} for item in data[key]]
+        for key in UNUSED
+    }
+    for lesson in page_data['lessons']:
+        if 'solutions' in lesson:
+            lesson.pop('solution', None)  # the single legacy hint is shown only when exercises have no solutions
+    page_data['files'] = {path: embed(path) for path in referenced_files(data)}
+    # "<" is escaped so no lesson text can close the JSON script element early.
+    payload = (json.dumps(page_data, ensure_ascii=False, separators=(',', ':'))
+               .replace('<', '\\u003c').replace('\u2028', '\\u2028').replace('\u2029', '\\u2029'))
+    script = (SRC / 'app.js').read_text(encoding='utf-8')
+    styles = (SRC / 'app.css').read_text(encoding='utf-8')
+    assert '</script' not in script.lower(), 'app.js must not contain a closing script tag'
+    assert '</style' not in styles.lower(), 'app.css must not contain a closing style tag'
+    html = (SRC / 'template.html').read_text(encoding='utf-8')
+    for name, value in (
+        ('STAGES', str(len(data['stages']))), ('LESSONS', str(len(data['lessons']))),
+        ('PROJECTS', str(len(data['projects']))), ('CSS', styles.strip()), ('JS', script.strip()),
+        ('DATA', payload),
+    ):
+        html = html.replace('{{' + name + '}}', value)
+    return html
 
 
 def build():
-    data = json.loads((ROOT / 'data/curriculum.json').read_text())
-    for name, title in PAGES.items():
-        page(Path(name + '.html'), title, name)
-    for stage in data['stages']:
-        page(Path(stage['url']), stage['title'], 'stage', stage['id'])
-    for lesson in data['lessons']:
-        page(Path(lesson['url']), lesson['title'], 'lesson', lesson['id'])
-    for project in data['projects']:
-        page(Path(project['url']), project['title'], 'project', project['id'])
+    OUTPUT.write_text(bundle(), encoding='utf-8')
+    return OUTPUT
 
 
 if __name__ == '__main__':
-    build()
+    target = build()
+    print(f'{target.relative_to(ROOT)} · {target.stat().st_size / 1024:.0f} KiB')

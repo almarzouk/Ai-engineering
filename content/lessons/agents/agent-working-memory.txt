@@ -1,0 +1,163 @@
+=== meta
+id: agent-working-memory
+title: Working Memory: Trimming & Summarising History
+objective: قصّ سجل وكيل بميزانية رموز، ولخّص القديم منه، دون أن تفصل استدعاء أداة عن نتيجته.
+reference: https://developers.openai.com/api/docs/guides/conversation-state
+minutes: 30
+
+=== concept
+كل جولة في حلقة الوكيل تضيف رسائل: استدعاء أداة، ونتيجتها، ورد المساعد. السجل يكبر، وكل طلب يرسله كاملاً، فتزيد الرموز والتكلفة والزمن، وفي النهاية يتجاوز السجل نافذة السياق. الذاكرة العاملة working memory هي ما تختار إرساله في الطلب الحالي من هذا السجل، وليست السجل كله.
+
+القاعدة العملية ثلاث نقاط. أبقِ رسالة `system` دائماً، فهي تعليمات الوكيل. أبقِ الجولات الأخيرة كاملة لأن الحوار الجاري يعتمد عليها. ولخّص الأقدم في رسالة ملخص واحدة تتجدد كلما قُصّ شيء جديد. ويحكم القص ميزانية رموز تحددها أنت. المثال يقدّر الرمز بكلمة، وهذا تقريب للتوضيح. القياس الحقيقي يستعمل عدّاد المزوّد، كما في درس عدّ الرموز.
+
+قيدان لا يُكسران. الأول: استدعاء الأداة ونتيجتها وحدة واحدة. رسالة `assistant` فيها `tool_calls` ورسائل `tool` التي ترد عليها تبقى معاً أو تُحذف معاً. إن بقيت النتيجة بلا استدعائها فالسجل غير صالح. الثاني: التلخيص يفقد تفاصيل، لذلك لا تحذف الأصل. خزّن الرسائل المقصوصة كاملة خارج السياق، في قاعدة بيانات أو ملف، فتعود إليها عند الحاجة وتراجعها عند خطأ.
+
+=== use
+عميل يحادث مساعد دعم عن عدة طلبات، وتصير الجلسة 40 جولة. كل طلب جديد يحمل نتائج الأدوات القديمة كلها، فيبطؤ المساعد وترتفع فاتورة الرموز. إن قصصت بالعدّ من البداية قد تحذف نتيجة أداة وتبقي استدعاءها، فيرفض المزوّد الطلب أو يتصرف النموذج على سجل مشوه. وإن لخصت بإهمال فقد يضيع رقم طلب قاله العميل في أول الحوار.
+
+=== code
+import json
+
+HISTORY = [
+    {"role": "system", "content": "You are a support agent for a shop. Use tools for order facts."},
+    {"role": "user", "content": "Where is order A-17 and when will it arrive please"},
+    {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "function": {"name": "order_status", "arguments": '{"order_id": "A-17"}'}}]},
+    {"role": "tool", "tool_call_id": "c1", "content": '{"status": "shipped", "eta": "Friday"}'},
+    {"role": "assistant", "content": "Order A-17 shipped and should arrive on Friday."},
+    {"role": "user", "content": "Can you also check order B-02 for me today"},
+    {"role": "assistant", "content": None, "tool_calls": [{"id": "c2", "function": {"name": "order_status", "arguments": '{"order_id": "B-02"}'}}]},
+    {"role": "tool", "tool_call_id": "c2", "content": '{"status": "pending", "eta": "unknown"}'},
+    {"role": "assistant", "content": "Order B-02 is still pending."},
+    {"role": "user", "content": "Thanks, and what was the status of A-17 again"},
+]
+
+
+def tokens(message: dict) -> int:  # rough estimate: one word is one token
+    return len((message.get("content") or "").split()) + len(json.dumps(message.get("tool_calls", "")).split())
+
+
+def total(messages: list) -> int:
+    return sum(tokens(m) for m in messages)
+
+
+def units(messages: list) -> list:
+    """Group messages so a tool call and its results always stay together."""
+    grouped = []
+    for message in messages:
+        if message["role"] == "tool":
+            grouped[-1].append(message)
+        else:
+            grouped.append([message])
+    return grouped
+
+
+def fake_summary(dropped: list) -> str:  # a real system would ask a model here
+    facts = [" ".join(m["content"].split()[:5]) for m in dropped if m["role"] == "user"]
+    return "Summary of earlier turns (details may be missing): " + "; ".join(facts)
+
+
+def trim(history: list, budget: int, archive: list) -> list:
+    system, rest = history[0], units(history[1:])
+    kept, used = [], total([system]) + 20  # 20 tokens are reserved for the summary
+    for unit in reversed(rest):
+        if kept and used + total(unit) > budget:  # the newest unit is always kept
+            break
+        kept.insert(0, unit)
+        used += total(unit)
+    dropped = [m for unit in rest[:len(rest) - len(kept)] for m in unit]
+    archive.extend(dropped)  # the full text stays outside the context
+    summary = [{"role": "system", "content": fake_summary(dropped)}] if dropped else []
+    return [system, *summary, *[m for unit in kept for m in unit]]
+
+
+if __name__ == "__main__":
+    archive = []
+    trimmed = trim(HISTORY, budget=75, archive=archive)
+    print("before:", total(HISTORY), "tokens,", len(HISTORY), "messages")
+    print("after:", total(trimmed), "tokens,", len(trimmed), "messages")
+    print("roles:", [m["role"] for m in trimmed])
+    print("summary:", trimmed[1]["content"])
+    print("archived:", len(archive), "messages")
+
+=== output
+before: 86 tokens, 10 messages
+after: 67 tokens, 7 messages
+roles: ['system', 'system', 'user', 'assistant', 'tool', 'assistant', 'user']
+summary: Summary of earlier turns (details may be missing): Where is order A-17 and
+archived: 4 messages
+
+=== walkthrough
+- `HISTORY` عشر رسائل: تعليمات `system`، وجولتان كل منهما فيها استدعاء أداة ونتيجتها ورد، ثم سؤال جديد. `tokens` تقدّر حجم الرسالة بعدد كلمات محتواها واستدعاءاتها.
+- `units` تجمع الرسائل في وحدات، فرسالة `tool` تُضاف دائماً إلى وحدة الرسالة السابقة. وهكذا لا يفصل القص بين الاستدعاء ونتيجته.
+- `fake_summary` ملخّص مزيّف حتمي يأخذ أول خمس كلمات من أسئلة المستخدم المحذوفة. في النظام الحقيقي يلخص نموذج، وقد يطلب الملخص أن يحافظ على الأرقام والمعرّفات. الملخص هنا يحمل نص السؤال ويفقد الجواب `Friday`.
+- `trim` تبقي `system` وتحجز 20 رمزاً للملخص، ثم تضيف الوحدات من الأحدث إلى الأقدم ما دامت الميزانية تسمح. أحدث وحدة تبقى دائماً، حتى لو تجاوزت الميزانية. ما لم يتسع يُحفظ في `archive` ويُلخّص.
+- الخرج يبين انخفاض الرموز من 86 إلى 67، وبقاء أزواج الاستدعاء والنتيجة كاملة. الجولة الأقدم حُذفت بأربع رسائل وبقيت كاملة في `archive`، فلو سأل المستخدم عن تفاصيلها لأمكن الرجوع إليها.
+
+=== practice
+ضع ميزانية الرموز للسجل بحسب نافذة النموذج، واترك مجالاً للرد وللأدوات. لا تملأ النافذة بالسجل كله.
+
+أبقِ `system` أولاً دائماً، وأبقِ أحدث رسالة من المستخدم دائماً.
+
+قصّ بوحدات كاملة: استدعاء الأداة ونتائجه معاً. اختبر ذلك بفحص أن كل رسالة `tool` يسبقها استدعاء بمعرّفها.
+
+اطلب من نموذج التلخيص أن يحفظ المعرّفات والأرقام والقرارات، واحفظ الأصل في التخزين. لا تعتمد على الملخص وحده كمصدر للحقائق.
+
+سمِّ رسالة الملخص بوضوح، وضعها مرة واحدة تُحدَّث، ولا تكدّس ملخصات فوق ملخصات.
+
+=== mistake
+العَرَض: يعيد المزوّد خطأ HTTP 400 بعد القص، أو يكرر النموذج استدعاء أداة سبق تنفيذها. السبب الأول فصل نتيجة أداة عن استدعائها بقص رسالة واحدة. والثاني ملخص حذف نتيجة الأداة، فلم يعد النموذج يرى أنه استدعاها. التحقق: اكتب فحصاً يمر على القائمة المقصوصة ويتأكد أن لكل `tool_call_id` استدعاء سابقاً، وضع في الملخص النتائج الجوهرية لا الأسئلة فقط.
+
+=== comparison
+الأسلوب الهش يقص آخر N رسالة بالعدّ، فيقطع الأزواج وقد يحذف رسالة `system`، أو يرسل السجل كله حتى يفيض. الأسلوب المعروض يقص بميزانية رموز على وحدات كاملة، ويحفظ التعليمات وأحدث الجولات، ويلخص القديم، ويبقي الأصل خارج السياق.
+
+=== exercise
+شغّل `trim` بميزانية 60. أي الرسائل تبقى؟ وماذا يحدث لزوج الاستدعاء والنتيجة الذي لم يتسع؟
+--- solution
+استدعِ `trim(HISTORY, budget=60, archive=archive)`. الأدوار الباقية: `system` ثم الملخص ثم `assistant` ثم `user`. وحدة الاستدعاء والنتيجة لم تتسع فحُذفت كلها معاً لا نصفها، وفي `archive` سبع رسائل.
+
+=== exercise
+شغّل `trim` بميزانية 1000. كم رسالة تُحفظ في `archive`، وهل تُضاف رسالة ملخص؟
+--- solution
+الميزانية تكفي كل الوحدات، فتبقى `archive` فارغة (صفر رسائل) ولا تُضاف رسالة ملخص: القائمة المعادة هي السجل العشر رسائل كما هو، لأن شرط `if dropped` كاذب. لاحظ أن `trimmed[1]` رسالة المستخدم لا الملخص في هذه الحالة.
+
+=== exercise
+شغّل `trim` بميزانية 20، وهي أقل من حجم رسالة `system` وحدها تقريباً. هل تبقى أحدث رسالة للمستخدم؟ ولماذا تُترك هذه القاعدة في الكود؟
+--- solution
+نعم، الأدوار الباقية `system` والملخص و`user`، ومجموعها 43 رمزاً، أي فوق الميزانية. الشرط `if kept and ...` يمنع حذف أحدث وحدة. بدون ذلك يرسل الوكيل طلباً بلا سؤال المستخدم الحالي. تجاوز الميزانية هنا أهون من فقدان السؤال، لكنه إشارة إلى أن الميزانية صغيرة جداً.
+
+=== quiz
+q: لماذا تُعامل رسالة استدعاء الأداة ونتيجتها وحدة واحدة عند القص؟
+correct: لأن بقاء النتيجة بلا استدعائها أو العكس يجعل السجل غير صالح ويربك النموذج
+wrong: لأن الرسالتين تشتركان في العدد نفسه من الرموز
+wrong: لأن المزوّد يحسب الأداة رسالة واحدة
+why: كل `tool_call_id` يشير إلى استدعاء سابق، وفقدان أحد الطرفين يكسر هذا الارتباط. عدد الرموز لا يوحّد الرسالتين، وهما رسالتان منفصلتان عند المزوّد.
+
+=== quiz
+q: لماذا تحفظ الرسائل المقصوصة خارج السياق رغم وجود ملخص؟
+correct: لأن التلخيص يفقد تفاصيل، ويلزم الأصل للرجوع والمراجعة
+wrong: لأن الملخص أكبر من الأصل
+wrong: لأن المزوّد يطلب إرسال الأصل مع الملخص
+why: الملخص ضغط بفقد. الأصل المخزن يتيح استرجاع ما ضاع وتتبع الأخطاء. الملخص أصغر من الأصل بالتعريف، والمزوّد لا يطلب الأصل.
+
+=== quiz
+q: ماذا يفعل الكود إذا كانت أحدث وحدة وحدها أكبر من الميزانية؟
+correct: يبقيها ويتجاوز الميزانية، فلا يرسل طلباً بلا السؤال الحالي
+wrong: يحذفها ليلتزم بالميزانية
+wrong: يلخصها بدل إرسالها
+why: السؤال الحالي هو سبب الطلب، وحذفه يلغي الغرض. تلخيصه يفقد صياغته. الحل الصحيح تقليل ما قبله وتصحيح الميزانية.
+
+=== interview
+كيف تمنع سجل الوكيل من النمو بلا حد في جلسة طويلة؟
+--- answer
+أضع ميزانية رموز للسياق. أبقي رسالة `system` وأحدث الجولات كاملة، وألخّص الأقدم في رسالة ملخص واحدة تُحدَّث. أقص بوحدات تضم الاستدعاء ونتيجته، وأتحقق من ذلك باختبار. وأحفظ الرسائل الأصلية في تخزين خارجي لأن الملخص يفقد تفاصيل. وأقيس الرموز بعدّاد المزوّد لا بعدّ الكلمات.
+
+=== terms
+Working Memory | ما يُرسل إلى النموذج في الطلب الحالي من السجل، وهو جزء من السجل لا كله.
+Token Budget | أقصى عدد رموز تسمح به لسياق الطلب، تقرر بموجبه ما يبقى وما يُقص.
+Running Summary | رسالة واحدة تلخص الجولات القديمة المقصوصة وتُحدَّث مع كل قص جديد.
+Archive | تخزين خارج السياق يحفظ الرسائل الأصلية كاملة بعد قصها.
+
+=== takeaways
+- أبقِ `system` وأحدث الجولات، ولخّص الأقدم، وحدد ذلك بميزانية رموز.
+- لا تفصل استدعاء أداة عن نتيجته عند القص.
+- الملخص يفقد تفاصيل، فاحفظ الأصل خارج السياق.

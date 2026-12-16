@@ -1,0 +1,158 @@
+=== meta
+id: llm-batch-requests
+title: Batch Processing with JSONL
+objective: اكتب ملف طلبات دفعة بصيغة JSONL، ثم اربط ملفي النتائج والأخطاء بالطلبات عبر `custom_id` واستخرج الطلبات التي تحتاج إعادة إرسال.
+reference: https://developers.openai.com/api/docs/guides/batch
+minutes: 30
+
+=== concept
+بعض العمل لا يحتاج رداً فورياً: تصنيف أرشيف تذاكر قديم backfill، أو تشغيل مجموعة تقييم كاملة، أو إثراء آلاف المنتجات بوصف. واجهات الدفعات batch تأخذ مجموعة كبيرة من الطلبات وتعالجها خلال نافذة زمنية، مقابل سعر أقل وحدود منفصلة عن حدود الطلبات المتزامنة. دليل OpenAI يذكر خصماً بنسبة 50% ونافذة إكمال مدتها 24 ساعة، وتوثيق Anthropic يذكر الخصم نفسه وانتهاء الدفعة بعد 24 ساعة. الثمن أنك لا تعرف متى يصل كل رد داخل النافذة.
+
+ملف الدخل في OpenAI بصيغة JSONL: كائن JSON واحد في كل سطر، فيه `custom_id` فريد، و`method`، و`url` مثل `/v1/chat/completions`، و`body` هو جسم الطلب العادي نفسه. في Anthropic ترسل قائمة طلبات لكل منها `custom_id` و`params` بمعاملات Messages API نفسها.
+
+النتائج لا تصل بترتيب الطلبات، وكلا المزوّدين يقول ذلك صراحة، فتربطها بالطلبات عبر `custom_id` وحده. والفشل الجزئي طبيعي: في OpenAI تذهب الطلبات الناجحة إلى ملف المخرجات، والفاشلة إلى ملف أخطاء منفصل، ومنها ما انتهت نافذته قبل التنفيذ. في Anthropic لكل نتيجة نوع: `succeeded` أو `errored` أو `canceled` أو `expired`. عملك أن تجمع الفاشل وتعيد إرساله في دفعة جديدة.
+
+=== use
+فريق الدعم يريد تصنيف 40 ألف تذكرة قديمة لبناء تقرير. إرسالها طلباً طلباً يصطدم بحدود المعدل ويكلف السعر الكامل. الدفعة تحل الأمرين، لكن أول تجربة ربطت النتائج بالترتيب، فحصلت ثلث التذاكر على تصنيف تذكرة أخرى. وتجربة ثانية تجاهلت ملف الأخطاء، فاختفت مئات التذاكر من التقرير دون أن يلاحظ أحد.
+
+=== code
+import json
+import tempfile
+from pathlib import Path
+
+TICKETS = {
+    "ticket-001": "I was charged twice for order 1182.",
+    "ticket-002": "My parcel has not arrived after ten days.",
+    "ticket-003": "The kettle arrived broken, I want to send it back.",
+    "ticket-004": "Where can I download my invoice?",
+}
+SYSTEM = "Classify the ticket as billing, shipping, returns or other. Reply with one word."
+
+
+def write_input(path: Path, tickets: dict, model: str) -> int:
+    with path.open("w", encoding="utf-8") as file:
+        for custom_id, text in tickets.items():
+            body = {"model": model, "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": text}]}
+            line = {"custom_id": custom_id, "method": "POST", "url": "/v1/chat/completions", "body": body}
+            file.write(json.dumps(line, ensure_ascii=False) + "\n")
+    return len(tickets)
+
+
+def reply(custom_id: str, label: str) -> dict:
+    body = {"choices": [{"message": {"role": "assistant", "content": label}, "finish_reason": "stop"}]}
+    return {"id": f"batch_req_{custom_id[-3:]}", "custom_id": custom_id, "response": {"status_code": 200, "body": body}, "error": None}
+
+
+# Recorded result files: output lines arrive in any order, failed requests are in the error file.
+OUTPUT_LINES = [reply("ticket-003", "returns"), reply("ticket-001", "billing"), reply("ticket-004", "billing")]
+ERROR_LINES = [{"id": "batch_req_002", "custom_id": "ticket-002", "response": None,
+                "error": {"code": "batch_expired", "message": "This request could not be executed before the completion window expired."}}]
+
+
+def read_jsonl(path: Path) -> list:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def join_results(input_path: Path, output_path: Path, error_path: Path):
+    requested = [line["custom_id"] for line in read_jsonl(input_path)]
+    done = {line["custom_id"]: line["response"]["body"]["choices"][0]["message"]["content"]
+            for line in read_jsonl(output_path) if line["response"]["status_code"] == 200}
+    failed = {line["custom_id"]: line["error"]["code"] for line in read_jsonl(error_path)}
+    missing = [custom_id for custom_id in requested if custom_id not in done and custom_id not in failed]
+    retry = [custom_id for custom_id in requested if custom_id not in done]
+    return requested, done, failed, missing, retry
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        print("input lines:", write_input(folder / "input.jsonl", TICKETS, "demo-model"))
+        (folder / "output.jsonl").write_text("".join(json.dumps(line) + "\n" for line in OUTPUT_LINES), encoding="utf-8")
+        (folder / "errors.jsonl").write_text("".join(json.dumps(line) + "\n" for line in ERROR_LINES), encoding="utf-8")
+        print("output order:", [line["custom_id"] for line in read_jsonl(folder / "output.jsonl")])
+        requested, done, failed, missing, retry = join_results(
+            folder / "input.jsonl", folder / "output.jsonl", folder / "errors.jsonl")
+    for custom_id in requested:
+        print(f"{custom_id}: {done.get(custom_id) or 'failed (' + failed.get(custom_id, 'missing') + ')'}")
+    print(f"succeeded {len(done)}, failed {len(failed)}, missing {len(missing)}")
+    print("retry:", retry)
+
+=== output
+input lines: 4
+output order: ['ticket-003', 'ticket-001', 'ticket-004']
+ticket-001: billing
+ticket-002: failed (batch_expired)
+ticket-003: returns
+ticket-004: billing
+succeeded 3, failed 1, missing 0
+retry: ['ticket-002']
+
+=== walkthrough
+- `write_input` تكتب سطراً لكل تذكرة: `custom_id` هو معرّف التذكرة نفسه، و`body` جسم Chat Completions العادي. الكتابة داخل مجلد مؤقت حتى لا يبقى أي ملف بعد التشغيل.
+- `OUTPUT_LINES` و`ERROR_LINES` ملفا نتائج مسجلان بالشكل الموثق: كل سطر ناجح فيه `response` برمز الحالة والجسم، وكل سطر فاشل فيه `response` فارغ و`error` برمز مثل `batch_expired`.
+- سطر `output order` يُظهر أن ملف المخرجات بدأ بالتذكرة الثالثة. لو ربطت بالترتيب لأخذت التذكرة الأولى تصنيف الثالثة.
+- `join_results` تبني قاموساً من `custom_id` إلى النتيجة، ثم تمر على قائمة الطلبات الأصلية. ما ليس في المخرجات ولا في الأخطاء يُحسب `missing`، لأن غياب السطر نفسه حالة يجب أن تراها.
+- `retry` هي الطلبات التي لم تنجح، بغض النظر عن السبب. منها تبني ملف الدفعة التالية.
+
+=== practice
+اجعل `custom_id` معرّفاً من نظامك، مثل رقم التذكرة، لا رقم السطر. تحقق قبل الرفع من أن المعرّفات فريدة وأن كل سطر JSON صالح. احفظ ملف الدخل حتى تستخرج منه سطور إعادة الإرسال كما هي. اقرأ ملف الأخطاء دائماً، وقارن عدد النتائج بعدد الطلبات. افصل الأخطاء التي تفيد إعادتها، مثل انتهاء النافذة وأخطاء الخادم، عن أخطاء الطلب التي ستفشل مرة أخرى حتى تصلحها.
+
+=== mistake
+العَرَض: التقرير يعرض تصنيفاً لا يناسب نص التذكرة في جزء من السطور. السبب ربط النتائج بالترتيب بدل `custom_id`. للتحقق اطبع أول عشرة `custom_id` من ملف الدخل ومن ملف المخرجات جنباً إلى جنب. عَرَض آخر: عدد السطور في التقرير أقل من عدد الطلبات، وسببه تجاهل ملف الأخطاء أو السطور الغائبة.
+
+=== comparison
+الأسلوب الهش يرسل الأرشيف كله بطلبات متزامنة متوازية، ثم يعيد المحاولة عند كل 429، أو يرسل دفعة ويقرأ المخرجات بالترتيب ويفترض أنها كاملة. الأسلوب المعروض يكتب ملفاً بمعرّفات من النظام، ويربط النتائج بالمعرّف، ويحسب الناجح والفاشل والغائب، ويخرج قائمة إعادة الإرسال.
+
+=== bridge
+في Laravel تجمع مهام الطابور بـ `Bus::batch([...])->dispatch()` وتتابع الفاشل منها بـ `failedJobs` و`then` و`catch`. الفكرة واحدة: مهام كثيرة تُعالج لاحقاً وتفشل جزئياً. الفرق أن دفعة Laravel يشغلها عمّالك وتعيد المحاولة حسب إعداداتك، أما دفعة المزوّد فتعمل على خوادمه وتعيد إليك ملفاً، وإعادة إرسال الفاشل مسؤوليتك.
+
+=== exercise
+احذف `reply("ticket-004", "billing")` من `OUTPUT_LINES` لتحاكي سطراً غائباً. ماذا يطبع المثال؟
+--- solution
+يصبح السطر `ticket-004: failed (missing)`، والملخص `succeeded 2, failed 1, missing 1`، وقائمة الإعادة `['ticket-002', 'ticket-004']`. الطلب لم يظهر في أي ملف، و`join_results` تكشفه لأنها تبدأ من قائمة الطلبات الأصلية لا من ملفات النتائج.
+
+=== exercise
+اكتب دالة `write_retry(input_path, retry, retry_path)` تنسخ سطور الدخل الأصلية للمعرّفات الفاشلة إلى ملف جديد، وشغّلها داخل المجلد المؤقت.
+--- solution
+اقرأ السطور بـ `read_jsonl(input_path)` واحتفظ بما يحقق `line["custom_id"] in set(retry)`، ثم اكتب كل سطر بـ `json.dumps(line, ensure_ascii=False) + "\n"`. مع البيانات الأصلية يحتوي الملف سطراً واحداً لـ `ticket-002` بنص رسالته نفسه. النسخ من ملف الدخل يضمن أن الإعادة ترسل الطلب نفسه حرفياً.
+
+=== exercise
+اكتب دالة `duplicate_ids(path)` تعيد المعرّفات المكررة في ملف الدخل. جرّبها بعد إضافة السطر الأول مرة ثانية إلى نهاية الملف.
+--- solution
+اجمع `ids = [line["custom_id"] for line in read_jsonl(path)]` وأعد `sorted({i for i in ids if ids.count(i) > 1})`. بعد تكرار السطر الأول تكون النتيجة `['ticket-001']`. التوثيق يشترط معرّفاً فريداً لكل طلب، فشغّل الفحص قبل الرفع.
+
+=== quiz
+q: وصل ملف المخرجات وأول سطر فيه لطلب كان الثالث في ملف الدخل. ما الصحيح؟
+correct: هذا متوقع، والربط يكون عبر `custom_id`
+wrong: الدفعة فاسدة ويجب إعادة إرسالها كاملة
+wrong: أعد ترتيب المخرجات حسب `id` السطر ثم اربطها بالترتيب
+why: المزوّدان يصرحان بأن الترتيب غير مضمون. `id` معرّف داخلي لسطر النتيجة ولا يحمل ترتيب الدخل، و`custom_id` وحده يربط النتيجة بطلبك.
+
+=== quiz
+q: متى تختار واجهة الدفعات بدل الطلبات المتزامنة؟
+correct: لتصنيف أرشيف تذاكر قديم يكفي أن يجهز خلال يوم
+wrong: للرد على عميل ينتظر في نافذة المحادثة
+wrong: لاقتراح تصنيف أثناء كتابة الموظف للتذكرة
+why: الدفعة تقايض زمن الاستجابة بالسعر والحدود. ما ينتظره مستخدم الآن يحتاج طلباً متزامناً.
+
+=== quiz
+q: انتهت الدفعة و3 طلبات من 1000 في ملف الأخطاء. ما الخطوة الصحيحة؟
+correct: تفصل سبب كل خطأ، ثم ترسل القابل للإعادة في دفعة جديدة
+wrong: تعيد إرسال الدفعة كاملة حتى تكون النتائج من تشغيل واحد
+wrong: تتجاهلها لأن نسبتها صغيرة
+why: الفشل الجزئي طبيعي. إعادة الدفعة كاملة تدفع ثمن 997 طلباً ناجحاً مرة ثانية، وتجاهل الأخطاء يُسقط بيانات من التقرير بصمت.
+
+=== interview
+كيف تبني خط معالجة دفعات موثوقاً لتصنيف أرشيف كبير؟
+--- answer
+أكتب ملف JSONL بسطر لكل عنصر و`custom_id` من نظامي، وأتحقق من تفرد المعرّفات قبل الرفع. بعد انتهاء الدفعة أقرأ ملف المخرجات وملف الأخطاء وأربط كل نتيجة بطلبها عبر `custom_id`، لأن الترتيب غير مضمون. أحسب الناجح والفاشل والغائب مقارنة بملف الدخل. ثم أنسخ سطور الفاشل القابل للإعادة من ملف الدخل إلى دفعة جديدة، وأسجل الأخطاء الدائمة لأصلحها.
+
+=== terms
+Batch API | واجهة تعالج مجموعة طلبات خلال نافذة زمنية بسعر أقل وحدود منفصلة.
+JSONL | ملف نصي فيه كائن JSON كامل في كل سطر.
+custom_id | معرّف تضعه لكل طلب في الدفعة، وتربط به النتيجة لأن الترتيب غير مضمون.
+
+=== takeaways
+- الدفعات تقايض زمن الرد بسعر أقل، فاستعملها لما لا ينتظره مستخدم.
+- اربط النتائج بـ `custom_id` وحده، واقرأ ملف الأخطاء دائماً.
+- احسب الناجح والفاشل والغائب، وأعد إرسال الفاشل من ملف الدخل الأصلي.

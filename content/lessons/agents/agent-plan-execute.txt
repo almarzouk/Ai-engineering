@@ -1,0 +1,171 @@
+=== meta
+id: agent-plan-execute
+title: Plan, Execute, Verify
+objective: اطلب من النموذج خطة منظمة، وافحصها قبل التنفيذ، ونفّذها خطوة خطوة، وتحقق من النتيجة بالكود مع إعادة تخطيط واحدة.
+reference: https://docs.langchain.com/oss/python/langgraph/workflows-agents
+minutes: 35
+
+=== concept
+في المهام الطويلة لا يكفي أن يقرر النموذج خطوة واحدة في كل جولة. نمط plan-execute يطلب منه أولاً خطة كاملة، قائمة خطوات منظمة بصيغة JSON، ثم ينفذها الكود خطوة بعد خطوة. ميزته أن الخطة تُرى وتُفحص قبل أن يتحرك أي شيء، بدل أن تُكتشف الأخطاء بعد وقوع الآثار.
+
+الخطة مخرج نموذج، فتعامل معها كأي مدخل غير موثوق. قبل التنفيذ تفحص ثلاثة أمور: كل أداة في الخطة ضمن قائمة مسموحة، ومعاملاتها بالشكل المتوقع، وعدد الخطوات لا يتجاوز حداً ثابتاً. خطة لا تنجح في الفحص لا تُنفَّذ منها خطوة واحدة.
+
+بعد التنفيذ تتحقق بالكود من الحالة النهائية. لا تسأل النموذج هل نجح، فهو يجيب بثقة في الحالتين. اكتب دالة تقرأ الحالة وتعيد قائمة المشكلات. إن لم تكن فارغة تعيد إلى المخطط المشكلات وتطلب خطة جديدة. أعد التخطيط مرة واحدة فقط، فإن لم يُصلح فاختم الحالة بفشل واضح وحوّلها إلى إنسان. بدون هذا الحد قد تدور الحلقة بين خطط خاطئة بلا نهاية.
+
+=== use
+يطلب مدير الحسابات: "اعتمد الفواتير المؤكدة بنكياً، وذكّر أصحاب المتأخرة". النموذج يضع خطة فيها أربع خطوات، لكنه ينسى فاتورة. دون تحقق يعلن أنه أنهى، وتبقى فاتورة مؤكدة غير مسجلة مدفوعة. ولو اقترح خطوة `delete_invoice` غير المسموحة فبدون فحص مسبق تُنفَّذ قبل أن ينتبه أحد.
+
+=== code
+import json
+import re
+
+MAX_STEPS = 4
+PLANS = [  # recorded model replies: the first plan forgets I-3
+    '[{"tool": "mark_paid", "args": {"invoice_id": "I-1"}}, {"tool": "send_reminder", "args": {"invoice_id": "I-2"}}]',
+    '[{"tool": "mark_paid", "args": {"invoice_id": "I-3"}}]',
+]
+
+
+def new_state() -> dict:
+    return {"invoices": {"I-1": {"confirmed": True, "paid": False, "overdue": False, "reminded": False},
+                         "I-2": {"confirmed": False, "paid": False, "overdue": True, "reminded": False},
+                         "I-3": {"confirmed": True, "paid": False, "overdue": False, "reminded": False}}}
+
+
+TOOLS = {
+    "mark_paid": lambda state, invoice_id: state["invoices"][invoice_id].update(paid=True),
+    "send_reminder": lambda state, invoice_id: state["invoices"][invoice_id].update(reminded=True),
+}
+
+
+def validate_plan(raw: str) -> list:
+    plan = json.loads(raw)
+    if not isinstance(plan, list) or not 1 <= len(plan) <= MAX_STEPS:
+        raise ValueError(f"Plan must have 1 to {MAX_STEPS} steps")
+    for step in plan:
+        if step.get("tool") not in TOOLS:
+            raise ValueError("Tool not allowed: " + str(step.get("tool")))
+        args = step.get("args", {})
+        if set(args) != {"invoice_id"} or not re.fullmatch(r"I-\d+", str(args["invoice_id"])):
+            raise ValueError("Bad arguments for " + step["tool"])
+    return plan
+
+
+def verify(state: dict) -> list:
+    problems = []
+    for name, invoice in sorted(state["invoices"].items()):
+        if invoice["confirmed"] and not invoice["paid"]:
+            problems.append(f"{name} is confirmed but not paid")
+        if invoice["overdue"] and not invoice["reminded"]:
+            problems.append(f"{name} is overdue but not reminded")
+    return problems
+
+
+def scripted_planner(feedback: list) -> str:  # a real planner would send the feedback to the model
+    return PLANS[1 if feedback else 0]
+
+
+def run(state: dict, planner) -> str:
+    feedback = []
+    for attempt in (1, 2):  # the first plan and at most one re-plan
+        plan = validate_plan(planner(feedback))  # nothing runs before this passes
+        for step in plan:
+            TOOLS[step["tool"]](state, **step["args"])
+        feedback = verify(state)
+        print(f"plan {attempt}: {len(plan)} steps, problems: {feedback or 'none'}")
+        if not feedback:
+            return "verified"
+    return "failed after re-plan"
+
+
+if __name__ == "__main__":
+    print(run(new_state(), scripted_planner))
+    try:
+        validate_plan('[{"tool": "delete_invoice", "args": {"invoice_id": "I-1"}}]')
+    except ValueError as error:
+        print("rejected before running:", error)
+
+=== output
+plan 1: 2 steps, problems: ['I-3 is confirmed but not paid']
+plan 2: 1 steps, problems: none
+verified
+rejected before running: Tool not allowed: delete_invoice
+
+=== walkthrough
+- `PLANS` ردّان مسجلان بصيغة JSON. الخطة الأولى تعتمد `I-1` وتذكّر `I-2` وتنسى `I-3`. `new_state` يبني ثلاث فواتير: `I-1` و`I-3` مؤكدتان وغير مدفوعتين، و`I-2` متأخرة.
+- `TOOLS` أداتان حتميتان تغيّران الحالة. أي أداة غير هذه القائمة مرفوضة.
+- `validate_plan` تحلل JSON وتفحص عدد الخطوات واسم الأداة وشكل المعاملات. ترفع `ValueError` عند أول مخالفة، فلا يُنفَّذ شيء من الخطة.
+- `verify` هي التحقق بالكود: تقرأ الحالة وتعيد قائمة جمل تصف ما ينقص، وقائمة فارغة تعني النجاح.
+- `run` تنفذ محاولتين على الأكثر. تطلب الخطة من `planner` مع ملاحظات التحقق السابقة، وتفحصها، وتنفذها، ثم تتحقق. `scripted_planner` يعيد الخطة الثانية عندما تصله ملاحظات، وهو مكان إرسالها إلى النموذج في نظام حقيقي.
+- الخرج يبين الخطة الأولى وفيها مشكلة، ثم الخطة الثانية بخطوة واحدة تنهي المشكلة وتعيد `verified`. السطر الأخير يبين أن خطة بأداة `delete_invoice` رُفضت قبل التنفيذ.
+
+=== practice
+اطلب من النموذج خطة بصيغة JSON ثابتة، وتحقق بمخطط أو بدالة قبل أي تنفيذ.
+
+اجعل قائمة الأدوات المسموحة صريحة، وحدد عدد خطوات أقصى معقولاً للمهمة.
+
+نفّذ بالكود لا بالنموذج. الخطوة تعيد نتيجة أو خطأ، والتنفيذ لا يعيد تفسير الخطة.
+
+اكتب دالة تحقق تقرأ الحالة الفعلية، ولا تثق بجملة "تم" من النموذج.
+
+أعد التخطيط مرة واحدة مع ملاحظات التحقق، ثم أوقف المسار وسلّمه لإنسان.
+
+الأدوات ذات الأثر الذي لا يُعكس تحتاج موافقة بشرية قبل التنفيذ مهما كانت الخطة صحيحة.
+
+=== mistake
+العَرَض: يعلن الوكيل نجاح المهمة وتبقى الحالة ناقصة، أو تُنفَّذ خطوة لم يُرد أحد تنفيذها. السبب الأول غياب التحقق بالكود والاكتفاء بقول النموذج. والثاني تنفيذ الخطة بلا فحص مسبق. التحقق: اكتب اختباراً يعطي المخطط خطة ناقصة ويتوقع أن `verify` تعيد مشكلة، وآخر يعطيه أداة خارج القائمة ويتأكد أن الحالة لم تتغير.
+
+=== comparison
+الأسلوب الهش ينفذ ما يقترحه النموذج خطوة بخطوة دون خطة، ثم يصدق قوله بالنجاح. الأسلوب المعروض يطلب الخطة كاملة، ويفحصها، وينفذها، ويتحقق من الحالة بالكود، ويعيد التخطيط مرة واحدة فقط.
+
+=== exercise
+اجعل الخطة الثانية `send_reminder` على `I-3` بدل `mark_paid`، وشغّل `run`. ماذا يحدث؟
+--- solution
+عدّل `PLANS[1]` إلى `'[{"tool": "send_reminder", "args": {"invoice_id": "I-3"}}]'`. تنفذ الخطة لكن `verify` تعيد المشكلة نفسها `I-3 is confirmed but not paid` للمرة الثانية، فتعيد `run` القيمة `failed after re-plan`. لا توجد محاولة ثالثة، وهذا هو الحد المقصود.
+
+=== exercise
+اجعل الخطة الأولى خمس خطوات `mark_paid` على `I-1`. هل تتغير الحالة قبل الرفض؟
+--- solution
+`MAX_STEPS` يساوي 4، فترفع `validate_plan` الخطأ `Plan must have 1 to 4 steps` قبل أن تنفذ `run` شيئاً. حالة `I-1` تبقى `paid: False`. الفحص يسبق التنفيذ كله، لا خطوة بخطوة.
+
+=== exercise
+أضف إلى `verify` القاعدة: فاتورة مدفوعة غير مؤكدة مشكلة، `problems.append(f"{name} is paid without confirmation")`. اجعل الخطة الأولى تضيف `mark_paid` على `I-2`. ماذا يعيد `run`؟
+--- solution
+ضع القاعدة داخل الحلقة قبل شرط `overdue`. الخطة الأولى تنتج المشكلات `I-2 is paid without confirmation` و`I-2 is overdue but not reminded` و`I-3 is confirmed but not paid`. الخطة الثانية تصلح `I-3` فقط، فتبقى مشكلتا `I-2` ويعيد `run` القيمة `failed after re-plan`. التحقق بالكود التقط خطأً سمحت به قائمة الأدوات لأن الأداة نفسها مسموحة.
+
+=== quiz
+q: لماذا تفحص الخطة كلها قبل تنفيذ أي خطوة منها؟
+correct: لأن خطوة مرفوضة في منتصف الخطة تأتي بعد آثار الخطوات السابقة التي لا تُسترد
+wrong: لأن النموذج لا يستطيع كتابة خطة بدون فحص
+wrong: لأن الفحص يجعل التنفيذ أسرع
+why: الفحص المسبق يمنع تنفيذ جزء من خطة سيئة. النموذج يكتب الخطة، لكن مخرجه غير موثوق. السرعة ليست الهدف.
+
+=== quiz
+q: كيف تعرف أن المهمة اكتملت فعلاً؟
+correct: بدالة تقرأ الحالة الفعلية وتعيد المشكلات
+wrong: بسؤال النموذج هل أنهى
+wrong: بعدّ الخطوات المنفذة ومقارنتها بالخطة
+why: النموذج قد يعلن النجاح وهو مخطئ. وتنفيذ كل الخطوات لا يعني أن الخطة نفسها كانت تكفي، كما حدث مع الفاتورة المنسية.
+
+=== quiz
+q: ما سبب تحديد إعادة تخطيط واحدة؟
+correct: ليبقى عدد الاستدعاءات محدوداً ولا تدور الحلقة بين خطط خاطئة
+wrong: لأن المحاولة الثانية تنجح دائماً
+wrong: لأن المخطط يعجز عن قراءة ملاحظات التحقق
+why: الحد يجعل أسوأ حالة معروفة، ثم يتولى إنسان ما فشل. لا ضمان لنجاح الثانية، والمخطط يستفيد من الملاحظات إن أُرسلت إليه.
+
+=== interview
+كيف تجعل وكيلاً يعمل بخطة طويلة آمناً؟
+--- answer
+أطلب خطة منظمة وأفحصها قبل التنفيذ: أدوات من قائمة مسموحة، ومعاملات بالشكل المتوقع، وعدد خطوات محدود. أنفذ بالكود، ثم أتحقق من الحالة النهائية بدالة تقرأ البيانات لا بكلام النموذج. عند وجود مشكلات أعيد التخطيط مرة واحدة بإرسالها إلى النموذج، فإن بقي الفشل أحوّل المهمة إلى إنسان. والأدوات التي لا تُعكس تمر بموافقة بشرية.
+
+=== terms
+Plan-Execute | نمط يطلب خطة كاملة من النموذج، ثم ينفذها الكود، ثم يتحقق من النتيجة.
+Allow-list | قائمة صريحة بما يُسمح به، وكل ما خارجها يُرفض.
+Verification | فحص بالكود للحالة النهائية يقرر نجاح المهمة، لا يعتمد على قول النموذج.
+Re-plan | طلب خطة جديدة تُرسل إليها مشكلات التحقق، ويُسمح به مرة واحدة هنا.
+
+=== takeaways
+- افحص الخطة بقائمة مسموحة وحد خطوات قبل تنفيذ أي شيء.
+- تحقق من الحالة النهائية بالكود، ولا تثق بإعلان النموذج.
+- أعد التخطيط مرة واحدة ثم سلّم المهمة لإنسان.

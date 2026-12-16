@@ -1,0 +1,166 @@
+=== meta
+id: llm-local-ollama
+title: Run a Local Model with Ollama
+objective: شغّل نموذجاً على جهازك بـ Ollama، واعرض النماذج المتاحة، ثم أرسل إليه طلب المحادثة نفسه بتغيير العنوان فقط.
+reference: https://docs.ollama.com/api/openai-compatibility
+minutes: 30
+live_command: python3 example.py --live
+live_env: LLM_BASE_URL, LLM_API_KEY
+
+=== concept
+النموذج اللغوي ملف أوزان weights، أي ملايين أو مليارات من الأرقام التي تعلّمها في التدريب. خادم الاستدلال inference server برنامج يحمّل هذا الملف في الذاكرة ويستقبل الطلبات عبر HTTP. Ollama خادم استدلال تشغّله على جهازك، ويعرض واجهة متوافقة مع OpenAI على `http://localhost:11434/v1`. لذلك يعمل كود الدرس السابق معه كما هو، بتغيير `LLM_BASE_URL` فقط. مكتبات العميل تطلب قيمة للمفتاح، والخادم المحلي يتجاهلها.
+
+ثلاثة أوامر تكفي للبدء. `ollama pull <model>` ينزّل نموذجاً من مكتبة Ollama. `ollama list` يعرض النماذج الموجودة على جهازك. `ollama serve` يشغّل الخادم من الطرفية، وتطبيق Ollama المكتبي يشغّله تلقائياً. من الكود تعرف النماذج المتاحة بطلب `GET /v1/models`.
+
+النموذج المحلي يمنحك خصوصية، فالبيانات لا تغادر جهازك. ويعمل دون إنترنت، ودون فاتورة لكل رمز، فهو مناسب للتطوير والاختبارات. في المقابل تحدّه ذاكرة جهازك وسرعته، والنماذج الصغيرة أضعف بوضوح من النماذج السحابية الكبيرة. ونافذة السياق التي يخصصها Ollama افتراضياً قد تكون أصغر مما يدعمه النموذج. أغلب النماذج المحلية مكمَّمة quantized: أوزانها محفوظة بدقة أقل، مثل 4 بتات بدل 16، فتأخذ ذاكرة أقل مقابل خسارة صغيرة في الجودة.
+
+=== use
+فريقك يطوّر مصنّف رسائل دعم، ولا يريد إرسال رسائل العملاء إلى خدمة خارجية أثناء التطوير، ولا دفع ثمن آلاف الطلبات في الاختبارات. تشغّل نموذجاً محلياً وتوجّه إليه الكود بمتغير بيئة. لكن الخطأ أن تحكم على جودة الميزة من نموذج صغير: ما ينجح محلياً قد يفشل في الإنتاج والعكس. قِس الجودة على النموذج الذي ستستعمله فعلاً.
+
+=== code
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+# Shaped like real replies from a local Ollama server, with placeholder model names.
+RECORDED_MODELS = {
+    "object": "list",
+    "data": [
+        {"id": "demo-small:1b", "object": "model", "created": 1700000000, "owned_by": "library"},
+        {"id": "demo-large:8b", "object": "model", "created": 1700000000, "owned_by": "library"},
+    ],
+}
+RECORDED_CHAT = {
+    "object": "chat.completion",
+    "model": "demo-small:1b",
+    "choices": [{"index": 0, "message": {"role": "assistant", "content": "A refund policy explains when and how a customer gets money back."}, "finish_reason": "stop"}],
+    "usage": {"prompt_tokens": 23, "completion_tokens": 14, "total_tokens": 37},
+}
+
+
+def call(path: str, body: dict = None) -> dict:
+    """GET when body is None, POST otherwise. Only the base URL decides local or cloud."""
+    request = urllib.request.Request(
+        os.environ["LLM_BASE_URL"].rstrip("/") + path,
+        data=json.dumps(body).encode("utf-8") if body is not None else None,
+        headers={"Authorization": "Bearer " + os.environ["LLM_API_KEY"], "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        sys.exit(f"HTTP {error.code}: {error.read().decode('utf-8')[:300]}")
+    except urllib.error.URLError as error:
+        sys.exit(f"Cannot reach {os.environ['LLM_BASE_URL']}: {error.reason}. Is the server running?")
+
+
+def pick_model(models: dict) -> str:
+    names = [item["id"] for item in models["data"]]
+    if not names:
+        sys.exit("The server has no models. Pull one first.")
+    return os.environ.get("LLM_MODEL") or names[0]
+
+
+def build_request(model: str, question: str) -> dict:
+    return {"model": model, "messages": [
+        {"role": "system", "content": "Answer in one short sentence."},
+        {"role": "user", "content": question},
+    ]}
+
+
+def summarize(models: dict, response: dict) -> str:
+    choice, usage = response["choices"][0], response["usage"]
+    return (
+        f"models: {', '.join(item['id'] for item in models['data'])}\n"
+        f"used: {response['model']}\n"
+        f"answer: {choice['message']['content'].strip()}\n"
+        f"finish_reason: {choice['finish_reason']}, tokens: {usage['prompt_tokens']} in + {usage['completion_tokens']} out"
+    )
+
+
+if __name__ == "__main__":
+    live = "--live" in sys.argv
+    models = call("/models") if live else RECORDED_MODELS
+    body = build_request(pick_model(models), "What does a refund policy describe?")
+    response = call("/chat/completions", body) if live else RECORDED_CHAT
+    print(summarize(models, response))
+
+=== output
+models: demo-small:1b, demo-large:8b
+used: demo-small:1b
+answer: A refund policy explains when and how a customer gets money back.
+finish_reason: stop, tokens: 23 in + 14 out
+
+=== walkthrough
+- `RECORDED_MODELS` و`RECORDED_CHAT` ردّان مسجّلان من خادم محلي بأسماء نماذج مثال. الأول شكل قائمة النماذج: حقل `data` فيه عنصر لكل نموذج ومعرّفه في `id`.
+- `call` ترسل `GET` إذا لم يكن هناك جسم، و`POST` إذا وُجد. العنوان والمفتاح من البيئة، فلا شيء في الكود يميّز Ollama عن مزوّد سحابي.
+- `call` تعالج حالتين بسطر واحد بدل traceback: خطأ HTTP، مثل اسم نموذج غير موجود، وخادم لا يرد، وهو أشهر خطأ عند العمل المحلي.
+- `pick_model` تأخذ `LLM_MODEL` إن وُجد، وإلا أول نموذج في القائمة. ولهذا لا يحتاج الوضع الحي إلى `LLM_MODEL`.
+- `build_request` و`summarize` هما نفس منطق الدرس السابق. الوضع المسجَّل والوضع الحي يمران بهما معاً، والفرق الوحيد مصدر الرد.
+
+=== practice
+بعد تثبيت Ollama نزّل نموذجاً صغيراً بـ `ollama pull <model>`، وخذ اسمه من مكتبة Ollama. تأكد بـ `ollama list` أنه موجود. ثم عرّف `LLM_BASE_URL=http://localhost:11434/v1` و`LLM_API_KEY=local` وشغّل `python3 example.py --live`.
+
+اختر حجم النموذج حسب ذاكرة جهازك، فالنموذج الأكبر من الذاكرة يعمل ببطء شديد أو لا يعمل. افحص السياق المخصص بـ `ollama ps`، وكبّره عند الحاجة بالمتغير `OLLAMA_CONTEXT_LENGTH` عند تشغيل الخادم. استعمل النموذج المحلي للتطوير والاختبارات، وقِس الجودة على نموذج الإنتاج.
+
+=== mistake
+العرَض: `Cannot reach http://localhost:11434/v1 ... Connection refused`. السبب أن خادم Ollama لا يعمل. شغّله بـ `ollama serve` أو افتح التطبيق، ثم تحقق بـ `curl http://localhost:11434/v1/models`. عرَض آخر: `HTTP 404` مع رسالة أن النموذج غير موجود، وسببه اسم في `LLM_MODEL` لم يُنزَّل. قارنه حرفياً بما يطبعه `ollama list`، بما في ذلك الجزء بعد النقطتين.
+
+=== comparison
+الأسلوب الهش يكتب كوداً خاصاً لكل خادم، فيصير للتطوير مسار وللإنتاج مسار آخر لا يُختبر. الأسلوب المعروض يستعمل الواجهة المتوافقة نفسها، فينتقل الكود بين المحلي والسحابي بتغيير متغيري بيئة، ويبقى منطق التحليل والتحقق واحداً.
+
+=== bridge
+الفكرة مألوفة في Laravel: `.env` المحلي يوجّه البريد إلى `log` وقاعدة البيانات إلى SQLite، و`.env` الإنتاج يوجّههما إلى خدمات حقيقية. هنا `LLM_BASE_URL` يلعب الدور نفسه. الفرق المهم أن بديل البريد المحلي لا يغيّر محتوى الرسالة، أما النموذج المحلي فيعطي إجابات مختلفة وأضعف. نجاح الاختبار محلياً يثبت أن الكود سليم، ولا يثبت جودة الإجابات.
+
+=== exercise
+شغّل الوضع المسجَّل مع `LLM_MODEL=demo-large:8b`، واطبع اسم النموذج في جسم الطلب.
+--- solution
+نفّذ `LLM_MODEL=demo-large:8b python3 example.py` بعد إضافة `print(body["model"])` قبل الطباعة الأخيرة. يطبع `demo-large:8b`. المتغير يتقدّم على أول نموذج في القائمة. الرد المسجَّل يبقى `demo-small:1b` لأنه لا يُرسل أي طلب، وفي الوضع الحي يأتي الاسم من الخادم.
+
+=== exercise
+اجعل `pick_model` توقف البرنامج برسالة واضحة إذا كان `LLM_MODEL` غير موجود في القائمة، قبل إرسال أي طلب.
+--- solution
+احسب `wanted = os.environ.get("LLM_MODEL") or names[0]` ثم أضف `if wanted not in names: sys.exit(f"Model {wanted} is not on this server. Available: {', '.join(names)}")`. مع `LLM_MODEL=nope` يطبع `Model nope is not on this server. Available: demo-small:1b, demo-large:8b` بدل خطأ HTTP 404 من الخادم.
+
+=== exercise
+قِس زمن طلب المحادثة الحي بـ `time.perf_counter()`، واحسب سرعة التوليد بالرموز في الثانية من `completion_tokens`.
+--- solution
+خذ `start = time.perf_counter()` قبل `call("/chat/completions", body)`، ثم `seconds = time.perf_counter() - start`، واطبع `usage["completion_tokens"] / seconds`. الرقم يختلف بين الأجهزة والنماذج ومن تشغيل لآخر. الزمن يشمل قراءة الطلب أيضاً، فهو تقدير لا قياس دقيق. أول طلب بعد تشغيل الخادم أبطأ لأنه يحمّل النموذج في الذاكرة.
+
+=== quiz
+q: ما الذي تغيّره لينتقل كود الدرس السابق من مزوّد سحابي إلى Ollama المحلي؟
+correct: العنوان الأساسي، وقيمة المفتاح التي يتجاهلها الخادم المحلي
+wrong: مكتبة HTTP وشكل جسم الطلب
+wrong: طريقة قراءة الرد لأن Ollama يعيد شكلاً خاصاً
+why: Ollama يعرض واجهة متوافقة مع OpenAI، فالطلب والرد بالشكل نفسه. يتغير العنوان، والمفتاح يُرسل لأن مكتبات العميل تطلبه، لكن الخادم المحلي يهمل قيمته.
+
+=== quiz
+q: أي استعمال هو الأنسب لنموذج محلي صغير؟
+correct: التطوير والاختبارات الآلية دون شبكة ودون فاتورة
+wrong: قياس جودة الإجابات التي سيراها العملاء في الإنتاج
+wrong: معالجة مستندات أطول من أي نافذة سياق
+why: النموذج الصغير يكفي ليختبر أن الكود يرسل ويحلل بشكل صحيح. جودته أقل من نموذج الإنتاج، فلا يقيسها. وحجم النافذة يحده الجهاز والإعداد لا المكان.
+
+=== quiz
+q: ما معنى أن النموذج مكمَّم quantized؟
+correct: أوزانه محفوظة بدقة أقل فتأخذ ذاكرة أقل مع خسارة صغيرة في الجودة
+wrong: تمت إعادة تدريبه على بيانات أقل
+wrong: يقبل عدداً أقل من الرموز في الطلب
+why: التكميم يغيّر تمثيل الأرقام نفسها لا بيانات التدريب ولا نافذة السياق. لذلك يمكن تشغيل نموذج أكبر على جهاز ذاكرته محدودة.
+
+=== interview
+متى تختار نموذجاً محلياً بدل خدمة سحابية في منتج حقيقي؟
+--- answer
+أختاره عندما تمنع الخصوصية أو العقود خروج البيانات، أو عند العمل دون اتصال، أو عندما يكون الحجم كبيراً والمهمة بسيطة بما يكفي لنموذج صغير. أوازن ذلك مع تكلفة الأجهزة وتشغيلها وصيانتها، ومع فرق الجودة. أقيس الخيارين بالتقييمات نفسها على بياناتي قبل القرار. ولأن الواجهة متوافقة يبقى الكود نفسه، فالتجربة رخيصة.
+
+=== terms
+Inference server | برنامج يحمّل أوزان النموذج ويستقبل طلبات التوليد عبر HTTP.
+Ollama | خادم استدلال محلي يدير تنزيل النماذج ويعرض واجهة متوافقة مع OpenAI.
+Quantization | حفظ أوزان النموذج بدقة أقل لتقليل الذاكرة مقابل خسارة صغيرة في الجودة.
+
+=== takeaways
+- Ollama يعرض الواجهة المتوافقة نفسها، فيكفي تغيير العنوان.
+- `GET /v1/models` يعرض النماذج المتاحة قبل أن ترسل أي طلب.
+- النموذج المحلي للخصوصية والتطوير والاختبار، وقياس الجودة على نموذج الإنتاج.

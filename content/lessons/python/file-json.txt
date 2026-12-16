@@ -1,0 +1,108 @@
+=== meta
+id: file-json
+title: Files & JSON Contracts
+objective: اقرأ ملف JSON بترميز معروف وميّز فشل القراءة عن فشل البيانات.
+reference: https://docs.python.org/3/tutorial/inputoutput.html
+minutes: 25
+
+=== concept
+ملف الإعدادات يمر بثلاث مراحل، ولكل مرحلة فشلها الخاص. تفتح الملف، فقد لا يوجد. تحوّل نصه إلى بيانات، فقد يكون التركيب معطوباً. ثم تفحص البيانات نفسها، فقد تكون صالحة تركيبياً لكنها لا تطابق ما يتوقعه برنامجك. من يخلط المراحل الثلاث يعرض للمشغّل رسالة لا تدله على الإصلاح.
+
+JSON صيغة نصية لتبادل البيانات بين الأنظمة. `json.load` يقرأ ملفاً مفتوحاً ويعيد قيمة Python: قاموساً أو قائمة أو نصاً أو رقماً. ترميز الملف encoding هو القاعدة التي تحوّل البايتات إلى حروف. إن لم تحدده يستعمل Python ترميزاً يعتمد على المنصة حسب التوثيق، فقد يقرأ ملفك على جهاز ولا يقرؤه على آخر. لذلك يكتب المثال `encoding="utf-8"` صراحة. والكلمة `with` تفتح الملف ضمن نطاق، وتغلقه عند الخروج حتى لو حدث خطأ.
+
+المثال يقرأ إعداد عملة من ملف مؤقت، ويقبل `EUR` و`USD` فقط. الفحص بعد القراءة ضروري، لأن JSON صالح قد يكون قائمة أو كائناً بلا المفتاح المطلوب. في أنظمة الذكاء الاصطناعي تقرأ ملفات إعداد مثل اسم النموذج وحدود الاستخدام، وخطأ صامت فيها يغيّر سلوك النظام كله.
+
+=== use
+تستورد أداة فواتير إعدادات التصدير من فريق المحاسبة. إذا غاب الملف يحتاج المشغّل أن يعرف أن المسار خطأ. وإذا وُجد ملف صالح تركيبياً لكن عملته فارغة أو غير مدعومة، يحتاج أن يعرف أن المحتوى خطأ. دمج الحالتين في رسالة واحدة يضيّع ساعة في البحث عن مشكلة غير موجودة.
+
+=== code
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+def currency_from(path: Path) -> str:
+    with path.open(encoding="utf-8") as source:
+        payload = json.load(source)
+    if not isinstance(payload, dict) or payload.get("currency") not in ("EUR", "USD"):
+        raise ValueError("Unsupported currency")
+    return payload["currency"]
+
+with TemporaryDirectory() as directory:
+    path = Path(directory) / "settings.json"
+    path.write_text('{"currency":"EUR"}', encoding="utf-8")
+    print(currency_from(path))
+
+=== output
+EUR
+
+=== walkthrough
+- `path.open(encoding="utf-8")` يفتح الملف بترميز صريح. لا تعتمد النتيجة على إعدادات الجهاز.
+- `with ... as source` يغلق الملف عند الخروج من الكتلة، سواء نجحت القراءة أم فشلت.
+- `json.load(source)` يحوّل النص إلى قيمة Python. يرفع `json.JSONDecodeError` إن كان التركيب معطوباً.
+- `isinstance(payload, dict)` يتحقق من نوع الجذر قبل استدعاء `.get`. الجذر قد يكون قائمة أو رقماً وهو JSON صالح.
+- `payload.get("currency") not in ("EUR", "USD")` يرفض الغياب والقيم غير المدعومة معاً، ويرفع `ValueError("Unsupported currency")`.
+- كتلة `with TemporaryDirectory()` تكتب ملفاً مؤقتاً بـ `write_text` وتنظّف المجلد عند الانتهاء، فيعمل المثال بلا ملفات دائمة.
+
+=== practice
+استعمل `pathlib.Path` للمسارات و`json.load` للقراءة. اكتب `encoding` صراحة عند كل فتح لملف نصي. تحقّق من نوع الجذر قبل أخذ المفاتيح، ثم من القيم المسموحة. ميّز الأخطاء الثلاثة في الاستدعاء: غياب الملف، وتركيب معطوب، ومحتوى مرفوض. وعند عرض الخطأ اذكر اسم الحقل لا محتوى الملف كاملاً، فقد يحوي معلومات خاصة.
+
+=== mistake
+العَرَض: يعرض التطبيق رسالة `Unsupported currency` لملف فيه فاصلة ناقصة، أو يعرض رسالة تركيب لملف قيمته خاطئة. السبب أن `json.JSONDecodeError` صنف فرعي من `ValueError`، فإن اعترضت `ValueError` أولاً التقطت الحالتين معاً. للتشخيص اطبع `type(error)`. اعترض `FileNotFoundError` و`json.JSONDecodeError` قبل `ValueError`، وأضف رسالة مستقلة لكل منها.
+
+=== comparison
+الأسلوب الهش يقرأ النص ويستعمل `payload["currency"]` مباشرة، فيظهر `KeyError` أو `TypeError` بعيداً عن سببه، وقد تمر قيمة خاطئة إلى الحساب. الأسلوب المعروض يحدد الترميز، ويغلق الملف بـ `with`، ويفحص الجذر والقيمة، فيصير كل فشل رسالة قابلة للتشخيص.
+
+=== bridge
+المقابل في PHP هو `json_decode`. بدون خيارات تعيد `null` عند الخطأ، فلا تفرّق بين JSON معطوب والقيمة `null` نفسها. الخيار `JSON_THROW_ON_ERROR` يجعلها ترمي `JsonException`، وهو أقرب إلى سلوك `json.load` في Python. فتح الملف في PHP يتم عادة بـ `file_get_contents`، وتعيد `false` مع تحذير إن فشل، بينما `open` في Python يرفع استثناءً صريحاً هو `FileNotFoundError`. الفرق المهم أن Python يرفع الاستثناء دائماً، فلا يصل الكود إلى سطر الفحص بقيمة فاسدة صامتة.
+
+=== exercise
+غيّر محتوى الملف المؤقت إلى `{"currency":"USD"}`. ما الذي يطبعه المثال؟
+--- solution
+اكتب `'{"currency":"USD"}'` في `write_text`. يطبع المثال `USD`، لأن القيمة ضمن `("EUR", "USD")` والجذر قاموس.
+
+=== exercise
+اكتب `["EUR"]` في الملف بدل الكائن. ما الاستثناء ومن أين يأتي؟
+--- solution
+يرفع الاستدعاء `ValueError` برسالة `Unsupported currency`. الملف صالح تركيبياً فنجح `json.load`، لكن `isinstance(payload, dict)` يعطي `False` فيرفع الفحص الاستثناء.
+
+=== exercise
+اختبر ثلاث حالات كل واحدة على حدة: ملف غير موجود، وJSON ناقص مثل `{"currency":"EUR"`، وعملة `GBP`. أي استثناء تتوقع لكل حالة، وماذا يحدث لو بدأت الاعتراض بـ `ValueError`؟
+--- solution
+المسار غير الموجود يرفع `FileNotFoundError`، والنص الناقص يرفع `json.JSONDecodeError`، وعملة `GBP` ترفع `ValueError` برسالة `Unsupported currency`. اعترض `FileNotFoundError` ثم `json.JSONDecodeError` ثم `ValueError` بهذا الترتيب. لو بدأت بـ `ValueError` لالتقط الحالتين الأخيرتين معاً، لأن `JSONDecodeError` صنف فرعي منه.
+
+=== quiz
+q: ماذا يحدد `encoding="utf-8"` عند فتح الملف؟
+correct: كيفية تحويل بايتات الملف إلى نص
+wrong: العملات المسموحة في الإعداد
+wrong: مسار الملف داخل المجلد المؤقت
+why: الترميز قاعدة فك البايتات إلى حروف، وبدونه يعتمد Python على إعدادات المنصة. الفحص بعد القراءة هو الذي يحدد العملات، والمسار يأتي من `Path`.
+
+=== quiz
+q: أعاد المثال `ValueError` بدل `JSONDecodeError` لملف فيه فاصلة ناقصة بعد أن غيّرتَ ترتيب كتل `except` ووضعت `ValueError` أولاً. لماذا؟
+correct: لأن `JSONDecodeError` صنف فرعي من `ValueError` فيلتقطه `except ValueError` أولاً
+wrong: لأن `json.load` يحوّل كل خطأ إلى `ValueError` تلقائياً
+wrong: لأن الترميز `utf-8` يرفع `ValueError` عند الفاصلة الناقصة
+why: كتل `except` تُفحص بالترتيب، والصنف الأعم يلتقط الأخص. لذلك تُكتب الأصناف الأخص أولاً.
+
+=== quiz
+q: لماذا يفحص المثال `isinstance(payload, dict)` قبل `payload.get`؟
+correct: لأن JSON صالح قد يكون قائمة أو رقماً، ولا تملك `.get` كلها
+wrong: لأن `json.load` يعيد نصاً دائماً
+wrong: ليتأكد أن الملف أُغلق
+why: التحليل الناجح لا يضمن شكل البيانات. قائمة مثل `["EUR"]` تفشل عند `.get` بخطأ بعيد عن السبب، والفحص المسبق يعطي رسالة واضحة.
+
+=== interview
+لماذا تحدد encoding عند قراءة ملف إعدادات، وكيف تميّز فشل القراءة عن فشل المحتوى؟
+--- answer
+بدون ترميز صريح يعتمد فك الملف على إعدادات الجهاز، فقد ينجح على جهاز ويفشل على آخر. أكتب `utf-8` عند كل فتح. وأميّز الفشل بنوع الاستثناء: `FileNotFoundError` لغياب الملف، و`JSONDecodeError` لتركيب معطوب، و`ValueError` لمحتوى صالح تركيبياً لكنه يخالف العقد. أرتب كتل `except` من الأخص إلى الأعم حتى لا تُبتلع الحالات.
+
+=== terms
+JSON | صيغة نصية لتبادل البيانات تُقرأ إلى قواميس وقوائم وقيم بسيطة.
+encoding | قاعدة تحويل بايتات الملف إلى حروف.
+Context manager | كائن يُستعمل مع `with` فينظّف المورد عند الخروج من الكتلة.
+JSONDecodeError | الاستثناء الذي ترفعه مكتبة `json` عند تركيب معطوب، وهو صنف فرعي من `ValueError`.
+
+=== takeaways
+- حدّد `encoding` صراحة عند كل فتح لملف نصي.
+- ميّز غياب الملف عن التركيب المعطوب عن المحتوى المرفوض، ورتّب `except` من الأخص إلى الأعم.
+- تحقّق من نوع الجذر والقيم بعد `json.load`، فالتحليل الناجح لا يضمن العقد.

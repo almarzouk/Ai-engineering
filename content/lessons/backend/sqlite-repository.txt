@@ -1,0 +1,131 @@
+=== meta
+id: sqlite-repository
+title: SQLite Persistence & Repository Boundaries
+objective: احفظ بيانات مستند في ملف SQLite خلف مستودع، وأعد قراءتها باتصال جديد للتحقق من الاستمرارية.
+reference: https://docs.python.org/3/library/sqlite3.html
+minutes: 25
+
+=== concept
+التطبيق الذي يحفظ كل شيء في ذاكرته يفقد بياناته عند إعادة التشغيل. SQLite قاعدة بيانات كاملة تعيش في ملف واحد، وتأتي مع مكتبة Python القياسية. لا تحتاج خادماً، فتناسب البدء والعروض المحلية والاختبارات.
+
+المستودع Repository صنف يقدّم للتطبيق عمليات يفهمها مثل `save` و`find`، ويخفي عنه نص SQL. منطق العمل يقول "احفظ هذا المستند"، والمستودع وحده يعرف الجدول والأعمدة. ثلاثة أشياء في المثال تستحق الانتباه. القيم تُمرَّر بوسائط `?` لا بدمجها في النص، فتبقى بيانات منفصلة عن بنية الاستعلام حتى لو احتوى العنوان علامة اقتباس. والكتلة `with connection` تثبّت المعاملة عند الخروج السليم وتتراجع عند الاستثناء، لكنها لا تغلق الاتصال، لذلك يلفّه `closing`. وكل عملية تفتح اتصالاً جديداً، فتثبت قراءة `find` أن الكتابة حُفظت في الملف فعلاً.
+
+يهم هذا في أنظمة الذكاء الاصطناعي لأن مخرجات النماذج تحتاج مخزناً يبقى بعد إعادة التشغيل، مثل بصمة المستند وعنوانه ونتائج معالجته. وفصل SQL في مستودع يتيح اختبار الحفظ والاسترجاع دون واجهة HTTP.
+
+=== use
+فهرس مستندات يبقى في ذاكرة الخدمة يختفي عند إعادة تشغيلها. يبدأ فريق صغير بملف SQLite لبيانات العرض المحلي، فتبقى المستندات بعد كل إعادة تشغيل. وعندما يكتب عدة خوادم إلى المخزن نفسه، يراجع الفريق حدود التزامن والتخزين المشترك ويختار قاعدة تناسب ذلك.
+
+=== code
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+from typing import Optional
+
+class Documents:
+    def __init__(self, path: Path):
+        self.path = path
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS documents ("
+                "id TEXT PRIMARY KEY, title TEXT NOT NULL, sha256 TEXT NOT NULL)"
+            )
+
+    def save(self, identifier: str, title: str, digest: str) -> None:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute(
+                "INSERT INTO documents (id, title, sha256) VALUES (?, ?, ?)",
+                (identifier, title, digest),
+            )
+
+    def find(self, identifier: str) -> Optional[dict]:
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.row_factory = sqlite3.Row
+            row = connection.execute(
+                "SELECT id, title, sha256 FROM documents WHERE id = ?", (identifier,),
+            ).fetchone()
+            return dict(row) if row is not None else None
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as temp:
+        path = Path(temp) / "documents.db"
+        Documents(path).save("D-1", "Driver's handbook", "a" * 64)
+        reader = Documents(path)
+        assert reader.find("unknown") is None
+        found = reader.find("D-1")
+        print(f"{found['id']}: {found['title']}")
+
+=== output
+D-1: Driver's handbook
+
+=== walkthrough
+- `Documents.__init__` يفتح اتصالاً ينشئ الجدول بـ `CREATE TABLE IF NOT EXISTS`، فيمكن إنشاء المستودع أكثر من مرة على الملف نفسه. المفتاح الأساسي `id` يمنع تكرار المعرّف.
+- `closing(sqlite3.connect(...)) as connection, connection` يجمع أمرين: `closing` يغلق الاتصال عند الخروج، و`with connection` يثبّت المعاملة أو يتراجع عنها.
+- `save` يمرّر القيم بـ `?` مع tuple منفصلة، فلا تدخل في نص SQL. لذلك يعمل عنوان مثل `Driver's handbook` دون تهريب.
+- `find` تقرأ فقط، فلا تحتاج `with connection`. `row_factory = sqlite3.Row` يتيح تحويل الصف إلى `dict` بأسماء الأعمدة.
+- `find` تعيد `None` إذا لم يوجد صف، فيقرر المستدعي معنى الغياب. كذلك لا تعرف طبقة المستودع شيئاً عن 404.
+- في `__main__` يُحفظ المستند بمستودع، ثم يُنشأ مستودع ثانٍ على الملف نفسه ويقرأ منه. هذا هو الدليل أن البيانات استمرت في الملف لا في الذاكرة. والملف داخل `TemporaryDirectory` فيزول مع انتهاء التشغيل.
+
+=== practice
+مرّر القيم دائماً بوسائط `?`، ولا تبنِ SQL بدمج النصوص. اختبر عنواناً فيه علامة اقتباس. افتح اتصالاً جديداً لكل عملية في المستودع، أو أغلق الاتصال صراحةً عند الانتهاء، ولا تعتمد على `with connection` للإغلاق. تحقق من الاستمرارية بمستودع جديد على الملف نفسه، لا بالكائن الذي كتب.
+
+=== mistake
+العَرَض: يظهر `sqlite3.IntegrityError` عند حفظ مستند. السبب أن المعرّف موجود مسبقاً ويخرق المفتاح الأساسي. اطبع المعرّف المستعمل في كل محاولة، وقرّر في طبقة الخدمة ماذا يعني التكرار: رفض أو تحديث. وعَرَض آخر: بقاء ملف القاعدة مفتوحاً بعد الانتهاء، لأن `with connection` لا يغلق الاتصال.
+
+=== comparison
+الأسلوب الهش يبني SQL بدمج النص، فتصبح علامة الاقتباس في العنوان جزءاً من الأمر، ويعرّض الكود للحقن. الأسلوب المعروض يربط القيم بوسائط `?`، ويحصر SQL في صنف واحد يمكن اختباره بلا واجهة HTTP.
+
+=== bridge
+المقابل في Laravel هو منشئ الاستعلامات query builder أو نماذج Eloquent. توثيق Laravel يقول إن منشئ الاستعلامات يستعمل ربط المعاملات في PDO لحماية الاستعلام من الحقن، وهذا ما تفعله الوسائط `?` هنا. الفرق المهم أن Laravel يضع ذلك في الإطار، فلا تكتب `?` غالباً بنفسك. أما هنا فتكتب SQL وتتحمل مسؤولية الربط وحدود الاتصال والمعاملة، وتبني المستودع بنفسك بدل أن تأتيك فئة النموذج جاهزة.
+
+=== exercise
+احفظ `D-2` بعد `D-1` واقرأ كلاً منهما من مستودع جديد.
+--- solution
+استدعِ `save("D-2", "Second", "b" * 64)` بعد `D-1`، ثم `reader.find("D-1")` و`reader.find("D-2")`. تعيد كل منهما قاموساً بعنوانها الخاص، وتختلف المعرّفات.
+
+=== exercise
+احفظ عنواناً يحتوي علامة اقتباس مثل `Driver's updated handbook` وتأكد أنه يعود كما هو.
+--- solution
+استدعِ `save("D-2", "Driver's updated handbook", "b" * 64)` ثم قارن `find("D-2")["title"]` بالنص الأصلي. هما متطابقان حرفياً، لأن القيمة مرّت بوسيط `?` لا بنص SQL.
+
+=== exercise
+احفظ `D-1` مرة ثانية بعنوان مختلف داخل `try`، واعترض الخطأ، ثم اقرأ المستند.
+--- solution
+`save("D-1", "Other", "c" * 64)` ترفع `sqlite3.IntegrityError` برسالة `UNIQUE constraint failed: documents.id`. وبعد ذلك يعيد `find("D-1")` العنوان الأول `Driver's handbook`، لأن `with connection` تراجع عن الإدخال المرفوض.
+
+=== quiz
+q: لماذا يمرّر `save` القيم بوسائط `?` بدل دمجها في نص SQL؟
+correct: لتبقى القيم بيانات منفصلة عن بنية الاستعلام، فلا تُفسَّر علامة الاقتباس أمراً
+wrong: لأن SQLite لا يقبل نصاً فيه علامة اقتباس
+wrong: لأن الوسائط تثبّت المعاملة تلقائياً
+why: القاعدة تستقبل نص الأمر والقيم منفصلين. الدمج يخلطهما فيسمح لمدخل خبيث بتغيير الأمر. والتثبيت يتحكم به `with connection` لا الوسائط.
+
+=== quiz
+q: ماذا يختبر فتح مستودع جديد على الملف نفسه قبل `find`؟
+correct: أن الكتابة ثُبّتت وصارت مرئية عبر اتصال آخر
+wrong: أن القراءة أسرع من الذاكرة
+wrong: أن الاتصال الأول أُغلق دائماً
+why: الاتصال الجديد لا يرى إلا ما ثُبّت في الملف. لا علاقة لذلك بسرعة القراءة، والإغلاق يتكفل به `closing`.
+
+=== quiz
+q: لماذا يلفّ الكود `sqlite3.connect` بـ `closing` مع وجود `with connection`؟
+correct: لأن `with connection` يثبّت أو يتراجع ولا يغلق الاتصال
+wrong: لأن `closing` تثبّت المعاملة بدلاً منه
+wrong: لأن SQLite يمنع أكثر من اتصال بلا `closing`
+why: كتلة الاتصال تدير المعاملة فقط. الإغلاق مهمة منفصلة يؤديها `closing`، ولا علاقة له بالتثبيت.
+
+=== interview
+ما الفرق بين `commit` وإغلاق الاتصال في SQLite؟
+--- answer
+`commit` يثبّت المعاملة فتصبح تغييراتها مرئية للاتصالات الأخرى وباقية في الملف. إغلاق الاتصال يحرّر موارده ولا يثبّت شيئاً بنفسه. في Python تكفي كتلة `with connection` للتثبيت أو التراجع، لكنها لا تغلق الاتصال، فأضيف `closing` لذلك. وأختبر الاستمرارية بقراءة من اتصال جديد.
+
+=== terms
+Repository | صنف يقدّم عمليات حفظ وقراءة يفهمها التطبيق ويخفي عنه تفاصيل SQL.
+SQLite | قاعدة بيانات تُخزَّن في ملف واحد وتأتي مع مكتبة Python القياسية.
+Parameter binding | تمرير القيم منفصلة عن نص SQL بعلامات مثل `?` فلا تُفسَّر أوامر.
+Primary key | عمود يميّز كل صف ولا يقبل التكرار.
+
+=== takeaways
+- مرّر القيم بوسائط `?` ولا تدمجها في نص SQL.
+- `with connection` يثبّت أو يتراجع ولا يغلق، فاستعمل `closing` للإغلاق.
+- اختبر الاستمرارية بقراءة من اتصال أو مستودع جديد على الملف نفسه.

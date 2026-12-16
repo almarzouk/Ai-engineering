@@ -1,0 +1,160 @@
+=== meta
+id: mcp-prompts
+title: MCP Prompts & Capability Negotiation
+objective: اعرض قالب prompt من خادم MCP وارسمه بوسائط، واقرأ القدرات التي أعلنها الخادم عند التهيئة.
+reference: https://modelcontextprotocol.io/specification/2025-11-25/server/prompts
+minutes: 25
+
+=== concept
+يقدّم خادم MCP ثلاثة أنواع من المكوّنات، ولكل نوع طرف يتحكم به. الأدوات tools يتحكم بها النموذج: يقرأ وصفها ويقرر متى يستدعيها. الموارد resources يتحكم بها التطبيق المضيف: يختار ما يضيفه من بيانات إلى سياق المحادثة. القوالب prompts يتحكم بها المستخدم: قالب تعليمات جاهز يختاره بنفسه، وغالباً من قائمة أوامر مائلة slash commands. هذا التوزيع هو ما تصفه المواصفة، وهو يجيب عن سؤال التصميم الأول: من يقرر أن يحدث هذا الشيء؟
+
+القالب له اسم ووصف وقائمة وسائط، لكل وسيط `name` و`description` و`required`. يطلب العميل القائمة بـ `prompts/list` ثم يرسم قالباً واحداً بـ `prompts/get` مع قيم الوسائط. يعيد الخادم `messages`: قائمة رسائل لكل منها `role` هو `user` أو `assistant` ومحتوى نصي أو صورة أو مورد مضمّن. التطبيق هو من يرسل هذه الرسائل إلى النموذج، فالقالب لا ينفّذ شيئاً بنفسه.
+
+قبل أي من ذلك يتفق الطرفان على القدرات في `initialize`. يعيد الخادم كائن `capabilities` فيه `prompts` و`resources` و`tools` للمكوّنات التي يدعمها، وفي كل منها `listChanged` ليُعلم العميل بتغيّر القائمة. تلزم المواصفة الطرفين بأن يستعملا فقط ما تفاوضا عليه. في الجهة المقابلة يعلن العميل قدراته هو: `roots` و`sampling` و`elicitation`. تكفي معرفة أسمائها الآن. وإعلان القدرة لا يعني وجود عناصر، فخادم المثال لم يسجّل مورداً واحداً ويعلن `resources` مع ذلك، لأن `FastMCP` يعلن المكوّنات الثلاثة افتراضياً.
+
+=== use
+فريق الدعم يملك خادماً فيه أداة لقراءة حالة الطلب وقالب لكتابة رد على طلب استرداد. يظهر القالب في واجهة التطبيق أمراً يختاره الموظف، ويدخل رقم الطلب فيُرسم نص التعليمات كاملاً. لو عُرض القالب أداةً لانتظر الموظف أن يستدعيه النموذج من تلقاء نفسه، فلا يظهر حين يحتاجه. ولو عُرضت قراءة حالة الطلب قالباً لاضطر الموظف إلى كتابة رقم الطلب في كل مرة بدل أن يقرأه النموذج وحده. اختر نوع المكوّن حسب من يقرر.
+
+=== code
+import asyncio
+import logging
+
+from mcp.server.fastmcp import FastMCP
+from mcp.shared.exceptions import McpError
+from mcp.shared.memory import create_connected_server_and_client_session
+
+logging.disable(logging.CRITICAL)  # keep the SDK's own logs out of the lesson output
+CONTROL = {"prompts": "user", "resources": "application", "tools": "model"}
+server = FastMCP("support-desk")
+
+
+@server.prompt(title="Draft a refund reply")
+def refund_reply(order_id: str, tone: str = "polite") -> str:
+    """Draft a customer reply about a refund."""
+    return f"Write a {tone} reply to the customer about the refund for order {order_id}."
+
+
+@server.tool()
+def order_status(order_id: str) -> str:
+    """Return a synthetic order status."""
+    return "shipped" if order_id == "A-7" else "unknown"
+
+
+def describe_capabilities(session) -> list:
+    declared = session.get_server_capabilities().model_dump(exclude_none=True)
+    return [f"{name} (controlled by {who})" for name, who in CONTROL.items() if name in declared]
+
+
+async def show_prompts(session) -> None:
+    for prompt in (await session.list_prompts()).prompts:
+        args = ", ".join(f"{a.name}{'*' if a.required else ''}" for a in prompt.arguments)
+        print(f"prompt {prompt.name}({args}) title={prompt.title!r}")
+    rendered = await session.get_prompt("refund_reply", {"order_id": "A-7"})
+    message = rendered.messages[0]
+    print(f"rendered: role={message.role} text={message.content.text!r}")
+
+
+async def show_error(session) -> None:
+    try:
+        await session.get_prompt("refund_reply", {})
+    except McpError as error:
+        print("missing argument ->", error.error.message)
+
+
+async def main() -> None:
+    async with create_connected_server_and_client_session(server) as session:
+        for line in describe_capabilities(session):
+            print("declared:", line)
+        await show_prompts(session)
+        await show_error(session)
+        print("resources listed:", len((await session.list_resources()).resources))
+        print("tool call:", (await session.call_tool("order_status", {"order_id": "A-7"})).content[0].text)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+
+=== output
+declared: prompts (controlled by user)
+declared: resources (controlled by application)
+declared: tools (controlled by model)
+prompt refund_reply(order_id*, tone) title='Draft a refund reply'
+rendered: role=user text='Write a polite reply to the customer about the refund for order A-7.'
+missing argument -> Missing required arguments: {'order_id'}
+resources listed: 0
+tool call: shipped
+
+=== walkthrough
+- `CONTROL` جدول صغير للدرس يربط كل نوع بمن يتحكم به. هو معلومة تصميم من المواصفة، ولا يرسله البروتوكول.
+- `refund_reply` قالب مسجَّل بـ `@server.prompt`. اسم الدالة هو اسم القالب، ووسائطها تصبح وسائط القالب، والوسيط بلا قيمة افتراضية `required`. القيمة المعادة نص يتحول إلى رسالة `user`.
+- `order_status` أداة عادية في الخادم نفسه. الخادم الواحد يجمع الأنواع الثلاثة، والعميل يعرف ما يوجد بالقدرات.
+- `describe_capabilities` يقرأ `get_server_capabilities()` من الجلسة، أي ما أعلنه الخادم في ردّ `initialize`. المساعد `create_connected_server_and_client_session` يوصل عميلاً بالخادم في الذاكرة ويستدعي `initialize` عنك، فلا شبكة ولا عملية فرعية.
+- `show_prompts` يستدعي `list_prompts` فيطبع الوسائط، والنجمة تعني `required`. ثم `get_prompt` يرسم القالب برقم الطلب `A-7`، وقيمة `tone` الافتراضية `polite` تظهر في النص. الوسيط المفقود يرفع `McpError`، وفي هذا الإصدار من SDK جاءت رسالته `Missing required arguments`.
+- السطر `resources listed: 0` يوضح أن إعلان `resources` لا يستلزم موارد. المواصفة توصي الخادم بالرد على الاسم غير الصحيح أو الوسيط المفقود بالخطأ `-32602`. في هذا التشغيل كان رمز الخطأ في `error.error.code` يساوي 0، فلا تبنِ منطقك على الرمز واقرأ الرسالة.
+
+=== practice
+اكتب القالب لما يختاره الشخص بنفسه: أمر مثل "لخّص هذا التذكرة" أو "اكتب ردّ استرداد". واكتب الأداة لما قد يحتاجه النموذج أثناء الحل ولا يعرف المستخدم مسبقاً أنه سيحتاجه. ضع في كل وسيط وصفاً قصيراً حتى تعرضه واجهتك. لا تضع في القالب أسراراً ولا بيانات مستخدمين، فنصه يصل إلى النموذج، وتحقق من قيم الوسائط قبل أن تُدرج في النص. اقرأ `capabilities` قبل أن تستدعي `prompts/list`، فالمواصفة تلزم الطرفين باستعمال ما تفاوضا عليه فقط.
+
+=== mistake
+عَرَض شائع: طلب `prompts/get` ينتهي بخطأ لأن الاسم غير موجود أو وسيطاً إلزامياً مفقود. افحص `list_prompts` أولاً لتعرف الأسماء والوسائط المطلوبة. وعَرَض آخر أن تظن أن قالب MCP ينفّذ عملاً: هو يعيد رسائل فقط، ولا يستدعي أدوات ولا يرسل شيئاً إلى النموذج. التطبيق المضيف هو من يتابع. والثالث أن تفترض أن كل خادم يعلن القدرات الثلاث، والصحيح أن تقرأ ما أعلنه.
+
+=== comparison
+الأسلوب الهش يلصق نص تعليمات الدعم في كل تطبيق عميل، فيتباعد في كل نسخة. الأسلوب المعروض يضع القالب في الخادم مرة واحدة باسم ووسائط وعنوان، فيكتشفه كل عميل بـ `prompts/list` ويرسمه بـ `prompts/get`، وتتغير صيغته في مكان واحد.
+
+=== bridge
+في `laravel/mcp` القالب صنف يرث `Laravel\Mcp\Server\Prompt` ويُنشأ بالأمر `php artisan make:mcp-prompt`. تعرّف الوسائط في الدالة `arguments()` بكائنات `Argument` فيها `name` و`description` و`required`، وتعيد `handle(Request $request)` الاستجابة. المفهوم نفسه، لكن الفرق في Python أن القالب دالة عادية تُزيَّن، وتُستنتج الوسائط من توقيعها.
+
+=== exercise
+أضف قالباً ثانياً `escalation_note(ticket_id)` يعيد رسالتين: رسالة `user` تطلب تلخيص التذكرة، ورسالة `assistant` ترد بأنها فهمت. وصِف الوسيط `ticket_id` بجملة. اطبع الرسالتين.
+--- solution
+استورد `UserMessage` و`AssistantMessage` من `mcp.server.fastmcp.prompts.base`، وأعد من الدالة القائمة `[UserMessage("Summarize ticket T-9 for a manager."), AssistantMessage("Understood. Send the ticket text.")]`. للوصف اكتب التوقيع `ticket_id: Annotated[str, Field(description="Ticket number")]` مع `Field` من `pydantic`. بعد `get_prompt("escalation_note", {"ticket_id": "T-9"})` تُطبع الأدوار `user` ثم `assistant`، ويظهر الوصف `Ticket number` في وسائط `list_prompts`.
+
+=== exercise
+استدعِ `refund_reply` بالوسيطين `order_id="A-7"` و`tone="firm"` واطبع النص المرسوم.
+--- solution
+`get_prompt("refund_reply", {"order_id": "A-7", "tone": "firm"})` ثم اطبع `messages[0].content.text`. الخرج `Write a firm reply to the customer about the refund for order A-7.` القيمة المرسلة تحل محل القيمة الافتراضية `polite`.
+
+=== exercise
+سجّل في الخادم مورداً بالمعرّف `support://policy/refunds` يعيد النص `Refunds are allowed within 14 days.` ثم اطبع `len(...)` لقائمة الموارد وقراءة المورد. ما الفرق بين هذا المورد وقالب الاسترداد من حيث من يتحكم؟
+--- solution
+أضف `@server.resource("support://policy/refunds")` فوق دالة تعيد النص. بعدها `list_resources()` تعيد مورداً واحداً بدل صفر، و`read_resource("support://policy/refunds")` تعيد النص في `contents[0].text`. المورد يتحكم به التطبيق: يقرر هو ما يضيفه إلى السياق، أما القالب فيختاره المستخدم صراحةً.
+
+=== quiz
+q: أي طرف يقرر استدعاء أداة MCP، وأيها يختار قالب prompt؟
+correct: النموذج يقرر استدعاء الأداة، والمستخدم يختار القالب
+wrong: المستخدم يقرر الأداة، والنموذج يختار القالب
+wrong: التطبيق المضيف يقرر الاثنين دون النموذج أو المستخدم
+why: المواصفة تصف الأدوات بأنها يتحكم بها النموذج، والقوالب بأن المستخدم يختارها صراحةً، والموارد بأن التطبيق يديرها. التطبيق المضيف يستطيع طلب موافقة المستخدم على استدعاء أداة، لكن القرار الأصلي يأتي من النموذج.
+
+=== quiz
+q: ماذا يعيد `prompts/get` عند استدعائه؟
+correct: قائمة رسائل بأدوار `user` أو `assistant` جاهزة لتُرسل إلى النموذج
+wrong: رد النموذج على القالب بعد تنفيذه
+wrong: نتيجة تنفيذ أداة يذكرها القالب
+why: الخادم يرسم القالب بالوسائط ويعيد رسائل فقط. الاتصال بالنموذج وتنفيذ الأدوات من عمل التطبيق المضيف، فلا ينفّذ القالب شيئاً.
+
+=== quiz
+q: أعلن الخادم القدرة `resources` ولا يملك أي مورد. هل هذا خطأ في الإعلان؟
+correct: لا، فإعلان القدرة يعني أن الخادم يفهم الطلبات الخاصة بها، وقد تكون القائمة فارغة
+wrong: نعم، لأن الخادم يجب ألا يعلن قدرة بلا عناصر
+wrong: نعم، لأن العميل سيرفض الجلسة كلها
+why: القدرة تتعلق بدعم الميزة لا بعدد عناصرها. في المثال يعلن `FastMCP` المكوّنات الثلاثة افتراضياً فتعيد `list_resources` قائمة فارغة. أما العميل فلا يرفض الجلسة بسبب ذلك.
+
+=== interview
+اشرح الفرق بين tools وresources وprompts في MCP، ومتى تختار كل واحد.
+--- answer
+الأدوات يقرر النموذج استدعاءها، فأعرّف بها الأفعال وجلب البيانات التي قد يحتاجها أثناء الحل. الموارد يقرر التطبيق ما يضيفه منها إلى السياق، فأستعملها لبيانات يقرؤها بمعرّف مثل سياسة أو مستند. القوالب يختارها المستخدم صراحةً، فأستعملها لتعليمات جاهزة بوسائط مثل أمر مائل. وقبل ذلك أقرأ `capabilities` من `initialize` لأعرف ما يدعمه الخادم فعلاً.
+
+=== terms
+Prompt | قالب تعليمات باسم ووسائط يعرضه الخادم ويختاره المستخدم، ويرسمه `prompts/get` رسائل.
+Capability | ميزة يعلن الطرف دعمها في `initialize`، ولا يستعمل الطرفان إلا ما تفاوضا عليه.
+listChanged | حقل داخل قدرة يعني أن الخادم يرسل إشعاراً حين تتغير قائمة العناصر.
+Slash command | أمر يكتبه المستخدم في واجهة التطبيق بشرطة مائلة، وهو الشكل الذي تقترحه المواصفة لعرض القوالب.
+
+=== takeaways
+- الأدوات يتحكم بها النموذج، والموارد يتحكم بها التطبيق، والقوالب يتحكم بها المستخدم.
+- `prompts/list` تعرض الأسماء والوسائط، و`prompts/get` ترسم الرسائل، ولا تنفّذ القوالب شيئاً بنفسها.
+- اقرأ `capabilities` من `initialize`. إعلان القدرة لا يعني أن لها عناصر.
+
+=== file requirements.txt
+mcp==1.30.0

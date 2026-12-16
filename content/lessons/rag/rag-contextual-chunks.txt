@@ -1,0 +1,137 @@
+=== meta
+id: rag-contextual-chunks
+title: Contextual Chunk Headers
+objective: افهرس كل مقتطف مع عنوان المستند ومسار القسم وجملة سياق اختيارية، وأبقِ النص الأصلي منفصلاً للعرض والاقتباس.
+reference: https://www.anthropic.com/news/contextual-retrieval
+minutes: 25
+
+=== concept
+التقطيع يقص النص من مستنده. المقتطف "تستمر 30 يوماً من التسليم." كان في المستند واضح الموضوع لأن عنوان القسم فوقه يقول "مدة الاسترداد". بعد القص لم يبق في النص كلمة "استرداد". المسترجع، لفظياً كان أو بالتضمين، لا يرى إلا النص الذي فهرسته، فلا يجد المقتطف حين يُسأل عن مدة الاسترداد.
+
+العلاج أن تفهرس نصاً أغنى من نص العرض. تضيف إلى كل مقتطف عنوان المستند ومسار القسم، مثل `Refund Policy > Refund window`. وخطوة اختيارية أقوى: تطلب من نموذج جملة واحدة تضع المقتطف في سياق مستنده، وتضيفها كذلك. الجملة تُولَّد مرة عند الفهرسة وتُخزَّن. أما العنوان فمجاني، لأنه موجود في بنية المستند.
+
+الشرط الذي لا يسقط: النص الأصلي يبقى منفصلاً. ما يُعرض للمستخدم، وما يُرسل إلى النموذج، وما يُفحص به الاقتباس الحرفي هو الأصل. النص المُثرى يدخل الفهرس فقط. ولو اقتبس النموذج من العنوان أو من جملة السياق لفشل فحص الاقتباس، وهذا هو المقصود. أما الثمن فيُدفع عند الفهرسة: نص أطول لكل مقتطف، وطلب نموذج لكل مقتطف إن استعملت الجملة المولَّدة، وإعادة الفهرسة كلما تغير المستند. ثمن الاستعلام لا يتغير.
+
+=== use
+قاعدة معرفة المتجر مقسمة بعناوين: الاسترداد والشحن والضمان والحساب. يسأل عميل عن "مدة الاسترداد" فلا يجد البحث شيئاً، لأن مقتطف الجواب يبدأ بـ "تستمر 30 يوماً". يظن فريق المنتج أن المسترجع ضعيف ويبدّله، والعلة في ما فُهرس لا في المسترجع. إضافة مسار القسم إلى الفهرس تصلح الحالة بلا تغيير النموذج.
+
+=== code
+import re
+
+# id: (section path, original text, recorded one-sentence context a model wrote at indexing time)
+CHUNKS = {
+    "RW-1": ("Refund Policy > Refund window", "It lasts 30 days from delivery.",
+             "This chunk says how many days a customer has to ask for a refund."),
+    "RP-1": ("Refund Policy > Payout", "Money returns to the original payment method in 5 business days.",
+             "This chunk says how long a refund takes to reach the customer."),
+    "SD-1": ("Shipping > Domestic delivery time", "It takes 3 to 5 business days.",
+             "This chunk says how long standard shipping takes inside the country."),
+    "WC-1": ("Warranty > Coverage length", "It lasts one year and covers manufacturing defects.",
+             "This chunk says how long the electronics warranty lasts."),
+    "AP-1": ("Account > Password reset", "Use the link on the sign in page.",
+             "This chunk says how to reset a forgotten password."),
+}
+QUERIES = [("refund window", "RW-1"), ("reset my password", "AP-1"),
+           ("how many days to ask for a refund", "RW-1")]
+STOP = {"a", "for", "how", "my", "the", "to", "on", "in", "of", "it"}
+
+
+def words(text: str) -> set:
+    found = re.findall(r"[a-z0-9]+", text.casefold())
+    return {w[:-1] if w.endswith("s") and len(w) > 3 else w for w in found} - STOP
+
+
+def indexed_text(cid: str, mode: str) -> str:
+    path, text, context = CHUNKS[cid]
+    return {"plain": text, "header": f"{path}. {text}", "context": f"{path}. {context} {text}"}[mode]
+
+
+def search(query: str, mode: str) -> str:
+    scored = [(len(words(query) & words(indexed_text(cid, mode))), cid) for cid in CHUNKS]
+    score, best = sorted(scored, key=lambda s: (-s[0], s[1]))[0]
+    return best if score > 0 else "none"
+
+
+if __name__ == "__main__":
+    for mode in ("plain", "header", "context"):
+        found = [search(query, mode) for query, _ in QUERIES]
+        hits = sum(f == gold for f, (_, gold) in zip(found, QUERIES))
+        print(f"{mode:8} top1={found} hits={hits}/{len(QUERIES)}")
+    best = search("refund window", "header")
+    print("show:", best, CHUNKS[best][1])
+
+=== output
+plain    top1=['none', 'none', 'RP-1'] hits=0/3
+header   top1=['RW-1', 'AP-1', 'RP-1'] hits=2/3
+context  top1=['RW-1', 'AP-1', 'RW-1'] hits=3/3
+show: RW-1 It lasts 30 days from delivery.
+
+=== walkthrough
+- `CHUNKS` يربط كل معرّف بثلاثة أشياء: مسار القسم، والنص الأصلي كما في المستند، وجملة سياق مسجَّلة كأن نموذجاً كتبها أثناء الفهرسة. النصوص الأصلية مثل `It lasts 30 days from delivery.` لا تذكر موضوعها.
+- `QUERIES` ثلاثة أسئلة مع المقتطف الصحيح لكل منها. السؤال الثالث لا يطابق عنوان القسم لفظاً، فهو يقيس ما تضيفه جملة السياق.
+- `indexed_text` تعيد النص الذي يُفهرس بحسب الوضع: `plain` الأصل وحده، و`header` مسار القسم مع الأصل، و`context` المسار مع الجملة مع الأصل.
+- `search` تحسب تطابق الكلمات على النص المفهرس وتعيد أعلى معرّف، أو `none` إن لم يتطابق شيء. الوضع `plain` لم يجد شيئاً للسؤالين الأولين وأخطأ في الثالث فأعاد `RP-1` بسبب كلمة `days` العابرة، فحقق صفراً من ثلاثة.
+- مع `header` يصيب السؤالان الأول والثاني، ويخطئ الثالث لأنه يتعادل مقتطفان على الدرجة نفسها. مع `context` تحسم جملة "how many days a customer has to ask for a refund" الأمر ويصيب الثلاثة.
+- السطر الأخير يعرض `CHUNKS[best][1]`، النص الأصلي، لا النص المفهرس. هذا ما يراه المستخدم وما يُقارن به الاقتباس.
+
+=== practice
+ابدأ بالعنوان ومسار القسم، فهما بلا تكلفة نموذج وغالباً يحلان معظم المشكلة. أضف جملة السياق المولَّدة عندما تبقى أسئلة مرجعية تفشل بعد العنوان. وليكن طلب التوليد بسيطاً: تعطي النموذج المستند والمقتطف وتطلب جملة واحدة تحدد موضوع المقتطف.
+
+خزّن الأصل والمفهرس في حقلين منفصلين. أعد الفهرسة عند تغيير العنوان أو القالب. قارن الاسترجاع قبل التغيير وبعده بمجموعة أسئلة مرجعية، كما في درس `rag-retrieval-evaluation`، ولا تحكم من سؤال واحد.
+
+=== mistake
+العَرَض: النموذج يستشهد بعبارة مثل "Refund Policy" وفحص الاقتباس يرفضها، أو تظهر للمستخدم نصوص لم تكن في المستند. السبب: أرسلت النص المفهرس إلى الطلب أو العرض بدل الأصل. التحقق: اطبع الحقل الذي يدخل `build_messages` وتأكد أنه الأصل، وأن الحقل المفهرس لا يُقرأ إلا داخل البحث.
+
+=== comparison
+فهرسة النص المقطوع كما هو: أبسط شيء، لكن المقتطف يفقد موضوعه. فهرسة العنوان ومسار القسم: تكلفة صفرية تقريباً وتحسّن واضح عندما تحمل العناوين الموضوع. إضافة جملة مولَّدة: أقوى مع المقتطفات الغامضة، وتكلّف طلب نموذج لكل مقتطف وإعادة توليد عند التغيير. اختر الأبسط الذي ينجح على أسئلتك.
+
+=== exercise
+أضف إلى `CHUNKS` المقتطف `AD-1` بمسار `Account > Delete account` ونص `Open the privacy settings page.`، ثم ابحث عن `delete account` في الوضعين `plain` و`header`.
+--- solution
+أضف `"AD-1": ("Account > Delete account", "Open the privacy settings page.", "This chunk says how to delete an account.")`. الوضع `plain` يعيد `none` لأن النص الأصلي لا يحوي `delete` ولا `account`، والوضع `header` يعيد `AD-1` بفضل المسار.
+
+=== exercise
+اكتب فحصاً يتأكد أن الاقتباس `30 days` يوجد في النص الأصلي لنتيجة `refund window`، وأن `Refund Policy` لا يوجد فيه.
+--- solution
+خذ `best = search("refund window", "header")` ثم قارن `"30 days" in CHUNKS[best][1]` فتكون `True`، و`"Refund Policy" in CHUNKS[best][1]` فتكون `False`. الفحص على الحقل `[1]` الأصلي هو ما يمنع اقتباس العنوان المضاف.
+
+=== exercise
+احسب عدد المحارف الذي يضيفه كل وضع إلى الفهرس مقارنة بـ `plain`، وفسّر ماذا يعني للتكلفة.
+--- solution
+احسب `sum(len(indexed_text(c, mode)) for c in CHUNKS)` لكل وضع. النتائج: `plain` 209 و`header` 353 و`context` 659 حرفاً. الفهرس في `context` أكبر بنحو ثلاثة أضعاف، فتكلفة التخزين والتضمين أعلى، إضافة إلى طلب النموذج لكل مقتطف. الاستعلام نفسه لا يتأثر.
+
+=== quiz
+q: لماذا يفشل البحث عن "مدة الاسترداد" مع مقتطف نصه "تستمر 30 يوماً"؟
+correct: لأن النص المفهرس لا يحمل موضوع المقتطف الذي كان في عنوان قسمه
+wrong: لأن المسترجع لا يدعم الجمل القصيرة
+wrong: لأن الرقم 30 يمنع المطابقة
+why: التقطيع فصل المقتطف عن عنوانه فضاع الموضوع. المسترجع سليم لكنه يطابق ما فهرسته. الأرقام والجمل القصيرة لا تمنع المطابقة.
+
+=== quiz
+q: لماذا يبقى النص الأصلي منفصلاً عن النص المفهرس؟
+correct: لأن العرض والاقتباس الحرفي يجب أن يطابقا المستند لا نصاً أضفته أنت
+wrong: لأن النص المُثرى لا يمكن تخزينه
+wrong: لأن المسترجع يتجاهل النص الأصلي
+why: المستخدم يحاسب النظام على ما في المستند. العنوان وجملة السياق إضافات للبحث فقط، وإن ظهرت في الاقتباس أنتجت نصاً غير موجود في المصدر.
+
+=== quiz
+q: متى تُدفع تكلفة جملة السياق المولَّدة؟
+correct: عند الفهرسة، وتتكرر عند إعادة فهرسة المستند
+wrong: عند كل استعلام
+wrong: عند عرض الإجابة فقط
+why: الجملة تُولَّد مرة لكل مقتطف وتُخزَّن مع الفهرس. الاستعلام يبحث في المخزَّن ولا يستدعي النموذج لها.
+
+=== interview
+مقتطفات قاعدة المعرفة تفقد موضوعها بعد التقطيع فيضعف الاسترجاع. ماذا تفعل؟
+--- answer
+أفهرس مع كل مقتطف عنوان المستند ومسار القسم، فهذا يكلّف لا شيء تقريباً. إن بقيت أسئلة مرجعية تفشل أضيف جملة سياق يولّدها نموذج عند الفهرسة وأخزنها. أحتفظ بالنص الأصلي في حقل منفصل للعرض وفحص الاقتباس. أقيس الاسترجاع قبل التغيير وبعده على مجموعة أسئلة مرجعية، وأعتمد الأبسط الذي يكفي.
+
+=== terms
+Contextual header | عنوان المستند ومسار القسم يُضافان إلى نص المقتطف عند الفهرسة فقط.
+Indexed text | النص الذي يبحث فيه المسترجع، وقد يختلف عن النص الذي يُعرض.
+Section path | سلسلة عناوين تصل من المستند إلى القسم الذي ينتمي إليه المقتطف، مثل `Refund Policy > Payout`.
+
+=== takeaways
+- المقتطف المقصوص يفقد موضوعه، فافهرسه مع عنوان المستند ومسار القسم.
+- جملة السياق المولَّدة خيار أقوى وأغلى، وتُدفع تكلفتها عند الفهرسة لا عند الاستعلام.
+- العرض والاقتباس على النص الأصلي دائماً، والنص المُثرى للبحث وحده.

@@ -1,0 +1,212 @@
+=== meta
+id: prod-ci-gates
+title: CI Quality Gates for AI Changes
+objective: اربط بوابة التقييم بسير عمل CI بحيث يفشل الدمج عند انحدار الجودة، وتبقى النتائج محفوظة وأسرار المزوّد خارج السجلات.
+reference: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+minutes: 30
+
+=== concept
+تعديل التعليمات أو تبديل النموذج يغيّر سلوك المنتج كما يغيّره تعديل في الشيفرة، فيستحق المراجعة نفسها. نظام التكامل المستمر CI يشغّل فحوصاً آلية عند كل تعديل. درس بوابات الإصدار في مرحلة التقييم علّم منطق القرار: حدود لكل شريحة ومقارنة بخط أساس. هذا الدرس يضع ذلك المنطق في خط CI: متى يعمل، وماذا يحدث عند الفشل، وأين تبقى النتائج.
+
+الفحوص نوعان بكلفتين مختلفتين. الاختبارات الحتمية deterministic، بنماذج وهمية وبيانات ثابتة، سريعة ومجانية وتعطي النتيجة نفسها كل مرة، فتعمل عند كل push وكل pull request. أما التقييم الذي يستدعي نموذجاً حياً فيكلف مالاً ويستغرق دقائق وتتفاوت نتيجته بين تشغيل وآخر، ولذلك يعمل على جدول زمني أو بطلب يدوي. في GitHub Actions يتحقق ذلك بالمفتاح `on` مع `schedule` و`cron` وبالحدث `workflow_dispatch` للتشغيل اليدوي. التوثيق يذكر أن الجدول يعمل على آخر commit في الفرع الافتراضي بتوقيت UTC، وأن أقصر فاصل خمس دقائق. وسبب آخر لإبعاد التقييم الحي عن pull request: التوثيق يقول إن الأسرار لا تُمرَّر إلى المشغّل عند تشغيل سير العمل من مستودع مشتق fork، باستثناء `GITHUB_TOKEN`.
+
+أما الفشل فيقرره رمز الخروج exit code: الصفر نجاح، وأي رقم آخر يفشل الخطوة، وبفشلها يفشل العمل job ويظهر الفشل على الـ pull request. لذلك ينتهي نص البوابة بـ `sys.exit(1)` عند أي انحدار، ولا يكتفي بطباعة تحذير. الأسرار مثل مفتاح المزوّد تأتي من مخزن أسرار CI عبر `${{ secrets.NAME }}` وتوضع في `env` للمهمة، ولا تُكتب في الملف ولا تُطبع في أي خطوة. وتُحفظ النتائج كـ artifact بخطوة `actions/upload-artifact` مع `if: always()` حتى تبقى حين تفشل البوابة، لأن نتائج التشغيل الفاشل هي الأهم للمراجعة.
+
+لا توجد خدمة CI في بيئة كتابة هذا الدرس، فلم يُشغَّل سير العمل `ci.yml` الملحق قط. فُحصت مفاتيحه مقابل توثيق GitHub Actions، وفُحص نصه بالدالة `check_workflow` في المثال، والإصدارات الرئيسية `@v7` للإجراءات الثلاثة هي الحالية وقت الكتابة، فتحقق منها قبل النسخ. الأرقام في المثال: حدود التقييم وسقف التكلفة، أمثلة توضيحية لا توصية.
+
+=== use
+يعدّل زميلك تعليمات الإجابة لتصير أقصر، فتبدو الردود أحسن في تجربة يدوية. بعد أسبوع يبلغ الدعم أن النظام يجيب عن أسئلة لا دليل لها. لو وُجدت بوابة تقييم أسبوعية، أو بطلب يدوي قبل الدمج، لانخفضت درجة الامتناع عن خط الأساس وأفشلت الفحص. بلا بوابة يُكتشف الانحدار عند العميل، وبلا حفظ للنتائج لا تعرف أي أسئلة تغيّرت.
+
+=== code
+import json
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+MINIMUMS = {"grounded": 0.90, "abstention": 0.75}  # example thresholds
+MAX_DROP = 0.03  # allowed fall against the baseline
+MAX_COST = 2.00  # USD per evaluation run, example
+
+
+def gate(results: dict, baseline: dict) -> list:
+    problems = []
+    for name, minimum in MINIMUMS.items():
+        score = results.get(name)
+        if score is None:
+            problems.append(f"{name}: missing from results")
+            continue
+        if score < minimum:
+            problems.append(f"{name}: {score:.2f} is below the minimum {minimum:.2f}")
+        if name in baseline and round(baseline[name] - score, 4) > MAX_DROP:
+            problems.append(f"{name}: fell {baseline[name] - score:.2f} from the baseline {baseline[name]:.2f}")
+    if results.get("cost_usd", 0) > MAX_COST:
+        problems.append(f"cost_usd: {results['cost_usd']:.2f} is above {MAX_COST:.2f}")
+    return problems
+
+
+def main(argv: list) -> int:
+    results, baseline = (json.loads(Path(p).read_text()) for p in argv)
+    problems = gate(results, baseline)
+    print("\n".join(f"  FAIL {p}" for p in problems) or "  PASS all gates")
+    return 1 if problems else 0  # a non-zero exit code fails the CI job
+
+
+def check_workflow(text: str) -> list:
+    problems = []
+    for line in text.splitlines():
+        stripped = line.strip().lstrip("- ")
+        if stripped.startswith("uses:") and not re.search(r"@(v\d+|[0-9a-f]{40})$", stripped):
+            problems.append(f"action is not pinned: {stripped}")
+        if "secrets." in line and not re.fullmatch(r"[A-Z_]+: \$\{\{ secrets\.\w+ \}\}", stripped):
+            problems.append(f"secret used outside an env entry: {stripped}")
+    if "if: always()" not in text:
+        problems.append("results are not uploaded when the gate fails")
+    return problems
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:  # in CI: python gate.py results.json baseline.json
+        sys.exit(main(sys.argv[1:]))
+    baseline = {"grounded": 0.94, "abstention": 0.80}
+    runs = {"good": {"grounded": 0.95, "abstention": 0.82, "cost_usd": 1.2},
+            "regressed": {"grounded": 0.90, "abstention": 0.70, "cost_usd": 2.6}}
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "baseline.json").write_text(json.dumps(baseline))
+        for name, results in runs.items():
+            (Path(tmp) / "results.json").write_text(json.dumps(results))
+            print(name)
+            print("  exit code", main([str(Path(tmp) / "results.json"), str(Path(tmp) / "baseline.json")]))
+    print("ci.yml problems:", check_workflow((Path(__file__).parent / "ci.yml").read_text()))
+
+=== output
+good
+  PASS all gates
+  exit code 0
+regressed
+  FAIL grounded: fell 0.04 from the baseline 0.94
+  FAIL abstention: 0.70 is below the minimum 0.75
+  FAIL abstention: fell 0.10 from the baseline 0.80
+  FAIL cost_usd: 2.60 is above 2.00
+  exit code 1
+ci.yml problems: []
+
+=== walkthrough
+- `MINIMUMS` و`MAX_DROP` و`MAX_COST` قيم المثال: حد أدنى لكل مقياس، وأقصى انخفاض مسموح عن خط الأساس، وسقف تكلفة التشغيل. هي أمثلة، وتُختار في مشروعك من حجم مجموعة التقييم وحساسية الأخطاء.
+- `gate` تعيد قائمة مشكلات، وفراغها يعني النجاح. لكل مقياس تفحص الغياب أولاً، فمقياس غائب من النتائج فشل لا نجاح صامت. ثم تقارنه بالحد الأدنى، ثم بخط الأساس: `round(..., 4)` تتجنب خطأ التقريب العشري عند المقارنة.
+- في التشغيل `regressed` تمر `grounded` بدرجة 0.90 فوق حدها الأدنى، لكن البوابة تفشلها لأنها هبطت 0.04 عن خط الأساس 0.94 وحد الانخفاض 0.03. لو اكتفت البوابة بالحد الأدنى لمرّت. المقياسان الآخران `abstention` و`cost_usd` يفشلان بأسباب أخرى.
+- `main` تقرأ ملفي JSON وتطبع النتيجة وتعيد `1` أو `0`. الشرط `if len(sys.argv) > 1` في آخر الملف يمرّر هذا الرقم إلى `sys.exit` عند استدعاء الملف من CI بوسيطين، أما تشغيله بلا وسائط فيعرض العينة ويخرج 0، وهو ما يفحصه الدرس.
+- `check_workflow` تقرأ `ci.yml` الملحق كنص وتتحقق من ثلاثة أشياء: كل `uses` مثبّت برقم إصدار رئيسي أو بـ commit، وكل ذكر لـ `secrets.` في سطر `env` بصيغة `NAME: ${{ secrets.NAME }}` لا غير، ووجود `if: always()` لرفع النتائج. في الملف المرافق تعيد قائمة فارغة.
+- في `ci.yml` المهمة `tests` تعمل عند كل push وpull request بلا شبكة ولا أسرار. المهمة `live-eval` بشرط `if` على `schedule` و`workflow_dispatch`، وفيها `LLM_API_KEY` في `env`، وخطوة البوابة تفشل المهمة إن أعاد `gate.py` رقماً غير صفري، وخطوة الرفع تعمل دائماً. المفتاح `permissions: contents: read` يقلل صلاحيات `GITHUB_TOKEN`، و`timeout-minutes` يمنع مهمة عالقة من استهلاك الوقت.
+
+=== practice
+شغّل الاختبارات الحتمية عند كل push وpull request، وفي مهمة منفصلة لا تحتاج أسراراً. شغّل التقييم الحي بجدول أو بطلب يدوي قبل الإصدار. اجعل البوابة تقارن بحدود وبخط أساس، وتعيد رمز خروج غير صفري عند الانحدار. مرّر الأسرار من مخزن CI إلى `env` فقط، ولا تطبعها ولا تفعّل أمراً يعرض البيئة. احفظ النتائج بـ `if: always()`. ثبّت الإجراءات بإصدار رئيسي أو commit، وقيّد `permissions` على ما تحتاجه. حدّث `baseline.json` بقرار مراجعة بعد تحسين مقبول، لا تلقائياً.
+
+=== mistake
+بوابة ترجع نجاحاً رغم انحدار واضح في السجل: افحص رمز الخروج. في Python يعيد `main` الرقم ولا يخرج بنفسه، فإن نسيت `sys.exit` انتهت العملية بالصفر. ومهمة التقييم الحي تفشل على pull request من مستودع مشتق بسبب غياب المفتاح، وهذا سلوك موثق لا عطل. وإن غابت النتائج بعد فشل البوابة فخطوة الرفع تحتاج `if: always()`، إذ لا تعمل بعد خطوة فاشلة بغيره.
+
+=== comparison
+الأسلوب الهش يشغّل التقييم يدوياً من جهاز المطوّر قبل الدمج حين يتذكر، ويلصق الرقم في وصف الـ pull request، ويحفظ المفتاح في الملف. الأسلوب المعروض يشغّل الاختبارات السريعة تلقائياً، ويجدول التقييم الحي، ويفشل بالرمز عند الانحدار، ويحفظ النتائج، ويبقي المفتاح في مخزن الأسرار.
+
+=== exercise
+اجعل `MAX_DROP` يساوي 0.05 وشغّل حالة `regressed`. أي رسالة تختفي، ولماذا؟
+--- solution
+غيّر `MAX_DROP = 0.03` إلى `0.05` واستدعِ `gate` بنتائج `regressed`. تختفي رسالة `grounded: fell 0.04` لأن الانخفاض 0.04 صار تحت السماح. تبقى رسائل `abstention` للحد الأدنى وللانخفاض 0.10 ولسقف التكلفة، فالنتيجة ما زالت فاشلة. تعديل هذا الحد قرار جودة يمر بالمراجعة، لا ضبطاً لجعل البوابة تنجح.
+
+=== exercise
+مرّر نتائج بلا مقياس `abstention` إلى `gate` مع خط الأساس نفسه. ماذا تعيد، وما رمز الخروج لو مرّرت الملف إلى `main`؟
+--- solution
+`gate({"grounded": 0.95}, baseline)` تعيد `["abstention: missing from results"]`، وبما أن القائمة غير فارغة يعيد `main` الرقم `1`. غياب المقياس يعدّ فشلاً لأن الصمت عنه يخفي أن التقييم لم يغطِّ الشريحة كلها.
+
+=== exercise
+عدّل نسخة من `ci.yml` بحيث يظهر السر في `run: echo ${{ secrets.LLM_API_KEY }}` بدل `env`، ثم مرّر النص إلى `check_workflow`. ثم غيّر `actions/checkout@v7` إلى `@main`. ماذا يظهر في كل حالة؟
+--- solution
+في الحالة الأولى يعيد `check_workflow` الرسالة `secret used outside an env entry: run: echo ${{ secrets.LLM_API_KEY }}`، لأن السر خرج من سطر `env` المقبول. في الحالة الثانية يعيد `action is not pinned: uses: actions/checkout@main` مرتين، لأن `checkout` يظهر في المهمتين. تحقق الدالة نصي وسطحي، ولا يغني عن مراجعة سير العمل.
+
+=== quiz
+q: لماذا يعمل التقييم الحي بجدول أو بطلب يدوي ولا يعمل عند كل push؟
+correct: لأنه يكلف مالاً ويستغرق وقتاً وتتفاوت نتيجته، والاختبارات الحتمية تكفي للتحقق السريع
+wrong: لأن GitHub Actions يمنع استدعاء الشبكة عند push
+wrong: لأن الجدول الزمني يجعل نتائج النموذج حتمية
+why: لا شيء يمنع الشبكة، لكن كل push يكلّف استدعاءات مدفوعة ونتيجتها غير ثابتة. الجدول لا يغيّر طبيعة النموذج، وإنما يحدّ عدد التشغيلات.
+
+=== quiz
+q: ما الذي يجعل خطوة البوابة تفشل المهمة؟
+correct: رمز خروج غير صفري من الأمر
+wrong: طباعة كلمة FAIL في الخرج
+wrong: وجود ملف results.json
+why: GitHub Actions يقيّم رمز خروج أمر الخطوة. الطباعة لا تغيّره، ووجود الملف لا يعني شيئاً. لذلك تعيد البوابة 1 وتمرره إلى sys.exit.
+
+=== quiz
+q: لماذا تبقى مرحلة رفع النتائج مع `if: always()`؟
+correct: لتُحفظ نتائج التشغيل حين تفشل البوابة، وهي التي تحتاج مراجعة
+wrong: لأن الرفع يجعل البوابة تنجح
+wrong: لأن الخطوة بلا الشرط لا تعمل أبداً
+why: الخطوة بالشرط الافتراضي لا تعمل بعد خطوة فاشلة، وهذا بالضبط وقت الحاجة للنتائج. الرفع لا يغير نتيجة المهمة، وتعمل الخطوة بلا الشرط في حالة النجاح.
+
+=== interview
+كيف تُدخل تغييرات التعليمات والنماذج في مسار مراجعة CI؟
+--- answer
+أجعل التعليمات ملفات في المستودع تمر بـ pull request. عند كل push تعمل اختبارات حتمية سريعة بنماذج وهمية. أما التقييم الحي فيعمل بجدول أو بطلب يدوي قبل الإصدار، ومعه سكربت بوابة يقارن النتائج بحدود لكل شريحة وبخط أساس، ويعيد رمز خروج غير صفري عند الانحدار. المفتاح يأتي من مخزن أسرار CI ولا يُطبع، والنتائج تُرفع كـ artifact حتى عند الفشل ليراجعها الفريق.
+
+=== terms
+CI | تشغيل فحوص آلية على كل تعديل في المستودع قبل دمجه.
+Exit code | رقم تعيده العملية عند انتهائها، والصفر نجاح وغيره فشل.
+Baseline | نتائج إصدار مقبول سابق تُقارن بها نتائج التعديل الجديد.
+Artifact | ملف ينتجه تشغيل CI ويُحفظ مع التشغيل للمراجعة اللاحقة.
+
+=== takeaways
+- الاختبارات الحتمية عند كل push، والتقييم الحي بجدول أو بطلب لأنه مكلف ومتفاوت.
+- البوابة تفشل المهمة برمز خروج غير صفري، وتقارن بحد أدنى وبخط أساس.
+- الأسرار من مخزن CI في `env` فقط ولا تُطبع، والنتائج تُحفظ بـ `if: always()`.
+
+=== file ci.yml
+name: ai-quality
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Deterministic tests (no network, no secrets)
+        run: python -m pytest -q
+
+  live-eval:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Run the evaluation against the live model
+        run: python evals/run.py --out results.json
+      - name: Gate against thresholds and baseline
+        run: python evals/gate.py results.json evals/baseline.json
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: eval-results
+          path: results.json
+          if-no-files-found: warn
+          retention-days: 14

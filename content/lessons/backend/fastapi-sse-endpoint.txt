@@ -1,0 +1,157 @@
+=== meta
+id: fastapi-sse-endpoint
+title: Server-Sent Events with FastAPI
+objective: ابنِ نقطة FastAPI تبث ردها أجزاءً بصيغة SSE، واقرأها من عميل اختبار حدثاً حدثاً.
+reference: https://html.spec.whatwg.org/multipage/server-sent-events.html
+minutes: 30
+
+=== concept
+الرد العادي يُرسل كاملاً بعد انتهاء العمل. رد النموذج اللغوي قد يستغرق ثواني، فيحدّق المستخدم في شاشة فارغة. البث streaming يرسل الأجزاء كما تُولَّد. زمن ظهور أول جزء time to first token هو ما يحسّه المستخدم، وقد يكون أهم من الزمن الكلي. الدروس السابقة في مرحلة النماذج قرأت بثاً من مزوّد. هذا الدرس يعكس الاتجاه: واجهتك أنت تنتج البث لمتصفحك أو تطبيقك.
+
+الصيغة المعتادة هي Server-Sent Events أو SSE: اتصال HTTP واحد طويل بنوع المحتوى `text/event-stream`، والخادم يكتب نصاً فقط. الحدث سطر أو أكثر تبدأ بـ `data:`، ويُنهى الحدث بسطر فارغ. السطر الاختياري `event:` يسمّي الحدث، والاسم الافتراضي `message`. سطر يبدأ بـ `:` تعليق يُتجاهل، ويُستعمل لإبقاء الاتصال حياً. والبيانات متعددة الأسطر تُكتب بسطر `data:` لكل سطر. SSE تعمل باتجاه واحد من الخادم إلى العميل، وهي أبسط من WebSocket عندما لا يحتاج العميل أن يرد على نفس الاتصال.
+
+في FastAPI تعيد `StreamingResponse` فيها مولّداً generator يُنتج نصوصاً، وتضبط `media_type="text/event-stream"`. أنهِ البث بحدث ختام صريح مثل `[DONE]` حتى يميّز العميل الانتهاء الطبيعي من انقطاع الشبكة. وأضف `Cache-Control: no-cache`. وبعض الوكلاء proxies مثل nginx يجمعون الرد في مخزن قبل إرساله، فيصل البث دفعة واحدة. الترويسة `X-Accel-Buffering: no` تطلب من nginx ألا يفعل. وأخيراً، العميل قد يغلق الصفحة في منتصف البث. افحص `request.is_disconnected()` داخل المولّد وتوقف عن العمل، فكل جزء إضافي تولّده هو تكلفة على نموذج لا أحد يقرأه.
+
+=== use
+واجهة دعم تعرض رد المساعد. بلا بث ينتظر العميل 8 ثوانٍ ثم يظهر النص كله، فيظن أن الصفحة معلّقة. مع البث يرى الكلمات تظهر بعد جزء من الثانية. لكن خلف nginx بلا ترويسة منع التخزين تتجمع الأجزاء وتصل دفعة واحدة وتضيع الفائدة. ولو أغلق المستخدم الصفحة وبقي الخادم يولّد الرد حتى نهايته لدفعت ثمن رموز لا يقرأها أحد.
+
+=== code
+import asyncio
+import json
+
+from fastapi import FastAPI, Request
+from fastapi.responses import StreamingResponse
+from fastapi.testclient import TestClient
+
+app = FastAPI()
+CHUNKS = ["Your ", "refund ", "was ", "issued."]
+
+
+def frame(data: str, event: str = "") -> str:
+    prefix = "event: %s\n" % event if event else ""
+    return prefix + "".join("data: %s\n" % line for line in data.split("\n")) + "\n"
+
+
+async def generate(request: Request):
+    for chunk in CHUNKS:
+        if await request.is_disconnected():
+            return
+        yield frame(json.dumps({"text": chunk}))
+        await asyncio.sleep(0)
+    yield frame("[DONE]", event="done")
+
+
+@app.get("/answer")
+async def answer(request: Request) -> StreamingResponse:
+    return StreamingResponse(
+        generate(request),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def parse_events(lines):
+    events, current = [], {"event": "message", "data": []}
+    for line in lines:
+        if line == "":
+            if current["data"]:
+                events.append((current["event"], "\n".join(current["data"])))
+            current = {"event": "message", "data": []}
+        elif line.startswith("event:"):
+            current["event"] = line[6:].strip()
+        elif line.startswith("data:"):
+            current["data"].append(line[5:].lstrip())
+    return events
+
+
+if __name__ == "__main__":
+    with TestClient(app) as client:
+        with client.stream("GET", "/answer") as response:
+            print(response.status_code, response.headers["content-type"])
+            print("buffering:", response.headers["x-accel-buffering"])
+            for event, data in parse_events(response.iter_lines()):
+                print(event, data)
+
+=== output
+200 text/event-stream; charset=utf-8
+buffering: no
+message {"text": "Your "}
+message {"text": "refund "}
+message {"text": "was "}
+message {"text": "issued."}
+done [DONE]
+
+=== walkthrough
+- `frame` تبني الحدث نصاً: سطر `event:` اختياري، ثم سطر `data:` لكل سطر من البيانات، ثم سطر فارغ يختم الحدث. الأسطر المتعددة في البيانات تُقسَّم إلى عدة `data:` كما تشترط الصيغة.
+- `generate` مولّد غير متزامن. يفحص `request.is_disconnected()` قبل كل جزء ويخرج إن انقطع العميل. ثم يرسل الجزء كحدث JSON ويسلّم الدور للحلقة بـ `asyncio.sleep(0)` وهو يقوم مقام الانتظار على النموذج.
+- آخر ما يرسله حدث `done` ببيانات `[DONE]`. بدونه لا يعرف العميل أن البث اكتمل.
+- `answer` تلف المولّد في `StreamingResponse` بنوع `text/event-stream`، وتضيف `Cache-Control: no-cache` و`X-Accel-Buffering: no`. هذه الترويسة موجَّهة إلى nginx، وتبقى بلا أثر إن لم يوجد.
+- `parse_events` عميل صغير: يجمع أسطر `data:` ويقرأ `event:` ويُصدر الحدث عند السطر الفارغ. الحدث بلا `event:` يأخذ الاسم `message`، فلذلك تظهر الأجزاء الأربعة بهذا الاسم.
+- `client.stream` في `TestClient` يقرأ الرد سطراً سطراً بدل انتظاره كله، ويعمل المثال بلا شبكة وبلا منفذ.
+
+=== practice
+اضبط `media_type="text/event-stream"` وأضف `Cache-Control: no-cache`. اجعل كل حدث JSON بسيطاً بحقول مسماة بدل نص خام، فيسهل تطويره. أرسل حدث ختام صريح، وحدث خطأ بدل قطع الاتصال بصمت إن فشل المزوّد في المنتصف. ضع تحرير الموارد في `finally` داخل المولّد، فهو الذي يعمل عند انقطاع العميل أو إلغاء المهمة. قِس زمن أول جزء وسجّله مع الزمن الكلي. وأرسل تعليقاً `: keepalive` دورياً إذا كان الصمت طويلاً بين الأجزاء، حتى لا تغلق الوسائط الاتصال الخامل.
+
+=== mistake
+يصل البث دفعة واحدة في النهاية مع أنه يعمل محلياً جزءاً بجزء. السبب غالباً وكيل أو CDN يخزّن الرد، أو ضغط يجمع الأجزاء. اختبر بـ `curl -N` على الخادم مباشرة ثم عبر الوكيل، وقارن. أضف `X-Accel-Buffering: no` وعطّل الضغط لهذا المسار. عَرَض آخر: حدث لا يصل للعميل، والسبب نسيان السطر الفارغ بعد `data:`، فالحدث لا يكتمل بدونه.
+
+=== comparison
+الأسلوب الهش يجمع الرد كاملاً في الذاكرة ثم يعيده، ولا يعرف أن العميل غادر. الأسلوب المعروض يرسل كل جزء فور توليده بحدث قابل للتحليل، ويختم بإشارة صريحة، ويتوقف عن العمل عند انقطاع العميل.
+
+=== bridge
+المقابل في Laravel هو `response()->eventStream(function () { yield ...; })`: تمرر دالة تُنتج القيم بـ `yield`، فيرسلها كأحداث SSE. وهو يضبط `Content-Type: text/event-stream` و`Cache-Control: no-cache` و`X-Accel-Buffering: no`، ويتوقف عند انقطاع العميل، ويرسل حدثاً أخيراً `</stream>` ما لم تغيّره بالوسيط `endStreamWith`. الفكرة واحدة: مولّد يُنتج الأجزاء، والإطار يضبط الترويسات ويكتب الأسطر. الفرق المهم في الخادم. تطبيق PHP الكلاسيكي يعمل عادة على PHP-FPM بعملية لكل طلب، فيحجز كل بث عملية طوال مدته. أما FastAPI على حلقة أحداث غير متزامنة فيحمل عدداً كبيراً من الاتصالات الخاملة بكلفة صغيرة، لأن كل بث مهمة لا خيط. وفي الاثنين تنطبق قاعدة الوكلاء: عطّل التخزين المؤقت لهذا المسار.
+
+=== exercise
+اكتب `frame("a\nb")` واطبع النتيجة بـ `repr`. كم سطر `data:` فيها؟
+--- solution
+`repr(frame("a\nb"))` تعطي `'data: a\ndata: b\n\n'`. سطران `data:` ثم سطر فارغ. المستقبل يعيد وصل الأسطر بـ `\n` فيحصل على `a\nb`.
+
+=== exercise
+مرّر إلى `parse_events` القائمة `[": keepalive", "data: x", "", "event: done", "data: [DONE]", ""]`. ما الناتج، وماذا حدث للتعليق؟
+--- solution
+الناتج `[('message', 'x'), ('done', '[DONE]')]`. السطر الذي يبدأ بـ `:` لا يطابق `event:` ولا `data:` فيُتجاهل، وهذا هو المقصود بالتعليق.
+
+=== exercise
+اختبر `generate` بكائن طلب وهمي تعيد دالته `is_disconnected` القيمة `True` بعد استدعاءين. كم جزءاً يُرسل؟
+--- solution
+عرّف صنفاً فيه عدّاد و`async def is_disconnected(self)` تزيد العدّاد وتعيد `self.n > 2`، ثم اجمع `[c async for c in generate(R())]` داخل `asyncio.run`. تحصل على جزأين فقط، ولا يصل حدث `done`، لأن المولّد خرج عند الانقطاع.
+
+=== quiz
+q: لماذا يُختم البث بحدث صريح مثل `done`؟
+correct: ليميّز العميل اكتمال الرد من انقطاع الاتصال في المنتصف
+wrong: لأن SSE تتطلب حدثاً أخيراً لتعمل
+wrong: ليغلق المتصفح الاتصال تلقائياً
+why: الاتصال قد ينقطع لأسباب شبكية، وعندها يبدو للعميل كأنه انتهى. الحدث الصريح يثبت أن الخادم أنهى الرد. SSE لا تشترطه.
+
+=== quiz
+q: وصلت الأجزاء إلى العميل دفعة واحدة عبر nginx مع أنها تتدفق محلياً. ما أول إجراء؟
+correct: إضافة `X-Accel-Buffering: no` وتعطيل التخزين المؤقت للمسار
+wrong: إضافة `asyncio.sleep` أطول بين الأجزاء
+wrong: استبدال `StreamingResponse` بـ `JSONResponse`
+why: المشكلة في تخزين الوكيل لا في الكود. `JSONResponse` يرسل الرد كاملاً دفعة واحدة، وهذا عكس المطلوب.
+
+=== quiz
+q: لماذا يفحص المولّد `request.is_disconnected()`؟
+correct: ليتوقف عن توليد أجزاء لا أحد يقرؤها وعن إنفاق رموز نموذج بلا فائدة
+wrong: ليعيد الاتصال تلقائياً عند انقطاعه
+wrong: ليتأكد أن العميل يدعم SSE
+why: الفحص لا يعيد الاتصال ولا يتحقق من دعم العميل. وظيفته إيقاف العمل المكلف عند مغادرة العميل.
+
+=== interview
+لماذا يهم زمن أول رمز في ميزة تعتمد على نموذج لغوي، وكيف تبني نقطة بث في FastAPI؟
+--- answer
+المستخدم يحكم على السرعة بوقت ظهور أول كلمة، لا بوقت اكتمال الرد، والنموذج قد يحتاج ثواني ليكمل. أبني مولّداً يُنتج أحداث SSE وأعيده في `StreamingResponse` بنوع `text/event-stream`، وأضبط `Cache-Control` و`X-Accel-Buffering` لمنع التخزين في الوكلاء. أختم بحدث صريح، وأتوقف عن العمل عند انقطاع العميل، وأحرر الموارد في `finally`.
+
+=== terms
+SSE | بث أحداث نصية من الخادم إلى العميل عبر اتصال HTTP واحد طويل بنوع `text/event-stream`.
+Time to first token | الزمن من إرسال الطلب إلى وصول أول جزء من الرد، وهو ما يحسّه المستخدم.
+Proxy buffering | تخزين الوكيل لرد الخادم قبل تمريره للعميل، فيصل البث دفعة واحدة.
+
+=== takeaways
+- الحدث في SSE سطور `data:` ينتهي بسطر فارغ، ويُختم البث بحدث صريح.
+- اضبط `text/event-stream` و`Cache-Control: no-cache` و`X-Accel-Buffering: no` حتى لا يخزّن وكيل الرد.
+- أوقف العمل عند انقطاع العميل، وحرّر الموارد في `finally`.
+
+=== file requirements.txt
+fastapi==0.128.8
+httpx==0.28.1

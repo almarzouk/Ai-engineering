@@ -1,0 +1,168 @@
+=== meta
+id: python-project-layout
+title: Project Layout, pyproject.toml & Dependencies
+objective: نظّم مشروعاً بتخطيط src وملف pyproject.toml، وافهم تثبيت الإصدارات وملف القفل والتثبيت القابل للتعديل.
+reference: https://packaging.python.org/en/latest/guides/writing-pyproject-toml/
+minutes: 25
+
+=== concept
+`pyproject.toml` ملف واحد في جذر المشروع يصف المشروع لكل الأدوات. الجدول `[project]` فيه الاسم `name` والإصدار `version` والإصدار الأدنى من Python في `requires-python` وقائمة `dependencies`. الجدول `[build-system]` يحدد الأداة التي تبني الحزمة. وجداول `[tool.xxx]` تحمل إعدادات الأدوات مثل pytest. الدرسان `venv` و`python-modules-packages` شرحا البيئة المعزولة والحزم، وهذا الدرس يجمعهما في مشروع قابل للتثبيت.
+
+التخطيط الموصى به هو src layout: تضع الحزمة في `src/اسم_الحزمة/` وتضع الاختبارات في `tests/` خارجها. فائدته أن الحزمة لا تُستورد بالصدفة لأنك تقف في جذر المشروع. يجب أن تثبّتها أولاً فتختبر ما سيصل فعلاً إلى المستخدم. التثبيت القابل للتعديل editable يربط البيئة بمجلد `src` بدل نسخ الملفات، فيظهر تعديلك فوراً بلا إعادة تثبيت. الأمر المعتاد `pip install -e .`.
+
+الإصدارات لها مستويان. في `dependencies` تكتب نطاقاً مثل `httpx>=0.27,<1` يصف ما تتوافق معه. وملف القفل lock file يسجل الإصدارات الدقيقة التي حُلّت فعلاً، فيحصل كل جهاز وكل نشر على الإصدارات نفسها. التطبيق يودع ملف القفل. المكتبة التي يثبّتها غيرك تحافظ على نطاق واسع. الأداة `uv` من Astral تقوم بذلك بسرعة: `uv add httpx` يضيف التبعية إلى `pyproject.toml` ويحدّث `uv.lock` والبيئة، و`uv sync` يثبّت ما في القفل، و`uv run pytest` يشغّل الأمر داخل بيئة المشروع. توثيق `uv` ينصح بإيداع `uv.lock` في Git.
+
+=== use
+يعمل فريقك على مشروع فواتير. أحدهم أضاف مكتبة بإصدار جديد على جهازه فعمل الكود عنده وفشل في الخادم، لأن لا أحد سجّل الإصدار. وآخر يشغّل `python tool.py` من جذر المشروع فيعمل لأن الملف بجانبه، ثم يفشل الاستيراد بعد النشر. ملف `pyproject.toml` وملف القفل والتخطيط الصحيح يجعلون التثبيت نفسه على كل جهاز، والاستيراد نفسه في الاختبار والإنتاج.
+
+=== code
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PYPROJECT = Path(__file__).parent / "pyproject.toml"
+REQUIRED_TABLES = {"build-system", "project"}
+REQUIRED_KEYS = ("name", "version", "requires-python", "dependencies")
+
+
+def check_pyproject(text: str) -> list:
+    lines = [line.strip() for line in text.splitlines()]
+    tables = {line.strip("[]") for line in lines if line.startswith("[")}
+    problems = ["missing table [%s]" % name for name in sorted(REQUIRED_TABLES - tables)]
+    for key in REQUIRED_KEYS:
+        if not any(line.startswith(key + " =") for line in lines):
+            problems.append("missing key %s" % key)
+    return problems
+
+
+def build_package(root: Path) -> None:
+    package = root / "src" / "invoice_tools"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("def total(cents):\n    return sum(cents)\n")
+    (package / "__main__.py").write_text(
+        "from invoice_tools import total\nprint('total:', total([1000, 250]))\n"
+    )
+
+
+def run_package(root: Path, src_on_path: bool) -> str:
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    if src_on_path:
+        env["PYTHONPATH"] = str(root / "src")
+    result = subprocess.run(
+        [sys.executable, "-m", "invoice_tools"],
+        cwd=root, env=env, capture_output=True, text=True,
+    )
+    if "No module named" in result.stderr:
+        return "exit %d: package not importable" % result.returncode
+    return "exit %d: %s" % (result.returncode, result.stdout.strip())
+
+
+if __name__ == "__main__":
+    print("pyproject problems:", check_pyproject(PYPROJECT.read_text(encoding="utf-8")))
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        build_package(root)
+        print(run_package(root, src_on_path=False))
+        print(run_package(root, src_on_path=True))
+
+=== file pyproject.toml
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "invoice-tools"
+version = "0.1.0"
+description = "Small invoice helpers"
+requires-python = ">=3.9"
+dependencies = [
+    "httpx>=0.27,<1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+=== output
+pyproject problems: []
+exit 1: package not importable
+exit 0: total: 1250
+
+=== walkthrough
+- الملف المرافق `pyproject.toml` يعلن `[build-system]` و`[project]` ومفاتيحه الأربعة، وإصدار Python الأدنى، وتبعية بنطاق، وتبعية تطوير اختيارية، وإعداد pytest.
+- `check_pyproject` فحص بمسح الأسطر لا محلل TOML، لأن `tomllib` غير متوفر قبل Python 3.11. هو يجمع أسماء الجداول ويتأكد من وجود المفاتيح الأربعة، وتعيد قائمة بالمشكلات. القائمة الفارغة تعني أن الملف سليم.
+- `build_package` تنشئ في مجلد مؤقت الشكل `src/invoice_tools/` فيه `__init__.py` ودالة `total` وملف `__main__.py` يشغّلها. الاختبارات وملف `pyproject.toml` يوضعان بجانب `src` لا داخله.
+- أول تشغيل بلا `PYTHONPATH` يفشل بخروج 1 ورسالة `No module named`، لأن Python يبحث في المجلد الحالي ولا يجد `invoice_tools` إلا تحت `src`. هذا هو الفرق بين وجود الحزمة وكونها مثبّتة.
+- التشغيل الثاني يضيف `src` إلى `PYTHONPATH` فينجح، والمجموع `1250`. هذا ما يفعله التثبيت القابل للتعديل: يجعل `src` على مسار الاستيراد دون أن تضبطه بيدك.
+- الخرج لا يطبع رسالة Python الكاملة لأنها تحمل مسار المفسّر، وهو يختلف بين الأجهزة. الكود يلتقط العبارة `No module named` فقط.
+
+=== practice
+ضع الحزمة تحت `src/` والاختبارات في `tests/`، وثبّت المشروع بـ `pip install -e .` أو `uv sync` قبل تشغيل أي شيء. اكتب في `dependencies` نطاقات تعبّر عما تحتاجه فعلاً، وأودع ملف القفل في تطبيقك ليثبّت الإصدارات الدقيقة. ضع أدوات التطوير مثل pytest في مجموعة اختيارية منفصلة لا في التبعيات الأساسية. اضبط `requires-python` على أدنى إصدار تختبره فعلاً. ولا تحرّر ملف القفل بيدك، بل غيّر `pyproject.toml` ثم اطلب من الأداة إعادة الحل. وتحقق من أمر التثبيت في توثيق `uv` قبل اعتماده في سكربت النشر لأن أوامره تتطور.
+
+=== mistake
+يعمل الاستيراد على جهازك ويفشل في CI أو بعد النشر. السبب غالباً أنك تشغّل من جذر المشروع فيجد Python الملفات بجواره، أو أن الحزمة غير مثبّتة. شغّل `python -c "import invoice_tools; print(invoice_tools.__file__)"` من مجلد آخر، فإن فشل فالحزمة غير مثبّتة. عَرَض آخر: يختلف سلوك الكود بين جهازين لأن إصدار تبعية مختلف. قارن ملف القفل بين الجهازين، وتأكد أن الأول مودع وأن الثاني نفّذ `uv sync`.
+
+=== comparison
+الأسلوب الهش يضع الملفات في الجذر، ويثبّت المكتبات بأوامر `pip install` يدوية لا يسجّلها شيء، وينسخ ملف `requirements.txt` من جهاز إلى آخر. الأسلوب المعروض يصف المشروع في `pyproject.toml`، ويحفظ الإصدارات الدقيقة في ملف قفل، ويضع الحزمة تحت `src` فيجبر الاختبار على استعمال النسخة المثبّتة.
+
+=== bridge
+`pyproject.toml` يقابل `composer.json`، وملف القفل `uv.lock` يقابل `composer.lock`. والنطاق `httpx>=0.27,<1` يقابل `^0.27` في Composer. أمر `composer install` يثبّت ما في القفل مثل `uv sync`، وأمر `composer update` يعيد الحل مثل `uv lock --upgrade`. أما PSR-4 فيربط في `composer.json` بين مساحة اسم ومجلد، وخريطة التحميل autoload تُنتج لك. في Python لا توجد خريطة: الاستيراد يعمل لأن المجلد على `sys.path`. لذلك التثبيت، وخاصة editable، هو ما يضع `src` على المسار. وفي Composer يكفي `composer install` ليعمل autoload، وفي Python لن يعمل استيراد حزمتك قبل تثبيتها.
+
+=== exercise
+أعد تسمية المفتاح `requires-python` في نسخة من نص الملف إلى `requires_py` ومرّره إلى `check_pyproject`. ماذا يعيد الفحص؟
+--- solution
+نفّذ `check_pyproject(text.replace("requires-python", "requires_py"))`. تعيد `['missing key requires-python']` لأن لا سطر يبدأ بـ `requires-python =`.
+
+=== exercise
+في `run_package` اجعل `PYTHONPATH` يشير إلى `root` بدل `root / "src"`. هل ينجح الاستيراد؟ ولماذا؟
+--- solution
+غيّر السطر إلى `env["PYTHONPATH"] = str(root)`. يعيد التشغيل `exit 1: package not importable`. الحزمة تقع في `root/src/invoice_tools`، فالمجلد الذي يحتوي `invoice_tools` مباشرة هو `src` لا `root`.
+
+=== exercise
+أضف `"project.optional-dependencies"` إلى `REQUIRED_TABLES` وشغّل الفحص على الملف المرافق، ثم على نص يخلو من هذا الجدول. ما الفرق؟
+--- solution
+على الملف المرافق تبقى النتيجة `[]` لأنه يعلن الجدول. على نص بلا الجدول تظهر `'missing table [project.optional-dependencies]'`. هذا مثال على أن فحص الأسطر يكتشف غياب الجداول لكنه لا يتحقق من صحة بقية المحتوى.
+
+=== quiz
+q: لماذا يفيد تخطيط src عند الاختبار؟
+correct: لأن الحزمة لا تُستورد من المجلد الحالي، فيختبر الاختبار النسخة المثبّتة
+wrong: لأنه يجعل الاستيراد أسرع
+wrong: لأن pytest لا يعمل دون مجلد src
+why: التخطيط لا يغيّر السرعة ولا يشترطه pytest. فائدته أنه يكشف أخطاء التثبيت، مثل ملف ناقص من الحزمة، قبل وصولها إلى المستخدم.
+
+=== quiz
+q: ما الفرق بين `dependencies` في `pyproject.toml` وملف القفل؟
+correct: الأول نطاق إصدارات متوافقة، والثاني الإصدارات الدقيقة التي حُلّت فعلاً
+wrong: الأول للتطوير، والثاني للإنتاج
+wrong: هما الملف نفسه بصيغتين
+why: النطاق يصف ما يقبله مشروعك، والقفل يثبّت ما اختير. كل جهاز يقرأ القفل فيحصل على الإصدارات نفسها.
+
+=== quiz
+q: ماذا يعني التثبيت القابل للتعديل editable؟
+correct: البيئة تشير إلى مجلد المصدر، فيظهر تعديل الكود دون إعادة تثبيت
+wrong: يمكن تعديل إصدارات التبعيات بعد التثبيت
+wrong: تُنسخ الحزمة إلى مجلد النظام ويُسمح بتعديلها
+why: التثبيت العادي ينسخ الملفات إلى البيئة فلا يتغير شيء حتى تعيد التثبيت. القابل للتعديل يربط بالمصدر.
+
+=== interview
+كيف تضمن أن مشروع Python يعمل بالإصدارات نفسها على جهاز المطور وفي الإنتاج؟
+--- answer
+أعرّف المشروع في `pyproject.toml` بنطاقات إصدارات متوافقة، وأولّد ملف قفل بالإصدارات الدقيقة وأودعه في Git. في CI والإنتاج أثبّت من القفل فقط، بـ `uv sync` أو ما يقابله في أداتي. أضع الحزمة تحت `src` وأثبّتها قبل تشغيل الاختبارات. وأحدّث القفل عمداً في إيداع مستقل حتى يمكن مراجعة التغيير.
+
+=== terms
+pyproject.toml | ملف في جذر المشروع يصف اسمه وإصداره وتبعياته وأداة بنائه وإعدادات أدواته.
+Lock file | ملف يسجل الإصدارات الدقيقة التي حُلّت للتبعيات ليتطابق التثبيت على كل الأجهزة.
+Editable install | تثبيت يربط البيئة بمجلد المصدر بدل نسخه، فيظهر التعديل فوراً.
+src layout | تخطيط يضع الحزمة تحت `src/` والاختبارات خارجه.
+
+=== takeaways
+- `pyproject.toml` يصف المشروع، وملف القفل يثبّت الإصدارات الدقيقة، وكلاهما يُودع في Git.
+- ضع الحزمة تحت `src/` وثبّتها بوضع editable قبل الاختبار.
+- النطاق يعبّر عن التوافق، والقفل يضمن التطابق بين الأجهزة.
