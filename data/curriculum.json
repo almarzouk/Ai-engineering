@@ -5389,6 +5389,221 @@
       "answer": "لتبقى المقارنة داخل فضاء تمثيل واحد ويمكن تشغيل أكثر من إصدار أثناء إعادة الفهرسة."
     },
     {
+      "id": "pgvector-hnsw-plan",
+      "stage": "05-vector-baseline",
+      "url": "curriculum/05-vector-baseline/pgvector-hnsw-plan.html",
+      "title": "HNSW Indexes & Query Plans",
+      "objective": "أنشئ فهرس HNSW وتحقق من أن استعلام أقرب الجيران يستخدمه فعلاً.",
+      "concept": "يبني HNSW رسماً تقريبياً متعدد الطبقات يساعد على اختيار جيران قريبين دون فحص كل متجه. يتطلب الفهرس فئة عامل توافق المقياس؛ يستعمل المختبر vector_cosine_ops مع ترتيب مسافة <=> تصاعدياً. قد يختار PostgreSQL قراءة الجدول مباشرة إذا كانت العينة صغيرة.",
+      "use": "يريد فريق البحث تقليل كلفة البحث في آلاف المقتطفات. يحافظ على استعلام دقيق مرجعي، ويضيف فهرساً تقريبياً، ويفحص الخطة حتى يتأكد من اختبار طريقتين مختلفتين. بناء الفهرس يستهلك وقتاً وذاكرة، ويمكن أن تفوت نتيجة في الاسترجاع التقريبي.",
+      "practice": "شغّل المثال على قاعدة المختبر التي فُعّل فيها vector وحدد ACADEMY_PGVECTOR_DSN. يعطّل المثال تفضيل المسح التسلسلي داخل المعاملة لإظهار مسار الفهرس في عينة صغيرة. لا يمثل هذا الضبط توصية لإنتاج الخدمة؛ افحص EXPLAIN على الحجم الفعلي قبل الحكم.",
+      "reference": "https://github.com/pgvector/pgvector#hnsw",
+      "command": "python3 example.py",
+      "output": "HNSW index used",
+      "code": "import os\nimport psycopg\n\nif __name__ == \"__main__\":\n    with psycopg.connect(os.environ[\"ACADEMY_PGVECTOR_DSN\"]) as db:\n        db.execute(\"CREATE TEMP TABLE ann_lab (id int, embedding vector(2))\")\n        db.execute(\"INSERT INTO ann_lab VALUES (1,'[1,0]'),(2,'[0,1]')\")\n        db.execute(\"CREATE INDEX ann_lab_hnsw ON ann_lab USING hnsw (embedding vector_cosine_ops)\")\n        db.execute(\"SET LOCAL enable_seqscan = off\")\n        sql = \"SELECT id FROM ann_lab ORDER BY embedding <=> %s::vector LIMIT 1\"\n        plan = db.execute(\"EXPLAIN \" + sql, (\"[1,0]\",)).fetchall()\n        assert any(\"ann_lab_hnsw\" in row[0] for row in plan)\n        assert db.execute(sql, (\"[1,0]\",)).fetchone() == (1,)\n        print(\"HNSW index used\")\n",
+      "example": "examples/pgvector-hnsw-plan/example.py",
+      "required_env": "ACADEMY_PGVECTOR_DSN",
+      "requirements": "examples/pgvector-hnsw-plan/requirements.txt",
+      "prerequisites": [
+        "pgvector-scoped-search"
+      ],
+      "exercises": [
+        {
+          "id": "pgvector-hnsw-plan-1",
+          "prompt": "استخرج خطة الاستعلام وتحقق من اسم ann_lab_hnsw."
+        },
+        {
+          "id": "pgvector-hnsw-plan-2",
+          "prompt": "غيّر متجه السؤال إلى [0,1] وتوقع المعرف 2."
+        },
+        {
+          "id": "pgvector-hnsw-plan-3",
+          "prompt": "أعد تشغيل EXPLAIN دون تفضيل الفهرس في المختبر. قارن الخطة دون افتراض أنها ستختاره مع عينة صغيرة."
+        }
+      ],
+      "mistake": "ظهور Seq Scan في عينة صغيرة قد يكون قراراً صحيحاً للمخطط. افحص وجود الفهرس وترتيب المسافة وفئة العامل قبل ضبط خيار تشخيص مؤقت.",
+      "comparison": "الاستعلام الدقيق يعطي مرجع الجودة. HNSW يتيح بحثاً تقريبياً عند اختيار المخطط له. EXPLAIN يثبت أي مسار استُعمل قبل مقارنة الأداء.",
+      "solutions": [
+        "استعمل المثال وتأكد من ورود ann_lab_hnsw في سطور الخطة.",
+        "بدّل القيمة إلى [0,1] وتحقق من إرجاع المعرف 2.",
+        "احذف SET LOCAL من تجربة مستقلة، واطبع الخطة. ناقش لماذا يمكن للمخطط اختيار Seq Scan للعينة الصغيرة."
+      ],
+      "quiz": [
+        {
+          "label": "أين يظهر مسار الفهرس؟",
+          "good": "في EXPLAIN",
+          "wrong": [
+            "في اسم الملف",
+            "في حجم السؤال النصي"
+          ],
+          "explanation": "الخطة توضح العمليات التي اختارها PostgreSQL."
+        },
+        {
+          "label": "أي فئة تناسب <=>؟",
+          "good": "vector_cosine_ops",
+          "wrong": [
+            "فهرس ترتيب نصي",
+            "فئة تشفير البيانات"
+          ],
+          "explanation": "الفئة تربط نوع المتجه بمقياس جيب التمام."
+        },
+        {
+          "label": "هل نثبت enable_seqscan=off لكل نشر؟",
+          "good": "استُعمل هنا لتجربة مختبر صغيرة",
+          "wrong": [
+            "نعم دائماً",
+            "يعطل آلية التنقيح بين العملاء"
+          ],
+          "explanation": "التفضيل المؤقت يوضح الخطة. قرار النشر يحتاج أحجاماً وقياسات واقعية."
+        }
+      ],
+      "solution": "ثبت المقياس واستعمل نفس الاستعلام عند مقارنة الخطط.",
+      "question": "لماذا تستعمل vector_cosine_ops؟",
+      "answer": "لأنه يطابق عامل مسافة جيب التمام المستخدم في الترتيب."
+    },
+    {
+      "id": "ann-exact-recall",
+      "stage": "05-vector-baseline",
+      "url": "curriculum/05-vector-baseline/ann-exact-recall.html",
+      "title": "ANN Recall Against an Exact Baseline",
+      "objective": "قس عدد الجيران المرجعيين الذين استعادهم الفهرس التقريبي في أول K نتائج.",
+      "concept": "Recall@K في هذا المختبر يقارن الاسترجاع التقريبي بقائمة أقرب الجيران الدقيقة لنفس الاستعلام. وهو يقيس اتفاق الفهرس مع مقياس المسافة المختار، ويختلف عن قياس الصلة البشرية بالطلب. احسب زمن البحث مع الجودة كي تستطيع تقييم أثر تغيير ef_search.",
+      "use": "يشغّل فريق المستندات مجموعة أسئلة على نسخة دقيقة وأخرى تقريبية. حصول نتائج مماثلة لبعض الأسئلة لا يثبت سلوك كل الاستعلامات. يسجل الفريق العدد ونوع التصفية والإعدادات لأنها تؤثر في كفاية النتائج والكلفة.",
+      "practice": "قارن القوائم باستخدام المعرفات الفريدة ضمن الحد. إذا كان عدد المرشحين الفعلي أقل من K فاستعمل عدد النتائج الموجودة في القائمة المرجعية. عالج النتيجة المرجعية الخالية بصورة منفصلة كي لا تحتسب نجاحاً بلا مرشح.",
+      "reference": "https://github.com/pgvector/pgvector#monitoring",
+      "command": "python3 example.py",
+      "output": "0.67",
+      "code": "def recall(exact: list[str], approximate: list[str], k: int) -> float:\n    if k <= 0 or not exact:\n        raise ValueError(\"Reference results and positive K are required\")\n    reference = set(exact[:k])\n    return len(reference.intersection(approximate[:k])) / len(reference)\n\nif __name__ == \"__main__\":\n    assert recall([\"A\", \"B\"], [\"B\", \"A\"], 3) == 1\n    print(f\"{recall(['A', 'B', 'C'], ['A', 'D', 'C'], 3):.2f}\")\n",
+      "example": "examples/ann-exact-recall/example.py",
+      "prerequisites": [
+        "pgvector-hnsw-plan"
+      ],
+      "exercises": [
+        {
+          "id": "ann-exact-recall-1",
+          "prompt": "قارن قوائم العينة واحسب 2 من 3."
+        },
+        {
+          "id": "ann-exact-recall-2",
+          "prompt": "بدّل ترتيب النتائج مع بقاء نفس المعرفات وتحقق من Recall تام."
+        },
+        {
+          "id": "ann-exact-recall-3",
+          "prompt": "جرّب مرجعاً أصغر من K ونتيجة تقريبية فارغة، ثم اختبر رفض مرجع فارغ."
+        }
+      ],
+      "mistake": "إذا بدا القياس غير منطقي، راجع هل المرجع دقيق فعلاً وهل تساوى K والنطاق في المسارين. افحص خطة الاستعلام المرجعي.",
+      "comparison": "قياس زمن ANN وحده يخفي فقدان النتائج. مقارنة Exact تكشف الاتفاق مع معيار المسافة. تقارن بيانات مرجعية بشرية ملاءمة المحتوى وفق سؤال فعلي.",
+      "solutions": [
+        "استعمل exact=[\"A\",\"B\",\"C\"] وapproximate=[\"A\",\"D\",\"C\"] وتوقع 2/3.",
+        "استعمل approximate=[\"C\",\"B\",\"A\"] وتوقع 1.0 رغم تبدل الترتيب.",
+        "استعمل مرجعاً من عنصرين مع K=3 ونتيجة فارغة فتوقع 0. جرّب exact=[] واعترض ValueError."
+      ],
+      "quiz": [
+        {
+          "label": "ماذا يساوي المقام عندما يتوفر مرجعان فقط؟",
+          "good": "2",
+          "wrong": [
+            "K دائماً",
+            "عدد الرموز"
+          ],
+          "explanation": "المقام عدد النتائج الفريدة ضمن المرجع المختار."
+        },
+        {
+          "label": "هل المعرف D يحسب إصابة؟",
+          "good": "لا لأنه غير موجود في المرجع",
+          "wrong": [
+            "نعم لأنه فريد",
+            "نعم إذا جاء في المركز الثاني"
+          ],
+          "explanation": "الإصابة تتطلب وجود المعرف في القائمة المرجعية."
+        },
+        {
+          "label": "ماذا يختبر هذا المقياس؟",
+          "good": "اتفاق مجموعتي نتائج Exact وANN",
+          "wrong": [
+            "رضا المستخدم بالضرورة",
+            "تطابق كل مواضع النتيجة"
+          ],
+          "explanation": "المقياس يتجاهل ترتيب المواضع داخل الحد ولا يثبت الصلة البشرية بذاته."
+        }
+      ],
+      "solution": "استعمل نفس الحد ومقياس المسافة ومرشح النطاق في كلا المسارين.",
+      "question": "هل Recall@K يختبر ترتيب كل عنصر داخل القائمة؟",
+      "answer": "يقيس التغطية داخل الحد؛ تقارن مقاييس أخرى المواضع."
+    },
+    {
+      "id": "ann-filtered-results",
+      "stage": "05-vector-baseline",
+      "url": "curriculum/05-vector-baseline/ann-filtered-results.html",
+      "title": "Filtered ANN & Candidate Windows",
+      "objective": "اشرح لماذا قد يعيد البحث التقريبي عدداً أقل من K بعد تطبيق مرشح نطاق ضيق.",
+      "concept": "في HNSW يمكن أن يختار الفهرس عدداً أولياً من الجيران ثم يعتمد PostgreSQL على مرشح WHERE لرفض ما لا يتبع النطاق المطلوب. قد يتبقى أقل من K حتى لو وُجدت سجلات مؤهلة أخرى. تتيح إصدارات pgvector الحديثة عمليات مسح تكرارية يمكنها طلب مرشحين إضافيين حتى حد معلوم.",
+      "use": "إذا كان عميل صغير يشارك فهرساً مع عميل أكبر، فقد يملأ العميل الأكبر معظم نافذة المرشحين الأولية. يستطيع التطبيق اعتماد البحث الدقيق لنطاقات صغيرة أو تجربة مسح تكراري، مع بقاء شرط العزل داخل الاستعلام في جميع المسارات.",
+      "practice": "يمثّل المختبر ترتيب مرشحين خارجيين قبل نتائج عميل صغير، ويعرض كيف يؤثر عمق المرشحين على الطلب نفسه. هذه محاكاة لحد النافذة، وليست قياساً لخطة PostgreSQL؛ يختبر المشروع المرافق الفهرس والخطة فعلياً.",
+      "reference": "https://github.com/pgvector/pgvector#iterative-index-scans",
+      "command": "python3 example.py",
+      "output": "0 2",
+      "code": "def scoped(candidates, tenant, depth, k):\n    return [identifier for identifier, owner in candidates[:depth] if owner == tenant][:k]\n\nif __name__ == \"__main__\":\n    ranked = [(\"X1\", \"other\"), (\"X2\", \"other\"), (\"A\", \"office\"), (\"B\", \"office\")]\n    narrow = scoped(ranked, \"office\", 2, 2)\n    wider = scoped(ranked, \"office\", 4, 2)\n    assert wider == [\"A\", \"B\"]\n    print(len(narrow), len(wider))\n",
+      "example": "examples/ann-filtered-results/example.py",
+      "prerequisites": [
+        "ann-exact-recall"
+      ],
+      "exercises": [
+        {
+          "id": "ann-filtered-results-1",
+          "prompt": "شغّل العينة وتحقق من أن عمق 2 لا يجد مرشحاً."
+        },
+        {
+          "id": "ann-filtered-results-2",
+          "prompt": "جرّب عمق 3 وتوقع معرفاً واحداً."
+        },
+        {
+          "id": "ann-filtered-results-3",
+          "prompt": "أضف عميلين آخرين وجرّب حدوداً مختلفة، مع التحقق من خلو كل جواب من المعرفات خارج النطاق."
+        }
+      ],
+      "mistake": "إذا عاد عدد قليل مع EXISTS يثبت وجود سجلات أخرى، افحص انتقائية المرشح وعمق البحث. في المختبر افحص الخطة وعدد المرشحين وحدوده.",
+      "comparison": "إزالة التصفية تعرض بيانات أخرى. زيادة نافذة البحث أو استخدام المسار الدقيق يحافظ على الحدود. المسح التكراري يقلل فقدان المرشحين وفق سياسة الكلفة.",
+      "solutions": [
+        "استعمل depth=2 وتحقق من قائمة فارغة رغم وجود A وB في الترتيب الكامل.",
+        "استعمل depth=3 وتوقع [\"A\"]. ثم depth=4 وتوقع [\"A\",\"B\"].",
+        "أضف مرشحين أقرب من نطاقات أخرى. كرر التمرين وتحقق أن scoped لا تعيد أي معرّف خارج office."
+      ],
+      "quiz": [
+        {
+          "label": "هل غياب النتائج يثبت عدم وجود مستند مؤهل؟",
+          "good": "قد تكون نافذة المرشحين غير كافية",
+          "wrong": [
+            "نعم دائماً",
+            "فقط إذا كان الاستعلام موجهاً إلى عميل صغير"
+          ],
+          "explanation": "البحث التقريبي قد يفوّت مرشحين مؤهلين قبل شرط التصفية."
+        },
+        {
+          "label": "ما فائدة مسح تكراري؟",
+          "good": "يجرب مرشحين أكثر ضمن حدود",
+          "wrong": [
+            "يحذف WHERE",
+            "يضمن تطابقاً دقيقاً في كل تشغيل"
+          ],
+          "explanation": "توسيع المسح تحسين احتمالي، ويبقى كل شرط نطاق صالحاً."
+        },
+        {
+          "label": "ما الذي يجب أن يظل ثابتاً عند مقارنة الخطط؟",
+          "good": "العميل ومقياس المسافة وحد النتائج",
+          "wrong": [
+            "اسم جهاز المطور فقط",
+            "طول سلسلة النص فقط"
+          ],
+          "explanation": "توحيد نطاق المقارنة والعقد يسمح بفهم فرق المسار التقريبي."
+        }
+      ],
+      "solution": "افحص عدد النتائج المؤهلة إلى جانب التزام النطاق.",
+      "question": "لماذا لا يجوز إزالة WHERE لتعويض النتائج الناقصة؟",
+      "answer": "لأن ذلك يفتح النتائج خارج النطاق؛ ينبغي تحسين المسح أو مسار الاسترجاع مع بقاء التفويض."
+    },
+    {
       "id": "grounding",
       "stage": "06-grounding",
       "url": "curriculum/06-grounding/grounding.html",
@@ -5403,7 +5618,7 @@
       "code": "from __future__ import annotations\n\nchunks = {\"P-2\": \"Returns within 14 days\"}\n\ndef answer(keyword: str) -> tuple[str, str | None]:\n    for identifier, text in chunks.items():\n        if keyword.casefold() in text.casefold():\n            return text, identifier\n    return \"Insufficient evidence\", None\n\nassert answer(\"warranty\")[1] is None\nprint(answer(\"returns\"))\n",
       "example": "examples/grounding/example.py",
       "prerequisites": [
-        "pgvector-scoped-search"
+        "ann-filtered-results"
       ],
       "exercises": [
         {
@@ -7741,6 +7956,42 @@
       "sample": "datasets/invoice-processing/invoice-table.pdf",
       "command": "python3 projects/ai-invoice-processing/invoice.py datasets/invoice-processing/invoice-table.pdf",
       "test_command": "python3 -m unittest discover -s projects/ai-invoice-processing"
+    },
+    {
+      "id": "semantic-document-search",
+      "title": "Semantic Document Search",
+      "url": "projects/semantic-document-search.html",
+      "description": "مشروع فهرسة واسترجاع PostgreSQL مع pgvector ومقارنة للدقيق وHNSW، وبحث هجين وخيار تضمين محلي.",
+      "milestones": [
+        {
+          "lesson": "pgvector-hnsw-plan",
+          "task": "افهرس العينة ضمن نطاق محلي وافحص هل اختار PostgreSQL فهرس HNSW.",
+          "files": [
+            {
+              "url": "projects/semantic-document-search/README.md",
+              "label": "خطوات تشغيل المشروع"
+            },
+            {
+              "url": "projects/semantic-document-search/requirements.txt",
+              "label": "تبعيات المشروع"
+            }
+          ],
+          "command": "python3 -m pip install -r projects/semantic-document-search/requirements.txt"
+        },
+        {
+          "lesson": "ann-exact-recall",
+          "task": "قارن Exact وANN بنفس النطاق والحد واقرأ جدول النتائج."
+        },
+        {
+          "lesson": "ann-filtered-results",
+          "task": "أعد الفهرسة لنطاق واحد واختبر بقاء النتائج في النطاقات الأخرى مستقلة، ثم جرّب البحث الهجين."
+        }
+      ],
+      "implementation": "projects/semantic-document-search/search.py",
+      "tests": "projects/semantic-document-search/test_search.py",
+      "sample": "datasets/semantic-search/handbook.json",
+      "command": "python3 projects/semantic-document-search/search.py office index datasets/semantic-search/handbook.json",
+      "test_command": "python3 -m unittest discover -s projects/semantic-document-search"
     }
   ]
 }

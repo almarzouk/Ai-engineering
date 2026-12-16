@@ -2014,6 +2014,56 @@ if __name__ == "__main__":
         assert lookup(connection, "absent", "v1", "[1,0]") == ""
         print(result)
 ---
+05|pgvector-hnsw-plan|Embeddings & Vector Databases|HNSW Indexes & Query Plans|أنشئ فهرس HNSW وتحقق من أن استعلام أقرب الجيران يستخدمه فعلاً.|https://github.com/pgvector/pgvector#hnsw
+يبني HNSW رسماً تقريبياً متعدد الطبقات يساعد على اختيار جيران قريبين دون فحص كل متجه. يتطلب الفهرس فئة عامل توافق المقياس؛ يستعمل المختبر vector_cosine_ops مع ترتيب مسافة <=> تصاعدياً. قد يختار PostgreSQL قراءة الجدول مباشرة إذا كانت العينة صغيرة.
+يريد فريق البحث تقليل كلفة البحث في آلاف المقتطفات. يحافظ على استعلام دقيق مرجعي، ويضيف فهرساً تقريبياً، ويفحص الخطة حتى يتأكد من اختبار طريقتين مختلفتين. بناء الفهرس يستهلك وقتاً وذاكرة، ويمكن أن تفوت نتيجة في الاسترجاع التقريبي.
+شغّل المثال على قاعدة المختبر التي فُعّل فيها vector وحدد ACADEMY_PGVECTOR_DSN. يعطّل المثال تفضيل المسح التسلسلي داخل المعاملة لإظهار مسار الفهرس في عينة صغيرة. لا يمثل هذا الضبط توصية لإنتاج الخدمة؛ افحص EXPLAIN على الحجم الفعلي قبل الحكم.
+python3 example.py|HNSW index used
+import os
+import psycopg
+
+if __name__ == "__main__":
+    with psycopg.connect(os.environ["ACADEMY_PGVECTOR_DSN"]) as db:
+        db.execute("CREATE TEMP TABLE ann_lab (id int, embedding vector(2))")
+        db.execute("INSERT INTO ann_lab VALUES (1,'[1,0]'),(2,'[0,1]')")
+        db.execute("CREATE INDEX ann_lab_hnsw ON ann_lab USING hnsw (embedding vector_cosine_ops)")
+        db.execute("SET LOCAL enable_seqscan = off")
+        sql = "SELECT id FROM ann_lab ORDER BY embedding <=> %s::vector LIMIT 1"
+        plan = db.execute("EXPLAIN " + sql, ("[1,0]",)).fetchall()
+        assert any("ann_lab_hnsw" in row[0] for row in plan)
+        assert db.execute(sql, ("[1,0]",)).fetchone() == (1,)
+        print("HNSW index used")
+---
+05|ann-exact-recall|Embeddings & Vector Databases|ANN Recall Against an Exact Baseline|قس عدد الجيران المرجعيين الذين استعادهم الفهرس التقريبي في أول K نتائج.|https://github.com/pgvector/pgvector#monitoring
+Recall@K في هذا المختبر يقارن الاسترجاع التقريبي بقائمة أقرب الجيران الدقيقة لنفس الاستعلام. وهو يقيس اتفاق الفهرس مع مقياس المسافة المختار، ويختلف عن قياس الصلة البشرية بالطلب. احسب زمن البحث مع الجودة كي تستطيع تقييم أثر تغيير ef_search.
+يشغّل فريق المستندات مجموعة أسئلة على نسخة دقيقة وأخرى تقريبية. حصول نتائج مماثلة لبعض الأسئلة لا يثبت سلوك كل الاستعلامات. يسجل الفريق العدد ونوع التصفية والإعدادات لأنها تؤثر في كفاية النتائج والكلفة.
+قارن القوائم باستخدام المعرفات الفريدة ضمن الحد. إذا كان عدد المرشحين الفعلي أقل من K فاستعمل عدد النتائج الموجودة في القائمة المرجعية. عالج النتيجة المرجعية الخالية بصورة منفصلة كي لا تحتسب نجاحاً بلا مرشح.
+python3 example.py|0.67
+def recall(exact: list[str], approximate: list[str], k: int) -> float:
+    if k <= 0 or not exact:
+        raise ValueError("Reference results and positive K are required")
+    reference = set(exact[:k])
+    return len(reference.intersection(approximate[:k])) / len(reference)
+
+if __name__ == "__main__":
+    assert recall(["A", "B"], ["B", "A"], 3) == 1
+    print(f"{recall(['A', 'B', 'C'], ['A', 'D', 'C'], 3):.2f}")
+---
+05|ann-filtered-results|Embeddings & Vector Databases|Filtered ANN & Candidate Windows|اشرح لماذا قد يعيد البحث التقريبي عدداً أقل من K بعد تطبيق مرشح نطاق ضيق.|https://github.com/pgvector/pgvector#iterative-index-scans
+في HNSW يمكن أن يختار الفهرس عدداً أولياً من الجيران ثم يعتمد PostgreSQL على مرشح WHERE لرفض ما لا يتبع النطاق المطلوب. قد يتبقى أقل من K حتى لو وُجدت سجلات مؤهلة أخرى. تتيح إصدارات pgvector الحديثة عمليات مسح تكرارية يمكنها طلب مرشحين إضافيين حتى حد معلوم.
+إذا كان عميل صغير يشارك فهرساً مع عميل أكبر، فقد يملأ العميل الأكبر معظم نافذة المرشحين الأولية. يستطيع التطبيق اعتماد البحث الدقيق لنطاقات صغيرة أو تجربة مسح تكراري، مع بقاء شرط العزل داخل الاستعلام في جميع المسارات.
+يمثّل المختبر ترتيب مرشحين خارجيين قبل نتائج عميل صغير، ويعرض كيف يؤثر عمق المرشحين على الطلب نفسه. هذه محاكاة لحد النافذة، وليست قياساً لخطة PostgreSQL؛ يختبر المشروع المرافق الفهرس والخطة فعلياً.
+python3 example.py|0 2
+def scoped(candidates, tenant, depth, k):
+    return [identifier for identifier, owner in candidates[:depth] if owner == tenant][:k]
+
+if __name__ == "__main__":
+    ranked = [("X1", "other"), ("X2", "other"), ("A", "office"), ("B", "office")]
+    narrow = scoped(ranked, "office", 2, 2)
+    wider = scoped(ranked, "office", 4, 2)
+    assert wider == ["A", "B"]
+    print(len(narrow), len(wider))
+---
 06|grounding|Basic & Advanced RAG|Grounded Answers & Abstention|أعد إجابة مع مرجع معروف أو ارفض الإجابة عند غياب الدليل.|https://docs.python.org/3/library/stdtypes.html
 RAG يضم مواد مسترجعة من مستندات إلى سياق توليد الإجابة. وجود مقتطف لا يكفي لإثبات الاستنتاج، لذلك يحتفظ المسار بهوية المقتطف ويختبر دعم الادعاء في التقييم.
 إذا سأل عامل دعم عن مدة ضمان منتج غير مفهرس، يفيد الامتناع عن الإجابة في منع وعد خاطئ. صمّم نموذج إجابة يستطيع تمثيل غياب الدليل.

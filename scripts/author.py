@@ -75,7 +75,7 @@ for block in (chapters / 'core.txt').read_text().strip().split('\n---\n'):
         **({'companion_files': [
             {'path': f'examples/{slug}/{file}', 'label': file} for file in companion_files
         ]} if companion_files else {}),
-        **({'required_env': 'ACADEMY_PGVECTOR_DSN'} if slug in {'pgvector-scoped-search', 'postgres-constraint-mapping'} else {}),
+        **({'required_env': 'ACADEMY_PGVECTOR_DSN'} if slug in {'pgvector-scoped-search', 'postgres-constraint-mapping', 'pgvector-hnsw-plan'} else {}),
         **({'requirements': requirements} if (ROOT / requirements).is_file() else {}),
         'prerequisites': [earlier] if earlier else [],
         'exercises': [
@@ -324,6 +324,26 @@ projects.append({
     'sample': 'datasets/invoice-processing/invoice-table.pdf',
     'command': 'python3 projects/ai-invoice-processing/invoice.py datasets/invoice-processing/invoice-table.pdf',
     'test_command': 'python3 -m unittest discover -s projects/ai-invoice-processing',
+})
+projects.append({
+    'id': 'semantic-document-search', 'title': 'Semantic Document Search',
+    'url': 'projects/semantic-document-search.html',
+    'description': 'مشروع فهرسة واسترجاع PostgreSQL مع pgvector ومقارنة للدقيق وHNSW، وبحث هجين وخيار تضمين محلي.',
+    'milestones': [
+        {'lesson': 'pgvector-hnsw-plan', 'task': 'افهرس العينة ضمن نطاق محلي وافحص هل اختار PostgreSQL فهرس HNSW.',
+         'files': [
+             {'url': 'projects/semantic-document-search/README.md', 'label': 'خطوات تشغيل المشروع'},
+             {'url': 'projects/semantic-document-search/requirements.txt', 'label': 'تبعيات المشروع'},
+         ],
+         'command': 'python3 -m pip install -r projects/semantic-document-search/requirements.txt'},
+        {'lesson': 'ann-exact-recall', 'task': 'قارن Exact وANN بنفس النطاق والحد واقرأ جدول النتائج.'},
+        {'lesson': 'ann-filtered-results', 'task': 'أعد الفهرسة لنطاق واحد واختبر بقاء النتائج في النطاقات الأخرى مستقلة، ثم جرّب البحث الهجين.'},
+    ],
+    'implementation': 'projects/semantic-document-search/search.py',
+    'tests': 'projects/semantic-document-search/test_search.py',
+    'sample': 'datasets/semantic-search/handbook.json',
+    'command': 'python3 projects/semantic-document-search/search.py office index datasets/semantic-search/handbook.json',
+    'test_command': 'python3 -m unittest discover -s projects/semantic-document-search',
 })
 (ROOT / 'data/curriculum.json').write_text(json.dumps({
     'stages': list(stages.values()), 'lessons': lessons, 'projects': projects,
