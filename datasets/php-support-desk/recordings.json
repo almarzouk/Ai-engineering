@@ -1,0 +1,27 @@
+{
+  "Where is my order A-1001?": [
+    {"type": "chat", "message": {"role": "assistant", "content": "{\"category\": \"order\", \"urgency\": \"normal\", \"order_id\": \"A-1001\"}"}},
+    {"type": "chat", "finish_reason": "tool_calls", "message": {"role": "assistant", "content": null, "tool_calls": [
+      {"id": "call_1", "type": "function", "function": {"name": "lookup_order", "arguments": "{\"order_id\": \"A-1001\"}"}}]}},
+    {"type": "chat", "message": {"role": "assistant", "content": "Order A-1001 shipped on 2026-03-02 and should arrive on 2026-03-05."}},
+    {"type": "embedding", "vector": [0.1, 0.8, 0.3, 0.0]},
+    {"type": "stream", "chunks": ["Your order A-1001 shipped on 2026-03-02. ", "Orders arrive in 2 to 4 working days, ", "so it should reach you by 2026-03-05."]}
+  ],
+  "Where is order A-9999?": [
+    {"type": "chat", "message": {"role": "assistant", "content": "{\"category\": \"order\", \"urgency\": \"normal\", \"order_id\": \"A-9999\"}"}},
+    {"type": "chat", "finish_reason": "tool_calls", "message": {"role": "assistant", "content": null, "tool_calls": [
+      {"id": "call_1", "type": "function", "function": {"name": "lookup_order", "arguments": "{\"order_id\": \"A-9999\"}"}}]}},
+    {"type": "chat", "message": {"role": "assistant", "content": "No order A-9999 was found."}},
+    {"type": "embedding", "vector": [0.1, 0.8, 0.3, 0.0]},
+    {"type": "stream", "chunks": ["I could not find order A-9999. ", "Please check the order number in your confirmation email."]}
+  ],
+  "I was charged twice, please refund me.": [
+    {"type": "chat", "message": {"role": "assistant", "content": "{\"category\": \"billing\", \"urgency\": \"high\", \"order_id\": null}"}},
+    {"type": "embedding", "vector": [0.8, 0.1, 0.1, 0.3]},
+    {"type": "stream", "chunks": ["Refunds go back to your original payment method ", "within 5 working days after we receive the returned item."]}
+  ],
+  "What is the meaning of life?": [
+    {"type": "chat", "message": {"role": "assistant", "content": "{\"category\": \"other\", \"urgency\": \"low\", \"order_id\": null}"}},
+    {"type": "embedding", "vector": [0.0, 0.1, -0.2, 0.9]}
+  ]
+}

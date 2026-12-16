@@ -1,0 +1,14 @@
+{
+  "refund-policy": {
+    "text": "Refunds go back to the original payment method within 5 working days after we receive the returned item.",
+    "vector": [0.9, 0.1, 0.0, 0.2]
+  },
+  "shipping-times": {
+    "text": "Orders ship within 1 working day and arrive in 2 to 4 working days.",
+    "vector": [0.1, 0.9, 0.2, 0.0]
+  },
+  "returns-window": {
+    "text": "Items can be returned within 30 days if they are unused and in the original packaging.",
+    "vector": [0.7, 0.1, 0.6, 0.1]
+  }
+}

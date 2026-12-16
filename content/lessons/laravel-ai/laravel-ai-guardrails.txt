@@ -1,0 +1,308 @@
+=== meta
+id: laravel-ai-guardrails
+title: Guardrails, Limits & Cost
+objective: ضع حول استدعاء النموذج حداً لطول الرسالة وحداً لعدد الرسائل لكل مستخدم وميزانية يومية من الـ tokens ترفض قبل الاستدعاء، وسجّل الاستهلاك من agent middleware بعد كل خطوة.
+reference: https://laravel.com/docs/13.x/ai-sdk#middleware
+minutes: 35
+language: php
+runner: laravel
+filename: app/Ai/Guardrails/GuardedSupportChat.php
+command: php artisan test --no-ansi --filter=GuardedSupportChatTest
+match: contains
+live_command: php artisan tinker --execute='$u = App\Models\User::factory()->create(); echo app(App\Ai\Guardrails\GuardedSupportChat::class)->ask($u, "How do I download a copy of my invoice?");'
+live_env: AI_LAB_PROVIDER, AI_LAB_MODEL
+
+=== concept
+كل رسالة إلى النموذج تكلف مالاً ووقتاً، وكل رد منه نص غير موثوق. الضوابط guardrails تقع في مكانين: قبل الاستدعاء لترفض ما لا يستحق التكلفة، وبعده لتسجل ما استُهلك وتعرض الرد بأمان.
+
+قبل الاستدعاء ثلاثة فحوص بالترتيب، من الأرخص إلى الأغلى: طول الرسالة بقاعدة `max`، ثم عدد الرسائل في الدقيقة لكل مستخدم بـ `RateLimiter`، ثم ما استهلكه المستخدم اليوم مقابل ميزانيته. أي فحص يفشل يرد بخطأ واضح، ولا يُستدعى النموذج.
+
+بعد الاستدعاء: الـ agent middleware في `laravel/ai` تعمل مرة لكل خطوة، و`$next($step)->then(...)` يعطيك `StepResponse` بعد أن يرد المزوّد، وفيه `usage`. التسجيل هنا يحسب كل خطوة، بما فيها خطوات الأدوات، لا الرد الأخير وحده. هذه نسخة Laravel من درس Cost Accounting per Request, Feature & Tenant.
+
+=== use
+مساعد الدعم مفتوح لكل عميل مسجل. عميل واحد بسكربت يرسل آلاف الرسائل يستطيع أن يستهلك ميزانية الشهر في ليلة. ورسالة بخمسين ألف حرف تكلف أضعاف السؤال العادي. وسجل يحفظ نص الرسائل يحتفظ ببيانات شخصية لا حاجة لها. الضوابط هنا تجعل التكلفة لكل مستخدم محدودة ومعروفة، وتجعل الرفض يحدث قبل الدفع.
+
+=== code
+<?php
+
+namespace App\Ai\Guardrails;
+
+use App\Ai\Agents\GuardedSupportAgent;
+use App\Ai\Middleware\MeterTokenUsage;
+use App\Models\User;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Validator;
+
+class GuardedSupportChat
+{
+    public const MAX_MESSAGE_LENGTH = 1000;  // example values: set them from your own traffic and costs
+    public const MESSAGES_PER_MINUTE = 5;
+    public const DAILY_TOKEN_BUDGET = 20000;
+
+    public function ask(User $user, string $message): string
+    {
+        Validator::make(['message' => $message], [
+            'message' => ['required', 'string', 'max:'.self::MAX_MESSAGE_LENGTH],
+        ])->validate(); // 422 before any cost
+
+        $key = "support-chat:{$user->id}";
+        if (RateLimiter::tooManyAttempts($key, self::MESSAGES_PER_MINUTE)) {
+            throw new ThrottleRequestsException('Too many messages. Try again in '.RateLimiter::availableIn($key).' seconds.');
+        }
+        RateLimiter::hit($key, 60);
+
+        $budget = config('ai-lab.daily_token_budget', self::DAILY_TOKEN_BUDGET);
+        if (MeterTokenUsage::usedToday($user) >= $budget) {
+            Log::warning('ai.budget_exceeded', ['user_id' => $user->id]); // an id, never the message or email
+            throw new ThrottleRequestsException('Daily AI budget reached. A support agent will reply instead.');
+        }
+
+        $response = (new GuardedSupportAgent($user))->prompt($message);
+
+        Log::info('ai.answered', [
+            'user_id' => $user->id,
+            'model' => $response->meta->model,
+            'tokens' => $response->usage->inputTokens + $response->usage->outputTokens,
+        ]);
+
+        return $response->text;
+    }
+}
+
+=== output
+Tests:    2 passed (5 assertions)
+
+=== walkthrough
+- `Validator::make(...)->validate()` يرمي `ValidationException` عندما تتجاوز الرسالة الحد، فيرد Laravel بـ `422` إذا استُدعيت الخدمة من Controller. هذا الفحص لا يكلف شيئاً، فهو الأول.
+- مفتاح `RateLimiter` يحمل رقم المستخدم، فالحد لكل مستخدم لا للتطبيق كله. `ThrottleRequestsException` يُعرض كـ `429`. النمط نفسه في درس Queued Model Jobs، لكنه هناك يحمي المزوّد، وهنا يحمي الميزانية من مستخدم واحد.
+- `MeterTokenUsage::usedToday($user)` يقرأ صف اليوم من الجدول `ai_token_usages`. القيمة من `config('ai-lab.daily_token_budget')` إن وُجدت، وإلا الثابت. الاختبار يضبطها بـ `config([...])`.
+- `GuardedSupportAgent` يطبّق `HasMiddleware` ويعيد `new MeterTokenUsage($this->customer)`. الـ middleware أُنشئت بـ `php artisan make:agent-middleware MeterTokenUsage`، وتسجل `inputTokens` و`outputTokens` في `then()` بـ `insertOrIgnore` ثم `incrementEach` على صف المستخدم واليوم.
+- السجلات تحمل رقم المستخدم والنموذج وعدد الـ tokens فقط. لا نص الرسالة، ولا البريد، ولا الرد.
+- الاختبار الأول يزيّف `TextResponse` بـ `new TextUsage(inputTokens: 120, outputTokens: 30)`، فيجد في الجدول `120` و`30`. الثاني يسجل `100` مسبقاً مع ميزانية `100`، فيتوقع `429` و`assertNeverPrompted()`.
+
+=== practice
+اعرض رد النموذج في Blade بـ `{{ $answer }}` دائماً. هذا يهرّب HTML، فلا يتحول نص مثل `<img onerror=...>` في الرد إلى كود ينفذ في متصفح العميل. في الواجهة استعمل `textContent` كما في درس Streaming Answers to the Browser، لا `innerHTML`.
+
+كل أداة لها أثر، مثل إصدار استرداد أو تغيير حالة فاتورة، تتحقق من صلاحية المستخدم داخل `handle()` قبل الأثر، كما في درس Agents with Tools & Memory. النموذج يقترح الاستدعاء، والتطبيق يقرر.
+
+ميزانية الـ tokens تقيس الحجم لا المال. المزوّدون يسعّرون الإدخال والإخراج والقراءة من الـ cache بأسعار مختلفة، ولذلك يسجل الجدول الإدخال والإخراج منفصلين. احسب التكلفة من أسعار مزوّدك الحالية، ولا تكتبها ثابتة في الكود.
+
+في تشغيل حي على نموذج محلي، سجّل الجدول `37` token إدخال و`33` إخراج لسؤال واحد، وكتب السجل `ai.answered {"user_id":1,"model":"gemma3:270m","tokens":70}`.
+
+=== mistake
+عَرَض شائع: الفاتورة الشهرية أعلى بكثير مما يظهر في لوحة الاستهلاك. السبب تسجيل `usage` من الرد الأخير خارج الوكيل، فلا تُحسب خطوات الأدوات قبله، أو تسجيله في Controller لا تمر به المهام في الخلفية. تحقق بمقارنة مجموع الجدول بلوحة المزوّد ليوم واحد. عَرَض آخر: الميزانية لا توقف شيئاً. السبب فحصها بعد الاستدعاء. الفحص يجب أن يسبق `prompt()`، والاختبار يثبت ذلك بـ `assertNeverPrompted()`.
+
+=== comparison
+الأسلوب الهش يستدعي النموذج لكل طلب، ويضع حداً عاماً على المسار فقط، ويكتب في السجل نص الرسالة والرد للتشخيص، ويعرض الرد بـ `{!! !!}` ليحافظ على التنسيق. يعمل في العرض، ثم يدفع ثمن رسائل ضخمة ومستخدم مسيء واحد، ويحتفظ ببيانات شخصية في السجلات، ويفتح ثغرة XSS. الأسلوب المعروض يرفض قبل الدفع بفحوص مرتبة، ويسجل الاستهلاك لكل خطوة ولكل مستخدم، ويكتب في السجل أرقاماً فقط، ويهرّب الرد.
+
+=== exercise
+أرسل ست رسائل متتالية للمستخدم نفسه مع وكيل مزيف. ماذا يحدث في السادسة؟
+--- solution
+`GuardedSupportAgent::fake(array_fill(0, 5, 'ok'))->preventStrayPrompts()` ثم خمس رسائل تمر. السادسة ترمي `ThrottleRequestsException` برمز `429` والرسالة `Too many messages. Try again in 60 seconds.`، و`GuardedSupportAgent::assertPromptedTimes(5)` ينجح.
+
+=== exercise
+أرسل رسالة من `1001` حرف. ما الخطأ، وهل يُستدعى النموذج؟
+--- solution
+`ask($user, str_repeat('a', 1001))` يرمي `ValidationException` بالحالة `422` والرسالة `The message field must not be greater than 1000 characters.`. و`GuardedSupportAgent::assertNeverPrompted()` ينجح، لأن الفحص يسبق كل شيء آخر.
+
+=== exercise
+اعرض الرد `Paid. <img src=x onerror="alert(1)">` بـ `Blade::render` مرة بـ `{{ }}` ومرة بـ `{!! !!}`. ما الفرق؟
+--- solution
+`Blade::render('<p>{{ $answer }}</p>', ['answer' => $answer])` يعطي `<p>Paid. &lt;img src=x onerror=&quot;alert(1)&quot;&gt;</p>`، فيظهر النص كما هو. أما `{!! $answer !!}` فيعطي الوسم `<img ...>` حرفياً، فينفذ المتصفح `alert(1)`. رد النموذج قد يحمل ما وضعه مهاجم في مستند استرجعته، فلا تعرضه بلا تهريب.
+
+=== quiz
+q: لماذا تُسجل الـ tokens داخل agent middleware بدل تسجيلها من `$response->usage` بعد `prompt()`؟
+correct: لأن الـ middleware تعمل لكل خطوة، فتحسب خطوات الأدوات في أي مكان يُستدعى منه الوكيل
+wrong: لأن `$response->usage` يكون فارغاً دائماً بعد `prompt()`
+wrong: لأن الـ middleware تعمل قبل إرسال الطلب فتعرف التكلفة مسبقاً
+why: `$response->usage` متاح بعد `prompt()`، لكن التسجيل خارج الوكيل يتكرر في كل مكان يستدعيه. و`then()` يعمل بعد رد المزوّد لا قبله، فالـ tokens معروفة حينها فقط.
+
+=== quiz
+q: ما ترتيب الفحوص قبل الاستدعاء في `ask()`، ولماذا؟
+correct: الطول، ثم عدد الرسائل، ثم الميزانية، من الأرخص إلى ما يحتاج قاعدة البيانات
+wrong: الميزانية أولاً لأنها الأهم
+wrong: الترتيب لا يهم لأن كلها تسبق النموذج
+why: فحص الطول لا يلمس أي مخزن، و`RateLimiter` يلمس الـ cache، والميزانية تقرأ قاعدة البيانات. والرسالة المرفوضة لطولها لا يجب أن تستهلك من حد المستخدم.
+
+=== quiz
+q: ماذا يكتب السجل `ai.answered` عن الطلب؟
+correct: رقم المستخدم واسم النموذج وعدد الـ tokens فقط
+wrong: نص الرسالة والرد لتسهيل التشخيص
+wrong: البريد الإلكتروني للمستخدم ليسهل التواصل معه
+why: السجلات تُنسخ وتُحفظ طويلاً ويصل إليها كثيرون. رقم المستخدم يكفي للربط بالحساب عند الحاجة، كما في درس Privacy-Aware Telemetry.
+
+=== interview
+كيف تحمي ميزانية الذكاء الاصطناعي في تطبيق Laravel متعدد المستخدمين؟
+--- answer
+أرفض قبل الدفع: حد لطول الرسالة بقاعدة تحقق، وحد للرسائل لكل مستخدم بـ `RateLimiter`، وميزانية يومية من الـ tokens لكل مستخدم أفحصها قبل `prompt()`. أسجل الاستهلاك في agent middleware بـ `then()` لكل خطوة، فتُحسب خطوات الأدوات وكل مكان يستدعي الوكيل. أخزن الإدخال والإخراج منفصلين لأن أسعارهما مختلفة. أكتب في السجلات أرقاماً لا نصوصاً، وأعرض الرد مهرّباً، وأتحقق من الصلاحية في كل أداة لها أثر. وأختبر الرفض بـ `assertNeverPrompted()` والتسجيل برد مزيف يحمل `TextUsage`.
+
+=== terms
+Guardrail | فحص في الكود حول استدعاء النموذج يرفض أو يقيد أو يسجل، ولا يعتمد على تعليمات النموذج.
+Token Budget | حد لعدد الـ tokens التي يستهلكها مستخدم في فترة، يُفحص قبل الاستدعاء.
+Agent Middleware | صنف في `laravel/ai` يعمل حول كل خطوة من خطوات الوكيل، قبل الطلب وبعد الرد.
+
+=== takeaways
+- افحص الطول ثم عدد الرسائل ثم الميزانية، وكلها قبل `prompt()`.
+- سجّل الاستهلاك في agent middleware بـ `then()`، لكل خطوة ولكل مستخدم.
+- السجلات أرقام لا نصوص، والرد يُعرض مهرّباً.
+
+=== file app/Ai/Middleware/MeterTokenUsage.php
+<?php
+
+namespace App\Ai\Middleware;
+
+use App\Models\User;
+use Closure;
+use Illuminate\Support\Facades\DB;
+use Laravel\Ai\Gateway\StepResponse;
+use Laravel\Ai\PendingStep;
+
+class MeterTokenUsage
+{
+    public function __construct(private User $user) {}
+
+    public function handle(PendingStep $step, Closure $next)
+    {
+        // Runs once per step, after the provider answered, so tool loops are counted too.
+        return $next($step)->then(fn (StepResponse $response) => self::record(
+            $this->user, $response->usage->inputTokens, $response->usage->outputTokens,
+        ));
+    }
+
+    public static function record(User $user, int $inputTokens, int $outputTokens): void
+    {
+        $day = ['user_id' => $user->id, 'day' => today()->toDateString()];
+
+        DB::table('ai_token_usages')->insertOrIgnore($day);
+        DB::table('ai_token_usages')->where($day)
+            ->incrementEach(['input_tokens' => $inputTokens, 'output_tokens' => $outputTokens]);
+    }
+
+    public static function usedToday(User $user): int
+    {
+        $row = DB::table('ai_token_usages')->where(['user_id' => $user->id, 'day' => today()->toDateString()])->first();
+
+        return $row ? $row->input_tokens + $row->output_tokens : 0;
+    }
+}
+
+=== file app/Ai/Agents/GuardedSupportAgent.php
+<?php
+
+namespace App\Ai\Agents;
+
+use App\Ai\Middleware\MeterTokenUsage;
+use App\Models\User;
+use Laravel\Ai\Attributes\MaxTokens;
+use Laravel\Ai\Contracts\Agent;
+use Laravel\Ai\Contracts\HasMiddleware;
+use Laravel\Ai\Promptable;
+
+#[MaxTokens(300)]
+class GuardedSupportAgent implements Agent, HasMiddleware
+{
+    use Promptable;
+
+    public function __construct(private User $customer) {}
+
+    public function instructions(): string
+    {
+        return 'You are a support assistant for an invoicing product. Answer in at most three sentences.';
+    }
+
+    public function middleware(): array
+    {
+        return [new MeterTokenUsage($this->customer)];
+    }
+
+    public function provider(): ?string
+    {
+        return config('ai-lab.provider');
+    }
+
+    public function model(): ?string
+    {
+        return config('ai-lab.model');
+    }
+}
+
+=== file database/migrations/2026_12_16_100300_create_ai_token_usages_table.php
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('ai_token_usages', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('user_id')->constrained()->cascadeOnDelete();
+            $table->date('day');
+            $table->unsignedBigInteger('input_tokens')->default(0);
+            $table->unsignedBigInteger('output_tokens')->default(0);
+            $table->unique(['user_id', 'day']);
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('ai_token_usages');
+    }
+};
+
+=== file tests/Feature/Ai/GuardedSupportChatTest.php
+<?php
+
+namespace Tests\Feature\Ai;
+
+use App\Ai\Agents\GuardedSupportAgent;
+use App\Ai\Guardrails\GuardedSupportChat;
+use App\Ai\Middleware\MeterTokenUsage;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
+use Laravel\Ai\Responses\Data\Meta;
+use Laravel\Ai\Responses\Data\TextUsage;
+use Laravel\Ai\Responses\TextResponse;
+use Tests\TestCase;
+
+class GuardedSupportChatTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_usage_is_recorded_after_a_successful_call(): void
+    {
+        $user = User::factory()->create();
+        GuardedSupportAgent::fake([
+            new TextResponse('Your invoice is paid.', new TextUsage(inputTokens: 120, outputTokens: 30), new Meta('fake', 'fake-model')),
+        ])->preventStrayPrompts();
+
+        $answer = app(GuardedSupportChat::class)->ask($user, 'Is invoice A-17 paid?');
+
+        $this->assertSame('Your invoice is paid.', $answer);
+        $this->assertDatabaseHas('ai_token_usages', ['user_id' => $user->id, 'input_tokens' => 120, 'output_tokens' => 30]);
+        $this->assertSame(150, MeterTokenUsage::usedToday($user));
+    }
+
+    public function test_an_exhausted_budget_rejects_before_the_model_is_called(): void
+    {
+        config(['ai-lab.daily_token_budget' => 100]);
+        $user = User::factory()->create();
+        MeterTokenUsage::record($user, inputTokens: 80, outputTokens: 20);
+        GuardedSupportAgent::fake()->preventStrayPrompts();
+
+        try {
+            app(GuardedSupportChat::class)->ask($user, 'Is invoice A-17 paid?');
+            $this->fail('The budget guard did not reject the request.');
+        } catch (ThrottleRequestsException $e) {
+            $this->assertSame(429, $e->getStatusCode());
+        }
+
+        GuardedSupportAgent::assertNeverPrompted();
+    }
+}

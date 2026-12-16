@@ -19,10 +19,10 @@ META_KEYS = {
     'id', 'title', 'objective', 'reference', 'language', 'filename', 'command', 'match', 'runner',
     'live_command', 'live_env', 'required_env', 'minutes',
 }
-TEXT_SECTIONS = ('concept', 'use', 'practice', 'mistake', 'comparison', 'bridge', 'hint')
+TEXT_SECTIONS = ('concept', 'use', 'practice', 'mistake', 'comparison', 'bridge')
 LIST_SECTIONS = ('walkthrough', 'takeaways')
 REQUIRED = ('concept', 'use', 'practice', 'code', 'output', 'interview')
-STRICT = ('mistake', 'comparison', 'walkthrough', 'takeaways', 'terms')
+EXPLAINED = ('mistake', 'comparison', 'walkthrough', 'takeaways', 'terms')
 
 
 class ContentError(ValueError):
@@ -94,16 +94,16 @@ def parse_quiz(body):
     return {'label': fields['q'][0], 'good': fields['correct'][0], 'wrong': fields['wrong'], 'explanation': fields['why'][0]}
 
 
-def parse_lesson(path, strict=False):
+def parse_lesson(path):
     """Parse one lesson file into the record published in data/curriculum.json."""
     path = Path(path)
     try:
-        return _parse_lesson(path, strict)
+        return _parse_lesson(path)
     except ContentError as error:
         raise ContentError(f'{path}: {error}') from None
 
 
-def _parse_lesson(path, strict):
+def _parse_lesson(path):
     meta, single, lists = {}, {}, {}
     exercises, solutions, quiz, terms, files = [], [], [], [], {}
     for name, argument, body in split_sections(path.read_text(encoding='utf-8')):
@@ -168,14 +168,11 @@ def _parse_lesson(path, strict):
         raise ContentError('match must be exact or contains')
     if not all(exercises):
         raise ContentError('An exercise has no prompt')
-    if any(solutions) and not all(solutions):
-        raise ContentError('Either every exercise has a "--- solution" or none has')
-    if strict:
-        missing = [key for key in STRICT if not (single.get(key) or lists.get(key) or (key == 'terms' and terms))]
-        missing += [] if quiz else ['quiz']
-        missing += [] if all(solutions) else ['a solution for each exercise']
-        if missing:
-            raise ContentError('A complete lesson also needs: ' + ', '.join(missing))
+    missing = [key for key in EXPLAINED if not (single.get(key) or lists.get(key) or (key == 'terms' and terms))]
+    missing += [] if quiz else ['quiz']
+    missing += [] if all(solutions) else ['a solution for each exercise']
+    if missing:
+        raise ContentError('The lesson also needs: ' + ', '.join(missing))
 
     filename = meta.get('filename', LANGUAGES[language][0])
     folder = f'examples/{slug}'
@@ -188,8 +185,7 @@ def _parse_lesson(path, strict):
         'exercises': [{'id': f'{slug}-{number}', 'prompt': prompt} for number, prompt in enumerate(exercises, 1)],
         'question': single['question'], 'answer': single['answer'],
     }
-    if all(solutions):
-        lesson['solutions'] = solutions
+    lesson['solutions'] = solutions
     if meta.get('match', 'exact') != 'exact':
         lesson['match'] = meta['match']
     if meta.get('runner'):
@@ -211,8 +207,6 @@ def _parse_lesson(path, strict):
     for key in ('mistake', 'comparison', 'bridge'):
         if single.get(key):
             lesson[key] = single[key]
-    if single.get('hint'):
-        lesson['solution'] = single['hint']
     if quiz:
         lesson['quiz'] = quiz
     for key in LIST_SECTIONS:

@@ -97,7 +97,7 @@ svg.icon { flex: none }
 bdi { unicode-bidi: isolate }
 code, kbd, pre, .mono { font-family: var(--mono); font-variant-ligatures: none }
 :not(pre) > code {
-  direction: ltr; unicode-bidi: isolate; font-size: .86em;
+  direction: ltr; unicode-bidi: isolate; font-size: .86em; overflow-wrap: anywhere;
   background: var(--surface-2); border: 1px solid var(--line); border-radius: .3rem; padding: .05em .35em;
 }
 kbd { direction: ltr; unicode-bidi: isolate; white-space: nowrap; font-size: .72rem; color: var(--muted); border: 1px solid var(--line); border-radius: .3rem; padding: .05rem .35rem; background: var(--surface) }
@@ -344,7 +344,7 @@ a.row:hover { background: var(--surface-2); text-decoration: none }
 .callout.is-bridge { background: var(--accent-soft); border-color: transparent; border-inline-start-color: var(--accent) }
 .walk { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; padding: .9rem 1.1rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius) }
 .walk h3 { font-size: .9rem; color: var(--accent-strong) }
-.walk ul, .takeaways { display: grid; gap: .45rem; padding-inline-start: 1.25rem; list-style: disc }
+.walk ul, .takeaways { display: grid; grid-template-columns: minmax(0, 1fr); gap: .45rem; padding-inline-start: 1.25rem; list-style: disc }
 .walk li, .takeaways li { line-height: 1.85 }
 .walk li::marker, .takeaways li::marker { color: var(--accent) }
 .takeaways { font-size: 1.03rem; max-inline-size: 66ch }

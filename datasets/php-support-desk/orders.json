@@ -1,0 +1,4 @@
+{
+  "A-1001": {"status": "shipped", "shipped_on": "2026-03-02", "eta": "2026-03-05", "customer_email": "customer1@example.test"},
+  "A-1002": {"status": "processing", "shipped_on": null, "eta": "2026-03-09", "customer_email": "customer2@example.test"}
+}

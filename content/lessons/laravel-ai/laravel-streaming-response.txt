@@ -1,0 +1,244 @@
+=== meta
+id: laravel-streaming-response
+title: Streaming Answers to the Browser
+objective: أعد رد وكيل مبثوثاً من مسار محمي بأحداث SSE، واحفظ النص الكامل عند اكتمال البث فقط، واقرأ البث في المتصفح.
+reference: https://laravel.com/docs/13.x/ai-sdk#streaming
+minutes: 35
+language: php
+runner: laravel
+filename: app/Ai/Support/StreamTicketAnswer.php
+command: php artisan test --no-ansi --filter=StreamTicketAnswerTest
+match: contains
+
+=== concept
+`(new SupportAgent)->stream($prompt)` يعيد كائن `StreamableAgentResponse`. إذا أعدته من مسار حوّلته الحزمة إلى رد Server-Sent Events: كل حدث سطر `data:` فيه JSON، وبعده سطر فارغ، وفي النهاية `data: [DONE]`. هذا هو البروتوكول الذي حللته في درس Streaming Responses in PHP، لكن الحزمة هنا هي التي تقرأ بث المزوّد وتعيد إرساله إلى المتصفح بشكلها الموحد.
+
+لكل حدث حقل `type`. أهمها `stream_start`، و`text_delta` وفيه القطعة الجديدة في `delta`، و`stream_end` وفيه سبب التوقف و`usage`. شكل الأحداث واحد مع كل مزوّد، فلا تتغير الواجهة إذا بدّلت المزوّد.
+
+ما يُرسل إلى المتصفح لا يُحفظ تلقائياً. `->then(fn (StreamedAgentResponse $response) => ...)` يعمل بعد آخر حدث، وفيه النص الكامل في `$response->text`. إذا فشل البث في منتصفه لا يعمل `then()`، بل يعمل `->catch(...)`. لذلك تحفظ في `then()` وتسجّل الفشل في `catch()`، فلا يدخل الجدول نص ناقص.
+
+=== use
+صفحة التذكرة تعرض للعميل إجابة مقترحة وهي تُكتب، ثم تبقى الإجابة في سجل التذكرة. ثلاثة أخطاء تتكرر هنا. مسار بلا تحقق من الملكية يسمح لأي مستخدم بتوليد إجابات على تذاكر غيره وقراءتها. مسار بلا حد للطلبات يسمح لمستخدم واحد باستهلاك حصة المزوّد في دقيقة. وحفظ النص قطعة قطعة يترك في الجدول نصوصاً مبتورة كلما أغلق مستخدم الصفحة.
+
+=== code
+<?php
+
+namespace App\Ai\Support;
+
+use App\Ai\Agents\SupportAgent;
+use Illuminate\Http\Request;
+use Laravel\Ai\Responses\StreamableAgentResponse;
+use Laravel\Ai\Responses\StreamedAgentResponse;
+use Throwable;
+
+class StreamTicketAnswer
+{
+    public function __invoke(Request $request, SupportTicket $ticket): StreamableAgentResponse
+    {
+        abort_unless($ticket->user()->is($request->user()), 403);
+
+        $prompt = "Answer this support ticket.\nSubject: {$ticket->subject}\n\n{$ticket->body}";
+
+        return (new SupportAgent)
+            ->stream($prompt)
+            ->then(function (StreamedAgentResponse $response) use ($ticket): void {
+                // Runs only after the last event was sent: a cut or failed stream saves nothing.
+                $ticket->replies()->create(['source' => 'ai_stream', 'body' => $response->text]);
+            })
+            ->catch(function (Throwable $e) use ($ticket): void {
+                logger()->warning('Ticket answer stream failed', ['ticket' => $ticket->id, 'error' => $e::class]);
+            });
+    }
+}
+
+=== output
+Tests:    3 passed (18 assertions)
+
+=== walkthrough
+- الدرس يستعمل `SupportAgent` من درس Laravel AI Lab Setup، و`SupportTicket` و`TicketReply` وترحيلهما من درس Queued Model Jobs.
+- `abort_unless($ticket->user()->is($request->user()), 403)` يتحقق من الملكية قبل أي استدعاء. `is()` على علاقة `belongsTo` يقارن المفتاح دون استعلام إضافي. الاختبار الثاني يثبت أن المستخدم الآخر يأخذ `403` وأن النموذج لم يُستدعَ.
+- الـ Controller يعيد `StreamableAgentResponse` نفسه، فيبنيه Laravel رداً بالترويسات `Content-Type: text/event-stream` و`Cache-Control: no-cache, no-transform` و`X-Accel-Buffering: no`. هذه الترويسات تطلب من الوسطاء ألا يخزنوا الرد.
+- `then()` يحفظ `$response->text` رداً في التذكرة بعد اكتمال البث. `catch()` يسجّل نوع الاستثناء ورقم التذكرة فقط، لا نص التذكرة.
+- `routes/ai/ticket-stream.php` يضع المسارين خلف `auth`، ويضيف `throttle:6,1` لمسار البث: ستة طلبات في الدقيقة لكل مستخدم، والرقم مثال. الملف يُحمَّل من الحلقة في `routes/web.php`، فيمر بمجموعة `web` وبحماية CSRF.
+- الصفحة `ticket-answer.blade.php` ترسل `POST` بالترويسة `X-CSRF-TOKEN`، وتقرأ الجسم بـ `getReader()`. تجمع القطع في `buffer` وتقطعها عند السطر الفارغ، وتضيف كل `delta` إلى `textContent`، فيظهر نص النموذج نصاً لا HTML.
+
+=== practice
+اختبر المسار بـ `streamedContent()` على الرد، فهو يشغّل البث ويعيد الجسم كاملاً. الوكيل المزيف يقسم النص عند المسافات ويرسل كل كلمة في حدث `text_delta`، فلا تعتمد في الاختبار على عدد القطع من مزوّد حقيقي.
+
+`EventSource` في المتصفح يرسل `GET` فقط ولا يقبل ترويسات، لذلك تستعمل الصفحة `fetch` لطلب `POST` مع رمز CSRF. صيغة الأحداث هذه خاصة بالحزمة. إذا كانت الواجهة مبنية على Vercel AI SDK فاستعمل `->usingVercelDataProtocol()`.
+
+خلف Nginx تكفي الترويسة `X-Accel-Buffering: no` التي ترسلها الحزمة. خلف وسطاء آخرين أو CDN تحقق من أن ضغط الرد وتخزينه معطلان لهذا المسار. `php artisan serve` يخدم طلباً واحداً في الوقت نفسه افتراضياً، فبث طويل يحجز الخادم المحلي، والمتغير `PHP_CLI_SERVER_WORKERS` يزيد عدد العمال.
+
+=== mistake
+عَرَض شائع: النص يظهر في المتصفح دفعة واحدة بعد ثوانٍ، مع أن الاختبار يمر. السبب طبقة بين PHP والمتصفح تجمع الرد: ضغط gzip في الخادم الوسيط، أو CDN، أو output buffering. تحقق بـ `curl -N` مع ملف الجلسة نفسه، أو من تبويب Network في المتصفح: إن كان الطلب يكتمل مرة واحدة فالمشكلة في الوسيط لا في Laravel. عَرَض آخر: `419` عند الضغط على الزر. السبب ترويسة `X-CSRF-TOKEN` مفقودة أو منتهية الصلاحية.
+
+=== comparison
+الأسلوب الهش يكتب حلقة `echo` و`flush()` بيده داخل Controller، ويحفظ كل قطعة فور وصولها، ويترك المسار بلا تحقق ملكية ولا حد. الأسلوب المعروض يعيد كائن البث نفسه فتضبط الحزمة الصيغة والترويسات، ويحفظ النص مرة واحدة عند الاكتمال، ويضع الملكية والحد قبل أي استدعاء للنموذج.
+
+=== exercise
+كم حدث `text_delta` يرسله الوكيل المزيف للنص `Your refund was sent today.`؟ اكتب سطراً في الاختبار الأول يثبت ذلك.
+--- solution
+خمسة أحداث، حدث لكل كلمة، لأن الوكيل المزيف يقسم النص عند المسافات. أضف `$this->assertSame(5, substr_count($body, '"type":"text_delta"'));` بعد قراءة `$body`. مزوّد حقيقي يقسم النص بطريقته، فلا تكتب هذا الرقم في اختبار يعمل على نموذج حقيقي.
+
+=== exercise
+اجعل فشل البث يعلّم التذكرة `needs_human`، واختبر ذلك بوكيل مزيف يرمي استثناء.
+--- solution
+في `catch()` أضف `$ticket->update(['status' => 'needs_human']);`. في الاختبار زيّف الوكيل بـ `SupportAgent::fake(fn () => throw new RuntimeException('Provider down'))`، ثم استدعِ الـ Controller مباشرة بطلب `Request::create('/', 'POST')` بعد `setUserResolver(fn () => $owner)`، ومرّ على الأحداث داخل `try { foreach ($stream as $event) {} } catch (RuntimeException) {}`. الحالة تصبح `needs_human` وعدد الردود `0`. المرور المباشر يتجنب مخزن المخرجات الذي يتركه `streamedContent()` مفتوحاً عند الاستثناء.
+
+=== exercise
+أضف `->usingVercelDataProtocol()` إلى الرد. ماذا يتغير في الجسم والترويسات، ولماذا تتوقف الصفحة عن عرض النص؟
+--- solution
+الأحداث تصبح بصيغة Vercel AI SDK: `start` ثم `text-start` ثم `text-delta` بشرطة لا بشرطة سفلية، وتنتهي بـ `finish` ثم `data: [DONE]`، وتُضاف الترويسة `x-vercel-ai-ui-message-stream: v1`. الصفحة تبحث عن `text_delta`، فلا تجد شيئاً تعرضه. اختر صيغة واحدة للخادم والواجهة، وغيّر الشرط في الصفحة إلى `payload.type === 'text-delta'` إن انتقلت إليها.
+
+=== quiz
+q: متى يعمل `then()` في الرد المبثوث؟
+correct: بعد إرسال آخر حدث، ومعه النص الكامل
+wrong: مع كل حدث `text_delta`
+wrong: قبل بدء البث لتحضير الرد
+why: الحزمة تجمع الأحداث ثم تستدعي `then()` بعد انتهاء الحلقة. إذا فشل البث يُستدعى `catch()` بدلاً منه، فلا يُحفظ نص ناقص. لمعالجة كل حدث على حدة مرّ على الأحداث بـ `foreach`.
+
+=== quiz
+q: لماذا تستعمل الصفحة `fetch` بدل `EventSource`؟
+correct: لأن `EventSource` يرسل `GET` بلا ترويسات، والمسار `POST` محمي بـ CSRF
+wrong: لأن `EventSource` لا يفهم أحداث SSE
+wrong: لأن `fetch` يعيد الاتصال تلقائياً عند الانقطاع
+why: `EventSource` مصمم لـ SSE لكنه لا يرسل جسماً ولا ترويسة `X-CSRF-TOKEN`. إعادة الاتصال التلقائي ميزة `EventSource` لا `fetch`، وقد تكون ضارة هنا لأنها تكرر استدعاء النموذج.
+
+=== quiz
+q: الاختبار يمر، لكن المستخدمين يرون الإجابة كاملة دفعة واحدة. أين تبحث أولاً؟
+correct: في طبقة بين PHP والمتصفح تخزن الرد أو تضغطه
+wrong: في `then()` لأنه يؤخر الإرسال حتى النهاية
+wrong: في الوكيل المزيف لأنه يرسل كلمة في كل حدث
+why: `then()` يعمل بعد الإرسال ولا يؤخره، والوكيل المزيف لا يعمل في الإنتاج. الحزمة ترسل كل حدث فوراً مع ترويسات تمنع التخزين، فإن وصل الرد مجمعاً فالوسيط هو الذي جمعه.
+
+=== interview
+كيف تبث إجابة نموذج من Laravel إلى المتصفح وتحفظها بأمان؟
+--- answer
+أتحقق من الهوية والملكية وأطبق حداً للطلبات قبل أي استدعاء، لأن كل طلب بث يكلّف. أعيد كائن البث من المسار فتُرسل الأحداث بصيغة SSE مع ترويسات تمنع التخزين. أحفظ النص الكامل في `then()` بعد اكتمال البث، وأسجّل الفشل في `catch()` دون بيانات شخصية. في المتصفح أقرأ الجسم بـ `fetch` وقارئ يجمع القطع حتى السطر الفارغ، وأعرض النص بـ `textContent` لا `innerHTML`، ثم أتأكد أن الخادم الوسيط لا يضغط الرد ولا يخزنه.
+
+=== terms
+StreamableAgentResponse | كائن تعيده `stream()`، يمكن المرور على أحداثه أو إعادته من مسار ليصبح رد SSE.
+text_delta | نوع الحدث الذي يحمل قطعة جديدة من نص الرد في الحقل `delta`.
+X-Accel-Buffering | ترويسة يقرؤها Nginx، والقيمة `no` تمنعه من تخزين الرد قبل إرساله.
+
+=== takeaways
+- أعد كائن البث من المسار، والحزمة تضبط صيغة SSE والترويسات.
+- احفظ النص في `then()` بعد الاكتمال، وسجّل الفشل في `catch()`.
+- الملكية وحد الطلبات قبل الاستدعاء، والعرض بـ `textContent`.
+
+=== file routes/ai/ticket-stream.php
+<?php
+
+use App\Ai\Support\StreamTicketAnswer;
+use App\Ai\Support\SupportTicket;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
+
+Route::middleware('auth')->prefix('ai/tickets/{ticket}')->group(function () {
+    Route::get('/answer', function (Request $request, SupportTicket $ticket) {
+        abort_unless($ticket->user()->is($request->user()), 403);
+
+        return view('ai.ticket-answer', ['ticket' => $ticket]);
+    })->name('ai.tickets.answer');
+
+    Route::post('/answer-stream', StreamTicketAnswer::class)
+        ->middleware('throttle:6,1') // example value: 6 streams per minute for each user
+        ->name('ai.tickets.answer-stream');
+});
+
+=== file resources/views/ai/ticket-answer.blade.php
+<h1>{{ $ticket->subject }}</h1>
+<button id="draft">Draft an answer</button>
+<pre id="answer"></pre>
+
+<script>
+document.getElementById('draft').addEventListener('click', async () => {
+    const output = document.getElementById('answer');
+    const response = await fetch({{ Js::from(route('ai.tickets.answer-stream', $ticket)) }}, {
+        method: 'POST',
+        headers: { 'X-CSRF-TOKEN': {{ Js::from(csrf_token()) }}, 'Accept': 'text/event-stream' },
+    });
+    if (!response.ok) {
+        output.textContent = 'Request failed: ' + response.status; // for example 403, 419 or 429
+        return;
+    }
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += value;
+        const events = buffer.split('\n\n');
+        buffer = events.pop(); // keep an incomplete event for the next chunk
+        for (const event of events) {
+            const data = event.replace(/^data: /, '');
+            if (data === '[DONE]') return;
+            const payload = JSON.parse(data);
+            if (payload.type === 'text_delta') output.textContent += payload.delta; // text, never HTML
+        }
+    }
+});
+</script>
+
+=== file tests/Feature/Ai/StreamTicketAnswerTest.php
+<?php
+
+namespace Tests\Feature\Ai;
+
+use App\Ai\Agents\SupportAgent;
+use App\Ai\Support\SupportTicket;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class StreamTicketAnswerTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function ticket(User $owner): SupportTicket
+    {
+        return SupportTicket::create(['user_id' => $owner->id, 'subject' => 'Refund', 'body' => 'Where is my refund?']);
+    }
+
+    public function test_the_owner_receives_events_and_the_final_text_is_saved(): void
+    {
+        SupportAgent::fake(['Your refund was sent today.'])->preventStrayPrompts();
+        $owner = User::factory()->create();
+        $ticket = $this->ticket($owner);
+        $this->actingAs($owner)->get(route('ai.tickets.answer', $ticket))->assertOk()->assertSee('TextDecoderStream');
+
+        $response = $this->actingAs($owner)->post(route('ai.tickets.answer-stream', $ticket));
+
+        $response->assertOk()->assertHeader('X-Accel-Buffering', 'no');
+        $body = $response->streamedContent();
+        $this->assertStringContainsString('"type":"text_delta","message_id"', $body);
+        $this->assertStringEndsWith("data: [DONE]\n\n", $body);
+        $this->assertSame('Your refund was sent today.', $ticket->replies()->value('body'));
+    }
+
+    public function test_another_user_cannot_stream_the_ticket(): void
+    {
+        SupportAgent::fake()->preventStrayPrompts();
+        $ticket = $this->ticket(User::factory()->create());
+
+        $this->actingAs(User::factory()->create())
+            ->post(route('ai.tickets.answer-stream', $ticket))
+            ->assertForbidden();
+
+        SupportAgent::assertNeverPrompted();
+    }
+
+    public function test_guests_and_floods_are_rejected(): void
+    {
+        SupportAgent::fake(fn () => 'ok');
+        $owner = User::factory()->create();
+        $ticket = $this->ticket($owner);
+
+        $this->postJson(route('ai.tickets.answer-stream', $ticket))->assertUnauthorized();
+
+        for ($i = 0; $i < 6; $i++) {
+            $this->actingAs($owner)->post(route('ai.tickets.answer-stream', $ticket))->assertOk();
+        }
+        $this->actingAs($owner)->post(route('ai.tickets.answer-stream', $ticket))->assertTooManyRequests();
+    }
+}

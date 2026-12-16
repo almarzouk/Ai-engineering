@@ -1,0 +1,6 @@
+[
+  {"id":"returns","text":"Returns require a receipt and original packaging."},
+  {"id":"hours","text":"Warehouse collection hours are Monday through Friday."},
+  {"id":"battery","text":"Battery shipping requires a rigid protective case."},
+  {"id":"billing","text":"Invoices are payable by bank transfer within thirty days."}
+]

@@ -17,7 +17,7 @@ live_env: AI_LAB_PROVIDER, AI_LAB_MODEL
 
 الوحدة الأساسية في الحزمة هي الوكيل agent: صنف PHP يجمع تعليمات النموذج وإعداداته في مكان واحد. يطبّق الواجهة `Agent` ويستعمل السمة `Promptable`، ويكفيه تابع واحد إلزامي هو `instructions()`. تستدعيه بـ `(new SupportAgent)->prompt('...')` فيعود كائن `AgentResponse`.
 
-افصل الإعداد عن الكود. مفاتيح المزوّدين وعناوينهم في `config/ai.php`، وقيمها من `.env` مثل `OPENAI_API_KEY` و`OLLAMA_URL`. أما اختيار المزوّد والنموذج لهذا المختبر فيأتي من `config/ai-lab.php`، الذي يقرأ `AI_LAB_PROVIDER` و`AI_LAB_MODEL`. هكذا تبدّل النموذج في الإنتاج أو تجربه محلياً دون تعديل سطر كود، ولا يظهر اسم نموذج في المستودع.
+افصل الإعداد عن الكود. مفاتيح المزوّدين وعناوينهم في `config/ai.php`، وقيمها من `.env` مثل `OPENAI_API_KEY` و`OLLAMA_URL`. أما اختيار المزوّد والنموذج لهذا المختبر فيأتي من `config/ai-lab.php`، الذي يقرأ `AI_LAB_PROVIDER` و`AI_LAB_MODEL`، ومفاتيح التضمين `AI_LAB_EMBEDDING_*` التي يستعملها درس Embeddings & Vector Search. هكذا تبدّل النموذج في الإنتاج أو تجربه محلياً دون تعديل سطر كود، ولا يظهر اسم نموذج في المستودع.
 
 === use
 فريق الدعم يريد تجربة إجابات النموذج عن أسئلة الفواتير قبل بناء أي واجهة. تحتاج تطبيقاً يمكن لأي زميل إعادة إنشائه، واختبارات تعمل في CI دون مفتاح ولا شبكة، وأمراً واحداً يرسل سؤالاً حقيقياً عند الحاجة. اختبار يستدعي النموذج الحقيقي يكلّف مالاً في كل تشغيل، ويفشل عندما يتأخر المزوّد، ولا يعطي النتيجة نفسها مرتين.
@@ -144,6 +144,12 @@ laravel/pao | حزمة تطوير تستبدل خرج الاختبارات بس�
 return [
     'provider' => env('AI_LAB_PROVIDER'), // a key of config/ai.php "providers"; null means ai.default
     'model' => env('AI_LAB_MODEL'),       // null means the provider's default text model
+
+    'embeddings' => [ // used from the lesson Embeddings & Vector Search on
+        'provider' => env('AI_LAB_EMBEDDING_PROVIDER'), // null means ai.default_for_embeddings
+        'model' => env('AI_LAB_EMBEDDING_MODEL'),
+        'dimensions' => (int) env('AI_LAB_EMBEDDING_DIMENSIONS', 768), // example value: must match the model
+    ],
 ];
 
 === file app/Console/Commands/AskSupportAgent.php

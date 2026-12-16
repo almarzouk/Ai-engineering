@@ -1,0 +1,288 @@
+=== meta
+id: laravel-pgvector-search
+title: Embeddings & Vector Search
+objective: ولّد تضمينات المقاطع عبر `laravel/ai` واحفظها، ثم ابحث بالتشابه داخل مقاطع المالك وحده، بمسار PHP يعمل على SQLite ومسار pgvector لـ PostgreSQL.
+reference: https://laravel.com/docs/13.x/ai-sdk#querying-embeddings
+minutes: 40
+language: php
+runner: laravel
+filename: app/Ai/Search/KnowledgeBase.php
+command: php artisan test --no-ansi tests/Feature/Ai/KnowledgeBaseTest.php
+match: contains
+
+=== concept
+التضمين embedding قائمة أرقام تمثل معنى النص. نصان متقاربان في المعنى لهما متجهان متقاربان في الاتجاه، والمقياس المعتاد هو تشابه جيب التمام cosine similarity: 1 للاتجاه نفسه و0 لمتجهين متعامدين. في `laravel/ai` تولّد التضمينات بـ `Embeddings::for([...])->generate()`، والنتيجة في `$response->embeddings`، متجه لكل مدخل وبالترتيب نفسه.
+
+Laravel يدعم عمود `vector` واستعلامات التشابه مباشرة على PostgreSQL مع الامتداد pgvector، وعلى MariaDB. في الترحيل `$table->vector('embedding', dimensions: 768)->index()`، فينشئ فهرس HNSW بمسافة cosine. وفي الاستعلام `whereVectorSimilarTo('embedding', $vector, minSimilarity: 0.5)` يرشّح بمسافة cosine لا تتجاوز `1 - 0.5` ويرتب الأقرب أولاً. SQLite لا يدعم هذه الاستعلامات، والاستدعاء عليه يرمي `RuntimeException`.
+
+لذلك للخدمة هنا مساران. على SQLite تُجلب مقاطع المالك وتُحسب الدالة `cosine` في PHP، وهذا مقبول لمئات المقاطع لا لملايين. على PostgreSQL يُبنى الاستعلام بـ pgvector وتبقى المقارنة داخل قاعدة البيانات. في المسارين يُطبق قيد المالك داخل الاستعلام نفسه. ما بنيته في مرحلة التضمينات بـ Python هو الفكرة نفسها، والفرق أن Laravel يكتب SQL الخاص بـ pgvector بدلاً منك.
+
+=== use
+كل شركة في نظام الدعم لها قاعدة معرفة خاصة: سياسة الاسترداد، ومواعيد الشحن، ونسخ الفواتير. الموظف يسأل بكلماته، والبحث يعيد المقطع الأقرب معنى حتى لو اختلفت الكلمات. أخطر خطأ هنا ليس ترتيباً سيئاً، بل مقطع من شركة أخرى يظهر في النتائج لأن الاستعلام بحث في الجدول كله ثم رشّح بعده، أو لم يرشّح أصلاً. هذا تسريب بيانات بين العملاء، وهو من مخاطر Vector and Embedding Weaknesses في قائمة OWASP للتطبيقات المبنية على النماذج.
+
+=== code
+<?php
+
+namespace App\Ai\Search;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+use Laravel\Ai\Embeddings;
+
+class KnowledgeBase
+{
+    public function add(int $ownerId, string $title, string $content): KnowledgePassage
+    {
+        return KnowledgePassage::create([
+            'user_id' => $ownerId,
+            'title' => $title,
+            'content' => $content,
+            'embedding' => $this->embed($content),
+        ]);
+    }
+
+    /** @return Collection<int, KnowledgePassage> best match first, each with a "similarity" attribute */
+    public function search(int $ownerId, string $query, int $limit = 3, float $minSimilarity = 0.5): Collection
+    {
+        $vector = $this->embed($query);
+
+        if ((new KnowledgePassage)->getConnection()->getDriverName() === 'pgsql') {
+            return $this->pgvectorQuery($ownerId, $vector, $limit, $minSimilarity)->get()
+                ->each(fn (KnowledgePassage $passage) => $passage->similarity = 1 - $passage->distance);
+        }
+
+        return KnowledgePassage::where('user_id', $ownerId)->get() // SQLite: compare in PHP, fine for small sets
+            ->each(fn (KnowledgePassage $passage) => $passage->similarity = self::cosine($vector, $passage->embedding))
+            ->filter(fn (KnowledgePassage $passage) => $passage->similarity >= $minSimilarity)
+            ->sortByDesc('similarity')
+            ->take($limit)
+            ->values();
+    }
+
+    public function pgvectorQuery(int $ownerId, array $vector, int $limit, float $minSimilarity, ?string $connection = null): Builder
+    {
+        return KnowledgePassage::on($connection)
+            ->select('*')
+            ->selectVectorDistance('embedding', $vector, as: 'distance')
+            ->where('user_id', $ownerId) // the owner filter is part of the query, never applied afterwards
+            ->whereVectorSimilarTo('embedding', $vector, minSimilarity: $minSimilarity)
+            ->limit($limit);
+    }
+
+    public static function cosine(array $a, array $b): float
+    {
+        $dot = $normA = $normB = 0.0;
+        foreach ($a as $i => $value) {
+            $dot += $value * $b[$i];
+            $normA += $value ** 2;
+            $normB += $b[$i] ** 2;
+        }
+
+        return $normA && $normB ? $dot / (sqrt($normA) * sqrt($normB)) : 0.0;
+    }
+
+    private function embed(string $text): array
+    {
+        return Embeddings::for([$text])
+            ->dimensions(config('ai-lab.embeddings.dimensions'))
+            ->generate(config('ai-lab.embeddings.provider'), config('ai-lab.embeddings.model'))
+            ->embeddings[0];
+    }
+}
+
+=== output
+Tests:    3 passed (6 assertions)
+
+=== walkthrough
+- `embed()` يرسل نصاً واحداً إلى `Embeddings::for()`. المزوّد والنموذج والأبعاد من `config/ai-lab.php` الذي بدأ في درس Laravel AI Lab Setup. إذا كان المزوّد `null` تستعمل الحزمة `ai.default_for_embeddings`.
+- `add()` يحفظ المقطع مع متجهه ورقم مالكه. الترحيل يختار نوع العمود حسب قاعدة البيانات: `vector` بفهرس HNSW على PostgreSQL، و`json` على SQLite. النموذج يختار التحويل بالطريقة نفسها: `AsVector` على PostgreSQL و`array` على SQLite.
+- مسار SQLite في `search()` يبدأ بـ `where('user_id', $ownerId)`، ثم يحسب `cosine` لكل مقطع، ويحذف ما تحت الحد، ويرتب ويأخذ أول `$limit`.
+- `pgvectorQuery()` يبني استعلام PostgreSQL دون تنفيذه: `selectVectorDistance` يضيف عمود `distance`، و`whereVectorSimilarTo` يرشّح ويرتب. التشابه هو `1 - distance`. الاختبار الثالث يبنيه على اتصال `pgsql` ويقارن SQL الناتج حرفياً، وبناء SQL لا يحتاج خادماً.
+- الاختبار يزيّف نموذج التضمين بثلاثة أبعاد: عدد مرات `refund` و`ship` و`invoice` في النص. المتجه الناتج للسؤال `[1, 0, 0]` ولسياسة الاسترداد `[2, 0, 1]`، فالتشابه `2 / sqrt(5)` أي `0.894`. مقطع Bob يحمل تشابهاً `1.0` مع السؤال، ولا يظهر لأن قيد المالك يسبق المقارنة.
+
+=== practice
+ما نُفّذ فعلاً في هذا الدرس: مسار SQLite كاملاً، وSQL الذي يولده Laravel لاستعلام pgvector، وSQL الترحيل على اتصال `pgsql` في التمرين الثالث. ما لم يُنفّذ: تشغيل الاستعلام والترحيل على خادم PostgreSQL فيه pgvector، وتحويل `AsVector` ذهاباً وإياباً، وسلوك فهرس HNSW. شغّلها على خادم حقيقي قبل الإنتاج.
+
+ثبّت أبعاد العمود من نموذج التضمين الذي تستعمله، فالعمود `vector(768)` يرفض متجهاً بطول آخر. تغيير نموذج التضمين يعني ترحيلاً جديداً وإعادة تضمين كل المقاطع، لأن متجهات نموذجين مختلفين لا تُقارن.
+
+ضع قيد المالك داخل الاستعلام قبل الترتيب والحد، ولا ترشّح النتائج بعد `limit`، فقد تعيد أقل من المطلوب أو تسرّب ما لا يجوز. اجعل `minSimilarity` إعداداً تضبطه بأسئلة حقيقية، فالرقم `0.5` هنا مثال يناسب النموذج المزيف فقط.
+
+=== mistake
+عَرَض شائع: `RuntimeException: Vector distance queries are only supported by Postgres and MariaDB.` في الاختبارات. السبب استدعاء `whereVectorSimilarTo` على اتصال SQLite. تحقق بـ `DB::connection()->getDriverName()`، واجعل الاختبار يمر بمسار PHP أو يبني الاستعلام على اتصال `pgsql` دون تنفيذه. عَرَض آخر: نتائج بلا معنى بعد تغيير المزوّد. السبب مقاطع قديمة بمتجهات من نموذج سابق، وقد يكون الطول نفسه فلا يظهر أي خطأ.
+
+=== comparison
+الأسلوب الهش يحسب التشابه على الجدول كله، أو يبحث في pgvector ثم يرشّح بالمالك في PHP بعد `limit`. ينجح في عرض تجريبي بمستخدم واحد، ثم يسرّب مقاطع بين العملاء أو يعيد نتائج ناقصة. الأسلوب المعروض يجعل المالك جزءاً من الاستعلام في المسارين، ويختبر الترتيب والعزل على SQLite، ويثبت شكل SQL الخاص بـ PostgreSQL دون خادم.
+
+=== exercise
+ابحث في مقاطع Alice عن `A refund for my invoice`. ما العناوين الناتجة وما تشابه كل منها؟
+--- solution
+المتجه `[1, 0, 1]`. النتيجة `Refund policy` بتشابه `0.949`، ثم `Invoice copies` بتشابه `0.707`. `Shipping times` تشابهه `0` فيُحذف تحت الحد `0.5`. تحقق بـ `$results->map(fn ($p) => [$p->title, round($p->similarity, 3)])`.
+
+=== exercise
+ماذا تعيد `KnowledgeBase::cosine([1, 2], [1, 2, 3])`؟ أضف حماية تمنع مقارنة متجهين بطولين مختلفين.
+--- solution
+تعيد `1.0` بصمت، لأن الحلقة تمر على عناصر المتجه الأول فقط وتتجاهل البعد الثالث. أضف في أول الدالة `if (count($a) !== count($b)) { throw new InvalidArgumentException('Vectors have different dimensions: '.count($a).' and '.count($b)); }`. الاستدعاء نفسه يرمي الآن `Vectors have different dimensions: 2 and 3`، وهذا ما يحدث عندما يختلط نموذجا تضمين.
+
+=== exercise
+اكتب اختباراً يثبت أن عمود التضمين على PostgreSQL يأخذ فهرس HNSW بمسافة cosine، دون خادم.
+--- solution
+احصل على `$connection = DB::connection('pgsql')` واستدعِ `$connection->useDefaultSchemaGrammar()`، ثم أنشئ `new Blueprint($connection, 'knowledge_passages', fn (Blueprint $table) => $table->vector('embedding', dimensions: 768)->index())`. `$blueprint->toSql()` يعيد سطرين: `alter table "knowledge_passages" add column "embedding" vector(768) not null` ثم `create index "knowledge_passages_embedding_vectorindex" on "knowledge_passages" using hnsw ("embedding" vector_cosine_ops)`. قارن السطر الثاني بـ `assertSame`.
+
+=== quiz
+q: لماذا لا يظهر مقطع Bob في نتائج Alice مع أن تشابهه مع السؤال `1.0`؟
+correct: لأن قيد `user_id` يُطبق داخل الاستعلام قبل حساب التشابه والترتيب
+wrong: لأن `minSimilarity` يحذف التشابه الأعلى من 0.9
+wrong: لأن الوكيل المزيف لا يولد متجهات لمقاطع Bob
+why: الحد الأدنى يحذف ما تحته لا ما فوقه، والتضمين المزيف ولّد متجه Bob عند الإضافة. العزل يأتي من الاستعلام نفسه، ولهذا وُضع المقطع الأقرب لـ Bob عمداً في الاختبار.
+
+=== quiz
+q: ماذا يفعل `whereVectorSimilarTo('embedding', $vector, minSimilarity: 0.5)` على PostgreSQL؟
+correct: يرشّح بمسافة cosine لا تتجاوز 0.5 ويرتب الأقرب أولاً
+wrong: يعيد أول 0.5 من الصفوف بعد الترتيب
+wrong: يحسب التشابه في PHP بعد جلب الصفوف
+why: SQL الناتج فيه `("embedding" <=> ?) <= ?` بقيمة `1 - 0.5`، ثم `order by` بالمسافة نفسها. كل ذلك داخل قاعدة البيانات، والحد بعدد الصفوف يأتي من `limit`.
+
+=== quiz
+q: غيّرت نموذج التضمين إلى نموذج آخر له الطول نفسه. ما المطلوب قبل البحث؟
+correct: إعادة تضمين كل المقاطع المحفوظة بالنموذج الجديد
+wrong: لا شيء لأن الطول لم يتغير
+wrong: إعادة بناء فهرس HNSW فقط
+why: متجهات نموذجين مختلفين لا تقع في الفضاء نفسه حتى لو تساوى الطول، فالمقارنة بينهما بلا معنى. الفهرس يرتب ما في العمود، ولا يصلح متجهات قديمة.
+
+=== interview
+كيف تبني بحثاً دلالياً متعدد العملاء في Laravel؟
+--- answer
+أولّد التضمينات عبر طبقة واحدة تأخذ المزوّد والنموذج والأبعاد من الإعداد، وأحفظ كل مقطع مع معرّف مالكه. على PostgreSQL أستعمل عمود `vector` بفهرس HNSW واستعلام `whereVectorSimilarTo`، وأضع قيد المالك في الاستعلام نفسه قبل الترتيب والحد. أختبر العزل بمقطع من عميل آخر أقرب إلى السؤال، فإن ظهر فالعزل مكسور. وأخطط لتغيير نموذج التضمين كترحيل كامل يعيد تضمين كل المقاطع.
+
+=== terms
+Embedding | قائمة أرقام تمثل معنى نص، تُقارن بغيرها لقياس التقارب.
+Cosine Similarity | مقياس لتقارب اتجاه متجهين، قيمته 1 للاتجاه نفسه و0 للمتعامدين.
+pgvector | امتداد PostgreSQL يضيف نوع `vector` وعوامل المسافة وفهارس البحث بالتشابه.
+HNSW | نوع فهرس للبحث التقريبي عن أقرب المتجهات، وهو ما ينشئه `->index()` على عمود `vector`.
+
+=== takeaways
+- ولّد التضمينات بـ `Embeddings::for()` من إعداد واحد، وزيّفها في الاختبار بمتجهات تفهمها.
+- قيد المالك جزء من الاستعلام في كل مسار، لا ترشيح بعد النتائج.
+- مسار pgvector لم يُنفذ على خادم هنا، فاختبر SQL الناتج ثم شغّله على PostgreSQL حقيقي.
+
+=== file app/Ai/Search/KnowledgePassage.php
+<?php
+
+namespace App\Ai\Search;
+
+use Illuminate\Database\Eloquent\Casts\AsVector;
+use Illuminate\Database\Eloquent\Model;
+
+class KnowledgePassage extends Model
+{
+    protected $guarded = ['id'];
+
+    protected $hidden = ['embedding'];
+
+    protected function casts(): array
+    {
+        return [
+            'embedding' => $this->getConnection()->getDriverName() === 'pgsql' ? AsVector::class : 'array',
+        ];
+    }
+}
+
+=== file database/migrations/2026_12_16_100200_create_knowledge_passages_table.php
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        $pgsql = Schema::getConnection()->getDriverName() === 'pgsql';
+
+        if ($pgsql) {
+            Schema::ensureVectorExtensionExists();
+        }
+
+        Schema::create('knowledge_passages', function (Blueprint $table) use ($pgsql) {
+            $table->id();
+            $table->foreignId('user_id')->constrained()->cascadeOnDelete(); // the owner: every search is scoped to it
+            $table->string('title');
+            $table->text('content');
+            $pgsql
+                ? $table->vector('embedding', dimensions: config('ai-lab.embeddings.dimensions'))->index() // HNSW, cosine
+                : $table->json('embedding'); // SQLite: searched in PHP by KnowledgeBase
+            $table->timestamps();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('knowledge_passages');
+    }
+};
+
+=== file tests/Feature/Ai/KnowledgeBaseTest.php
+<?php
+
+namespace Tests\Feature\Ai;
+
+use App\Ai\Search\KnowledgeBase;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Ai\Embeddings;
+use Laravel\Ai\Prompts\EmbeddingsPrompt;
+use Tests\TestCase;
+
+class KnowledgeBaseTest extends TestCase
+{
+    use RefreshDatabase;
+
+    // A fake embedding model with three dimensions: how much a text is about refunds, shipping and invoices.
+    public static function vector(string $text): array
+    {
+        $text = strtolower($text);
+
+        return [substr_count($text, 'refund'), substr_count($text, 'ship'), substr_count($text, 'invoice')];
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Embeddings::fake(fn (EmbeddingsPrompt $prompt) => array_map(self::vector(...), $prompt->inputs))
+            ->preventStrayEmbeddings();
+    }
+
+    public function test_search_ranks_the_owners_passages_by_similarity(): void
+    {
+        [$alice, $bob] = User::factory()->count(2)->create();
+        $kb = new KnowledgeBase;
+        $kb->add($alice->id, 'Refund policy', 'A refund reaches your card in 5 days. Refund requests need the invoice.');
+        $kb->add($alice->id, 'Shipping times', 'We ship within 2 days.');
+        $kb->add($alice->id, 'Invoice copies', 'Download any invoice from your account.');
+        $kb->add($bob->id, 'Bob refunds', 'Refund refund refund.');
+
+        $results = $kb->search($alice->id, 'When will my refund arrive?');
+
+        $this->assertSame(['Refund policy'], $results->pluck('title')->all()); // Bob's passage never appears
+        $this->assertEqualsWithDelta(0.894, $results->first()->similarity, 0.001);
+        Embeddings::assertGenerated(fn (EmbeddingsPrompt $prompt) => $prompt->contains('my refund'));
+    }
+
+    public function test_a_query_with_no_close_passage_returns_nothing(): void
+    {
+        $owner = User::factory()->create();
+        (new KnowledgeBase)->add($owner->id, 'Shipping times', 'We ship within 2 days.');
+
+        $this->assertCount(0, (new KnowledgeBase)->search($owner->id, 'Is my invoice paid?'));
+    }
+
+    public function test_the_postgres_query_filters_by_owner_and_cosine_distance(): void
+    {
+        $query = (new KnowledgeBase)->pgvectorQuery(7, [0.1, 0.2], limit: 3, minSimilarity: 0.5, connection: 'pgsql');
+
+        $this->assertSame('select *, ("embedding" <=> ?) as "distance" from "knowledge_passages" where "user_id" = ? '
+            .'and ("embedding" <=> ?) <= ? order by ("embedding" <=> ?) asc limit 3', $query->toSql());
+        $this->assertSame(['[0.1,0.2]', 7, '[0.1,0.2]', 0.5, '[0.1,0.2]'], $query->getBindings());
+    }
+}

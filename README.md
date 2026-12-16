@@ -1,6 +1,6 @@
 # Applied AI Engineering Academy
 
-خارطة طريق عربية (RTL) لمهندس الذكاء الاصطناعي من الصفر إلى الاحتراف: 8 مستويات أساسية في 15 مرحلة، ومعها مسار تطبيقي من مرحلتين لـ PHP و Laravel. المنصة كلها ملف واحد هو `index.html`، يضم التصميم والكود والمنهج وملفات المختبر. راجع [المنهج](CURRICULUM.md) و[حالة المحتوى](CONTENT_STATUS.md).
+خارطة طريق عربية (RTL) لمهندس الذكاء الاصطناعي من الصفر إلى الاحتراف: 8 مستويات أساسية في 15 مرحلة، ومعها مسار تطبيقي من مرحلتين لـ PHP و Laravel، في 198 درساً ومشاريع بلغات Python و PHP و Laravel. المنصة كلها ملف واحد هو `index.html`، يضم التصميم والكود والمنهج وملفات المختبر. راجع [المنهج](CURRICULUM.md) و[حالة المحتوى](CONTENT_STATUS.md).
 
 ## النشر على GitHub Pages
 
@@ -50,17 +50,18 @@ python3 scripts/build.py
 
 ```sh
 python3 scripts/validate.py --lesson content/lessons/python/functions.txt
+python3 scripts/lint.py content/lessons/python/functions.txt
 python3 scripts/author.py
 python3 scripts/validate.py
 ```
 
-الأمر الأول يفحص بنية درس واحد ويشغّل مثاله في مجلد مؤقت. `author.py` يكتب `examples/` و`data/curriculum.json` ويعيد بناء `index.html`. `validate.py` يتحقق من السجلات والمتطلبات السابقة وملفات المختبر، ومن أن `index.html` مطابق لآخر بناء، ثم يشغّل أمثلة الدروس كلها. ما دامت في `content/roadmap.json` دروس لم تُكتب بعد، أضف `--draft` إلى `author.py` و`validate.py`.
+الأمر الأول يفحص بنية درس واحد ويشغّل مثاله في مجلد مؤقت، والثاني يفحص أسلوب النص العربي. `author.py` يكتب `examples/` و`data/curriculum.json` ويعيد بناء `index.html`. `validate.py` يتحقق من السجلات والمتطلبات السابقة وملفات المختبر، ومن أن `index.html` مطابق لآخر بناء، ثم يشغّل أمثلة الدروس كلها واختبارات كل مشروع. إذا أضفت إلى `content/roadmap.json` دروساً لم تُكتب بعد، أضف `--draft` إلى `author.py` و`validate.py`.
 
-اختبارات المشاريع تعمل مباشرة:
+اختبارات أي مشروع تعمل وحدها بالأمر المذكور في صفحته، مثل:
 
 ```sh
-python3 -m unittest discover -s projects/business-data-processor
-python3 -m unittest discover -s projects/document-hub -p test_hub.py
+python3 -m unittest discover -s projects/guarded-refund-agent
+php projects/php-support-desk/tests.php
 ```
 
 ### ما تحتاجه الأمثلة
@@ -84,6 +85,22 @@ ACADEMY_EXAMPLE_PYTHON=.venv/bin/python python3 scripts/validate.py
 | `ACADEMY_LARAVEL_APP` | مسار تطبيق المختبر الذي تُشغَّل داخله دروس Laravel. |
 | `ACADEMY_LIVE=1` | يشغّل أيضاً الطلب الحي في الدروس التي تدعمه، ويحتاج `LLM_BASE_URL` و`LLM_API_KEY` و`LLM_MODEL`. |
 
-أمثلة PHP تحتاج `php` في المسار. المحقق لا يفشل عند غياب أحد هذه المتطلبات: يتخطى الأمثلة التي تحتاجه ويذكرها بالاسم في آخر الخرج.
+أمثلة PHP ومشروعها تحتاج PHP 8.2 أو أحدث في المسار. المحقق لا يفشل عند غياب أحد هذه المتطلبات: يتخطى الأمثلة والمشاريع التي تحتاجه ويذكرها بالاسم في آخر الخرج. مجموعة اختبارات المشروع التي تتخطى كل اختباراتها، لغياب PostgreSQL مثلاً، تُذكر كغير مُشغَّلة ولا تُحسب ناجحة.
+
+### تطبيق مختبر Laravel
+
+دروس Laravel ومشروعها ملفات تُنسخ إلى تطبيق Laravel حقيقي وتُشغَّل اختباراتها داخله. جهّز التطبيق مرة واحدة، ثم مرّر مساره في `ACADEMY_LARAVEL_APP`:
+
+```sh
+composer create-project laravel/laravel ai-lab
+cd ai-lab
+composer require laravel/ai
+php artisan vendor:publish --provider="Laravel\Ai\AiServiceProvider"
+composer require laravel/mcp
+php artisan vendor:publish --tag=ai-routes
+php artisan migrate
+```
+
+المحقق ينسخ ملفات كل درس إلى التطبيق بترتيب الخارطة ثم يشغّل اختباره، ويضبط `PAO_DISABLE=1` حتى يبقى ملخص الاختبارات نصاً مقروءاً. الدرس `laravel-ai-lab-setup` يشرح الخطوات نفسها للمتعلم.
 
 لاختبار الواجهة آلياً، ثبّت Playwright في بيئة التطوير، وشغّل الخادم على المنفذ 8127، ثم نفّذ `node scripts/browser-test.cjs`. يدعم السكربت متغير `ACADEMY_BROWSER` لمسار متصفح Chromium مثبت و`ACADEMY_URL` لعنوان الخادم.

@@ -1,0 +1,235 @@
+=== meta
+id: laravel-mcp-server
+title: An MCP Server in Laravel
+objective: ابنِ خادم MCP بحزمة laravel/mcp يعرض أداة قراءة فقط لتذاكر المستخدم الحالي، مسجلاً على مسار web خلف المصادقة وكأمر محلي، ومختبراً بأدوات الحزمة.
+reference: https://laravel.com/docs/13.x/mcp
+minutes: 35
+language: php
+runner: laravel
+filename: app/Mcp/Tools/GetTicketStatus.php
+command: php artisan test --no-ansi --filter=SupportDeskServerTest
+match: contains
+
+=== concept
+عميل MCP client برنامج يشغّل نموذجاً ويتصل بخوادم MCP ليكتشف أدواتها ويستدعيها، مثل محرر كود فيه مساعد أو تطبيق محادثة. في درس MCP stdio Initialization and Tool Discovery رأيت الرسائل نفسها: `initialize` ثم `tools/list` ثم `tools/call`. حزمة `laravel/mcp` تكتب هذا البروتوكول عنك، وتترك لك الخادم والأدوات.
+
+الخادم صنف يرث `Laravel\Mcp\Server`، ويسرد أدواته في `$tools`. الأداة صنف يرث `Laravel\Mcp\Server\Tool`، لها وصف بالسمة `#[Description]`، ومخطط في `schema()`، و`handle()` يعيد `Response`. السمتان `#[IsReadOnly]` و`#[IsIdempotent]` تظهران للعميل في `annotations` كتلميحات. هي وصف تقدمه أنت، لا قيد تفرضه الحزمة.
+
+للخادم نقلان transport. `Mcp::web()` يسجل مسار POST، ويمر بالـ middleware التي تضعها عليه مثل أي مسار، فيعرف `$request->user()`. `Mcp::local()` يسجل أمراً يشغّله العميل على جهازك عبر `php artisan mcp:start`، ويتكلم عبر stdin وstdout دون مستخدم مسجل. الأداة نفسها تعمل في الحالتين، فيجب أن تتصرف بأمان عندما لا يوجد مستخدم.
+
+=== use
+فريق الدعم يريد أن يسأل مساعداً في محرره أو في تطبيق محادثة عن حالة تذكرة دون فتح لوحة الإدارة. وعميل الشركة قد يربط مساعده الشخصي بحسابه ليعرف حالة تذاكره. خادم MCP يجعل بيانات التطبيق متاحة لهذه العملاء بواجهة واحدة. الخطر أن يصبح الخادم باباً خلفياً: مسار بلا مصادقة، أو أداة تقرأ تذاكر الجميع، أو أداة تكتب وهي موصوفة بأنها للقراءة.
+
+=== code
+<?php
+
+namespace App\Mcp\Tools;
+
+use App\Ai\Support\SupportTicket;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Laravel\Mcp\Request;
+use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
+use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
+
+#[Description('Returns the subject and status of one of the signed-in customer\'s support tickets.')]
+#[IsReadOnly]
+#[IsIdempotent]
+class GetTicketStatus extends Tool
+{
+    public function handle(Request $request): Response|ResponseFactory
+    {
+        $user = $request->user();
+
+        if ($user === null) {
+            return Response::error('Sign in to read ticket status.'); // a local server has no signed-in user
+        }
+
+        $input = $request->validate(
+            ['ticket_id' => 'required|integer|min:1'],
+            ['ticket_id.integer' => 'ticket_id must be a ticket number such as 42.'],
+        );
+
+        $ticket = SupportTicket::where('user_id', $user->id)->find($input['ticket_id']);
+
+        if ($ticket === null) {
+            return Response::error("Ticket {$input['ticket_id']} was not found.");
+        }
+
+        return Response::structured(['id' => $ticket->id, 'subject' => $ticket->subject, 'status' => $ticket->status]);
+    }
+
+    public function schema(JsonSchema $schema): array
+    {
+        return [
+            'ticket_id' => $schema->integer()->min(1)->description('The ticket number.')->required(),
+        ];
+    }
+}
+
+=== output
+Tests:    3 passed (12 assertions)
+
+=== walkthrough
+- التثبيت: `composer require laravel/mcp` ثم `php artisan vendor:publish --tag=ai-routes` لإنشاء `routes/ai.php`. الحزمة تحمّل هذا الملف بنفسها دون مجموعة `web`، فلا جلسة فيه ولا حماية CSRF. لهذا وضع درس Laravel AI Lab Setup مسارات الدروس في `routes/ai/` لا في هذا الملف.
+- الصنفان أُنشئا بـ `php artisan make:mcp-server SupportDeskServer` و`php artisan make:mcp-tool GetTicketStatus`. اسم الأداة عند العميل `get-ticket-status`، مشتق من اسم الصنف.
+- `handle()` يرفض أولاً عندما لا يوجد مستخدم، ثم يتحقق من المعاملات برسالة تقول للعميل ما المطلوب، ثم يقيد الاستعلام بـ `user_id`. التذكرة غير الموجودة والتذكرة التي لغيره تعطيان الرسالة نفسها. التذاكر من درس Queued Model Jobs.
+- `Response::error()` يعيد نتيجة فيها `isError: true` يقرؤها النموذج، لا خطأ بروتوكول. `Response::structured()` يعيد بيانات يقرؤها العميل كحقول، مع نسخة JSON نصية. في هذا الإصدار تعيد `structured()` كائن `ResponseFactory`، ولذلك نوع الإرجاع `Response|ResponseFactory`.
+- `routes/ai.php` يسجل الخادم مرتين: `Mcp::web('/mcp/support', ...)` خلف `auth` و`throttle:60,1`، و`Mcp::local('support-desk', ...)`.
+- الاختبار يستدعي الأداة عبر `SupportDeskServer::actingAs($alice)->tool(...)` ويتحقق بـ `assertStructuredContentPaths` و`assertHasErrors`. الاختبار الثالث يرسل `tools/list` إلى المسار نفسه: بلا مستخدم `401`، ومع مستخدم تظهر الأداة و`readOnlyHint` بقيمة `true`.
+
+=== practice
+اجعل الخادم يعرض القراءة أولاً. كل أداة تكتب تحتاج تفويضاً صريحاً في `handle()` قبل أي أثر، كما في درس Authorizing MCP Tool Calls، وسمة `#[IsReadOnly]` لا تغني عن ذلك.
+
+اختر المصادقة حسب العميل. التوثيق يقترح `auth:sanctum` برمز في ترويسة `Authorization`، أو OAuth عبر Passport. هذا المختبر لا يثبت أياً منهما، فالمثال يستعمل `auth` ويختبره بـ `actingAs`. في تشغيل حي بـ `php artisan serve`، رد المسار على طلب بلا مصادقة بـ `401` وترويسة `WWW-Authenticate: Bearer realm="mcp", error="invalid_token"`، وهذه الترويسة تضيفها الحزمة. لم يُختبر عميل حقيقي يحمل رمزاً.
+
+النقل المحلي جُرّب حياً: أرسلت `initialize` و`tools/list` و`tools/call` عبر stdin إلى `php artisan mcp:start support-desk`، فأعاد الخادم الأداة ثم `Sign in to read ticket status.` مع `isError: true`.
+
+=== mistake
+عَرَض شائع: مسار `/mcp/...` يعيد بيانات لأي طلب. السبب أن `routes/ai.php` لا يمر بأي middleware افتراضياً، فالخادم المسجل بلا `->middleware(...)` مفتوح للجميع. تحقق بطلب `curl` بلا مصادقة، أو باختبار مثل الثالث هنا. عَرَض آخر: اختبار يتوقع خطأ "بلا مستخدم" فيجد مستخدماً. السبب أن `actingAs` في استدعاء سابق داخل الاختبار نفسه يبقى فعالاً. اختبر حالة غياب المستخدم قبل أي `actingAs`.
+
+=== comparison
+الأسلوب الهش ينشئ أداة `get_ticket` تقرأ أي تذكرة برقمها، ويسجل الخادم بـ `Mcp::web()` بلا middleware، ويختبره يدوياً من عميل واحد. يعمل في العرض، ثم يكشف تذاكر الجميع لأي عميل يعرف الرابط. الأسلوب المعروض يقيد كل استعلام بالمستخدم، ويضع المصادقة والحد على المسار، ويجعل غياب المستخدم خطأ واضحاً، ويختبر الأداة والمسار بأدوات الحزمة.
+
+=== exercise
+أرسل `tools/call` للأداة بالمعامل `ticket_id` بقيمة `0` مع مستخدم مسجل. ما النتيجة؟
+--- solution
+`SupportDeskServer::actingAs($user)->tool(GetTicketStatus::class, ['ticket_id' => 0])` يعيد نتيجة فيها `isError: true` والنص `The ticket id field must be at least 1.`. هذه رسالة قاعدة `min` الافتراضية. أضف `'ticket_id.min' => 'ticket_id must be 1 or more.'` إلى الرسائل إن أردت نصاً يوجّه النموذج بوضوح أكبر.
+
+=== exercise
+أضف `shouldRegister()` إلى الأداة بحيث لا تظهر عندما لا يوجد مستخدم، ثم شغّل الخادم المحلي.
+--- solution
+أضف `public function shouldRegister(Request $request): bool { return $request->user() !== null; }`. عبر `php artisan mcp:start support-desk` يعيد `tools/list` القائمة `[]`، ويعيد `tools/call` خطأ بروتوكول بالرمز `-32602` والرسالة `Tool [get-ticket-status] not found.`. أبقِ مع ذلك فحص المستخدم داخل `handle()`، فهو الحماية الفعلية.
+
+=== exercise
+أرسل `tools/list` إلى `/mcp/support` بلا مصادقة عبر `php artisan serve` و`curl`. ما الرد؟
+--- solution
+`curl -i -X POST http://127.0.0.1:8000/mcp/support -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` يعيد `401 Unauthorized` وجسماً `{"message":"Unauthenticated."}` وترويسة `WWW-Authenticate: Bearer realm="mcp", error="invalid_token"`. العميل يعرف من هذه الترويسة أنه يحتاج رمزاً.
+
+=== quiz
+q: سجلت خادماً بـ `Mcp::web()` في `routes/ai.php` دون middleware. ما الذي يحميه؟
+correct: لا شيء، لأن الحزمة تحمّل الملف دون مجموعة `web` ودون مصادقة
+wrong: مجموعة `web` بجلستها وحماية CSRF
+wrong: مصادقة OAuth تضيفها الحزمة تلقائياً
+why: الحزمة تحمّل الملف بـ `Route::group([], $path)`، فلا middleware إلا ما تضيفه بنفسك. OAuth يحتاج Passport و`Mcp::oauthRoutes` ومصادقة تضعها صراحة.
+
+=== quiz
+q: ماذا تضمن سمة `#[IsReadOnly]` على الأداة؟
+correct: لا شيء في التنفيذ، فهي تلميح `readOnlyHint` يصل إلى العميل
+wrong: أن الحزمة تمنع الأداة من الكتابة في قاعدة البيانات
+wrong: أن الأداة لا تُستدعى إلا عبر النقل المحلي
+why: السمة تظهر في `annotations` عند `tools/list` ليقرر العميل كيف يعامل الأداة. منع الكتابة مسؤولية الكود في `handle()`.
+
+=== quiz
+q: لماذا تعيد الأداة `Response::error()` عندما لا يوجد مستخدم بدل رمي استثناء؟
+correct: لأن النموذج يقرأ النتيجة مع `isError` ويستطيع شرح ما ينقص
+wrong: لأن الحزمة لا تسمح بالاستثناءات داخل `handle()`
+wrong: لأن `Response::error()` يغلق الاتصال بالعميل
+why: نتيجة الخطأ جزء من الحوار مع النموذج، كما في درس MCP Call Results & Error Handling. الاتصال يبقى مفتوحاً، والنموذج يعرف أن المطلوب تسجيل الدخول.
+
+=== interview
+كيف تعرض بيانات تطبيق Laravel لمساعدات الذكاء الاصطناعي عبر MCP دون فتح ثغرة؟
+--- answer
+أستعمل `laravel/mcp` بخادم فيه أدوات قراءة أولاً، كل أداة تأخذ المستخدم من `$request->user()` وتقيد استعلاماتها به وتتحقق من معاملاتها برسائل واضحة. أسجل الخادم بـ `Mcp::web()` خلف مصادقة برموز مثل Sanctum أو OAuth عبر Passport، مع حد للطلبات، لأن `routes/ai.php` لا يمر بأي middleware افتراضياً. النقل المحلي للمطورين فقط، والأدوات تعيد خطأ عندما لا يوجد مستخدم. أي أداة تكتب تحتاج تفويضاً صريحاً قبل الأثر. وأختبر كل ذلك بـ `Server::actingAs()->tool()` وبطلب HTTP بلا مصادقة.
+
+=== terms
+MCP Client | برنامج يشغّل نموذجاً ويتصل بخوادم MCP ليكتشف أدواتها ويستدعيها.
+Transport | طريقة نقل رسائل MCP بين العميل والخادم، مثل HTTP أو stdin وstdout.
+Tool Annotation | تلميح يصف سلوك الأداة للعميل، مثل `readOnlyHint`، دون أن يفرضه.
+
+=== takeaways
+- `routes/ai.php` بلا middleware افتراضياً: ضع المصادقة والحد على كل `Mcp::web()`.
+- الأداة تأخذ المستخدم من الطلب، وتعيد `Response::error()` عندما لا يوجد.
+- `#[IsReadOnly]` تلميح للعميل، والحماية في كود `handle()`.
+
+=== file app/Mcp/Servers/SupportDeskServer.php
+<?php
+
+namespace App\Mcp\Servers;
+
+use App\Mcp\Tools\GetTicketStatus;
+use Laravel\Mcp\Server;
+use Laravel\Mcp\Server\Attributes\Instructions;
+use Laravel\Mcp\Server\Attributes\Name;
+use Laravel\Mcp\Server\Attributes\Version;
+
+#[Name('Support Desk')]
+#[Version('1.0.0')]
+#[Instructions('Read the signed-in customer\'s support tickets. This server cannot change anything.')]
+class SupportDeskServer extends Server
+{
+    protected array $tools = [
+        GetTicketStatus::class,
+    ];
+
+    protected array $resources = [];
+
+    protected array $prompts = [];
+}
+
+=== file routes/ai.php
+<?php
+
+use App\Mcp\Servers\SupportDeskServer;
+use Laravel\Mcp\Facades\Mcp;
+
+// laravel/mcp loads this file by itself, without the web middleware group.
+Mcp::web('/mcp/support', SupportDeskServer::class)
+    ->middleware(['auth', 'throttle:60,1']) // in production use a token guard such as auth:sanctum
+    ->name('mcp.support');
+
+Mcp::local('support-desk', SupportDeskServer::class); // stdio: php artisan mcp:start support-desk
+
+=== file tests/Feature/Ai/SupportDeskServerTest.php
+<?php
+
+namespace Tests\Feature\Ai;
+
+use App\Ai\Support\SupportTicket;
+use App\Mcp\Servers\SupportDeskServer;
+use App\Mcp\Tools\GetTicketStatus;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class SupportDeskServerTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_a_customer_reads_only_their_own_ticket(): void
+    {
+        [$alice, $bob] = User::factory()->count(2)->create();
+        $ticket = SupportTicket::create(['user_id' => $alice->id, 'subject' => 'Refund', 'body' => 'Where is it?']);
+
+        SupportDeskServer::actingAs($alice)->tool(GetTicketStatus::class, ['ticket_id' => $ticket->id])
+            ->assertOk()
+            ->assertStructuredContentPaths(['subject' => 'Refund', 'status' => 'open']);
+
+        SupportDeskServer::actingAs($bob)->tool(GetTicketStatus::class, ['ticket_id' => $ticket->id])
+            ->assertHasErrors(["Ticket {$ticket->id} was not found."]);
+    }
+
+    public function test_invalid_arguments_and_missing_user_are_errors(): void
+    {
+        SupportDeskServer::tool(GetTicketStatus::class, ['ticket_id' => 1]) // no user, as on a local server
+            ->assertHasErrors(['Sign in to read ticket status.']);
+
+        SupportDeskServer::actingAs(User::factory()->create())->tool(GetTicketStatus::class, ['ticket_id' => 'abc'])
+            ->assertHasErrors(['ticket_id must be a ticket number such as 42.']);
+    }
+
+    public function test_the_web_transport_requires_authentication(): void
+    {
+        $call = ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'];
+
+        $this->postJson(route('mcp.support'), $call)->assertUnauthorized();
+
+        $this->actingAs(User::factory()->create())->postJson(route('mcp.support'), $call)
+            ->assertOk()
+            ->assertJsonPath('result.tools.0.name', 'get-ticket-status')
+            ->assertJsonPath('result.tools.0.annotations.readOnlyHint', true);
+    }
+}

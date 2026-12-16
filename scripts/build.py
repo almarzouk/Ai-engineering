@@ -38,9 +38,6 @@ def bundle():
         key: [{name: value for name, value in item.items() if name not in UNUSED[key]} for item in data[key]]
         for key in UNUSED
     }
-    for lesson in page_data['lessons']:
-        if 'solutions' in lesson:
-            lesson.pop('solution', None)  # the single legacy hint is shown only when exercises have no solutions
     page_data['files'] = {path: embed(path) for path in referenced_files(data)}
     # "<" is escaped so no lesson text can close the JSON script element early.
     payload = (json.dumps(page_data, ensure_ascii=False, separators=(',', ':'))

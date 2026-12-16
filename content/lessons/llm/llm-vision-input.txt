@@ -43,7 +43,7 @@ def png_bytes(width: int, height: int) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
-def build_request(image: bytes) -> dict:
+def build_request(image: bytes, model: str = "demo-model") -> dict:
     if len(image) > MAX_IMAGE_BYTES:
         raise ValueError(f"image is {len(image)} bytes, resize it below {MAX_IMAGE_BYTES}")
     data_url = "data:image/png;base64," + base64.b64encode(image).decode("ascii")
@@ -51,7 +51,7 @@ def build_request(image: bytes) -> dict:
         {"type": "text", "text": 'Read the invoice. Reply with JSON: {"invoice_id": "...", "total": "..."}.'},
         {"type": "image_url", "image_url": {"url": data_url}},
     ]
-    return {"model": os.environ.get("LLM_MODEL", "demo-model"), "messages": [{"role": "user", "content": content}]}
+    return {"model": model, "messages": [{"role": "user", "content": content}]}
 
 
 def parse_fields(response: dict) -> dict:
@@ -77,14 +77,15 @@ def send(body: dict) -> dict:
 
 if __name__ == "__main__":
     image = png_bytes(120, 40)
-    body = build_request(image)
+    live = "--live" in sys.argv
+    body = build_request(image, os.environ.get("LLM_MODEL", "demo-model")) if live else build_request(image)
     payload = json.dumps(body).encode("utf-8")
     url = body["messages"][0]["content"][1]["image_url"]["url"]
     print("png bytes:", len(image))
     print("base64 chars:", len(url.split(",", 1)[1]), f"(x{len(url.split(',', 1)[1]) / len(image):.2f})")
     print("parts:", [part["type"] for part in body["messages"][0]["content"]])
     print("payload bytes:", len(payload))
-    response = send(body) if "--live" in sys.argv else RECORDED
+    response = send(body) if live else RECORDED
     try:
         print("fields:", parse_fields(response))
     except ValueError as error:  # json.JSONDecodeError is a ValueError too

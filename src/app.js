@@ -403,11 +403,7 @@
       state.last = id;
       persist();
 
-      const choices = lesson.quiz ?? [
-        { label: 'ما نتيجة تشغيل العينة كما هي؟', good: lesson.output, wrong: ['خطأ عند تحميل الملف', 'لا توجد مخرجات'] },
-        { label: 'ما القرار الذي يحقق هدف الدرس؟', good: lesson.objective, wrong: ['تأجيل تحديد شروط النجاح حتى التشغيل الفعلي', 'الحكم على النجاح من بدء العملية فقط'] },
-        { label: lesson.question, good: lesson.answer, wrong: ['نعتمد على المدخلات كما وصلت من المصدر دائماً', 'نفوّض قرار التطبيق إلى المخرجات المطبوعة'] },
-      ];
+      const choices = lesson.quiz;
       const sections = [['concept', 'المفهوم', 'bulb'], ['why', 'حالة الاستخدام', 'target'], ['lab', 'التطبيق العملي', 'terminal'], ['practice', 'أفضل الممارسات', 'shield'],
         ...(lesson.mistake ? [['diagnostics', 'تشخيص الأخطاء', 'alert']] : []),
         ['exercises', 'التمارين', 'edit'], ['quiz', 'الاختبار', 'question'], ['interview', 'سؤال المقابلة', 'chat'], ['summary', 'الملخص', 'flag']];
@@ -430,7 +426,7 @@
         ]),
         lesson.required_env ? `<p>هذا المثال يتصل بقاعدة مختبر. اضبط متغير البيئة <code>${esc(lesson.required_env)}</code> قبل التشغيل.</p>` : '',
         `<p>اقرأ الملف وحدّد المدخلات المتوقعة قبل التشغيل.</p>${codeBlock(lesson.code, { label: lesson.filename, kind: codeKind(lesson.filename), save: 'lesson:' + id })}
-          ${lesson.walkthrough ? `<div class="walk"><h3>شرح الكود</h3><ul>${lesson.walkthrough.map(item => `<li>${rich(item)}</li>`).join('')}</ul></div>` : ''}`,
+          <div class="walk"><h3>شرح الكود</h3><ul>${lesson.walkthrough.map(item => `<li>${rich(item)}</li>`).join('')}</ul></div>`,
         `<p>شغّل الأمر من ${stack === 'laravel' ? 'جذر التطبيق' : 'مجلد المثال'}.</p>${codeBlock(lesson.command, { label: 'shell', kind: 'term' })}`,
         `<p>${lesson.match === 'contains' ? 'تأكد من ظهور هذه السطور ضمن ما تطبعه الطرفية.' : 'قارن ما ظهر في الطرفية بالخرج المتوقع.'}</p>${codeBlock(lesson.output, { label: 'الخرج المتوقع', kind: 'out' })}`,
         lesson.live ? `<p>ما شغّلته حتى الآن يعالج رداً مسجَّلاً دون شبكة. لإرسال طلب حقيقي اضبط متغيرات مزوّدك ثم شغّل الوضع الحي. سيختلف نص الإجابة من تشغيل إلى آخر.</p>
@@ -454,8 +450,7 @@
             <div class="callout"><h3>${icon('check', 16)} مقارنة الحلول</h3>${prose(lesson.comparison)}</div></section>` : ''}
           <section id="sec-exercises">${heading('exercises')}${lesson.exercises.map((exercise, i) => `<div class="exercise"><div class="exercise-top"><span class="chip ${i === 2 ? 'warm' : i === 1 ? 'in-progress' : ''}">${grades[i]}</span>
             <label class="check"><input type="checkbox" data-exercise="${esc(exercise.id)}"${data.exercises?.includes(exercise.id) ? ' checked' : ''}> سجّلت محاولتي</label></div>
-            ${prose(exercise.prompt)}${lesson.solutions ? `<details class="fold"><summary>حل التمرين</summary><div>${paragraphs(lesson.solutions[i], '')}</div></details>` : ''}</div>`).join('')}
-            ${lesson.solutions ? '' : `<details class="fold"><summary>الحل المقترح</summary><div>${paragraphs(lesson.solution, '')}</div></details>`}</section>
+            ${prose(exercise.prompt)}<details class="fold"><summary>حل التمرين</summary><div>${paragraphs(lesson.solutions[i], '')}</div></details></div>`).join('')}</section>
           <section id="sec-quiz">${heading('quiz')}<form class="quiz" id="quiz-form">${choices.map((item, q) => {
             const answers = [...item.wrong];
             answers.splice((index + q) % 3, 0, item.good);
@@ -466,8 +461,8 @@
             <span id="score" class="score" aria-live="polite">${data.quiz === undefined ? '' : 'آخر نتيجة محفوظة · ' + data.quiz + '٪'}</span></div></form></section>
           <section id="sec-interview">${heading('interview')}<details class="fold"><summary>${rich(lesson.question)}</summary><div>${prose(lesson.answer)}</div></details></section>
           <section id="sec-summary">${heading('summary')}
-            ${lesson.takeaways ? `<ul class="takeaways">${lesson.takeaways.map(item => `<li>${rich(item)}</li>`).join('')}</ul>` : `<p class="prose">${rich(lesson.objective)}</p>`}
-            ${lesson.terms ? `<h3>مصطلحات الدرس</h3><dl class="terms">${lesson.terms.map(item => `<div><dt>${bdi(item.term)}</dt><dd>${rich(item.definition)}</dd></div>`).join('')}</dl>` : ''}
+            <ul class="takeaways">${lesson.takeaways.map(item => `<li>${rich(item)}</li>`).join('')}</ul>
+            <h3>مصطلحات الدرس</h3><dl class="terms">${lesson.terms.map(item => `<div><dt>${bdi(item.term)}</dt><dd>${rich(item.definition)}</dd></div>`).join('')}</dl>
             <div class="actions"><a class="btn" href="${esc(lesson.reference)}" target="_blank" rel="noopener">${icon('external', 16)} المرجع الرسمي</a></div></section>
         </article>
         <section class="panel" aria-labelledby="tracker-title"><h2 id="tracker-title">متابعة الدرس</h2><div class="tracker">
@@ -557,7 +552,7 @@
     },
 
     projects() {
-      const groups = [['python', 'مشاريع Python'], ['laravel', 'مشاريع Laravel'], ['php', 'مشاريع PHP']]
+      const groups = [['python', 'مشاريع Python'], ['php', 'مشاريع PHP'], ['laravel', 'مشاريع Laravel']]
         .map(([key, title]) => [title, projects.filter(item => projectStack(item) === key)]).filter(([, rows]) => rows.length);
       main.innerHTML = `<div class="page">${pageHead('المشاريع', 'مشاريع تطبيقية ببيانات اصطناعية. كل خطوة مرتبطة بدرس، ومعها ملفات مرجعية واختبارات تشغّلها محلياً.')}
         ${groups.map(([title, rows]) => `<section><div class="section-title"><h2>${title}</h2><span class="muted num">${rows.length}</span></div><div class="grid">${rows.map(projectCard).join('')}</div></section>`).join('')}</div>`;

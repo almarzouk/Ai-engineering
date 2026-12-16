@@ -2,6 +2,7 @@
   {
     "id": "document-hub",
     "title": "Intelligent Business Document Hub",
+    "stack": "python",
     "description": "مسار تراكمي من أداة سطر أوامر إلى تصميم منصة مستندات متعددة العملاء. اختبر كل خطوة ببيانات محلية اصطناعية.",
     "milestones": [
       {
@@ -300,6 +301,7 @@
   {
     "id": "business-data-processor",
     "title": "Business Data Processor",
+    "stack": "python",
     "description": "تحتاج شركة خدمات إلى ملخص يومي لفواتير CSV مع سجل رفض يصلح للمراجعة. يقبل البرنامج ملف UTF-8 بفاصل منقوطة ويصدر تقرير JSON دون تعديل الملف المصدر.",
     "milestones": [
       {
@@ -325,6 +327,7 @@
   {
     "id": "document-management-api",
     "title": "Document Management REST API",
+    "stack": "python",
     "description": "مشروع FastAPI مستقل يدير المستندات والحسابات في PostgreSQL باستخدام SQLAlchemy، ويختبر الصلاحيات والتصفح وتحديث النسخ.",
     "milestones": [
       {
@@ -384,6 +387,7 @@
   {
     "id": "customer-support-assistant",
     "title": "AI Customer Support Assistant",
+    "stack": "python",
     "description": "مختبر FastAPI لدعم العملاء يقرأ حالة طلب اصطناعي بأداة مقيّدة، ويمتنع عند غياب الدليل. يدعم مخططاً محلياً وموصّلاً اختيارياً لواجهة Responses.",
     "milestones": [
       {
@@ -426,6 +430,7 @@
   {
     "id": "ai-invoice-processing",
     "title": "AI Invoice Processing",
+    "stack": "python",
     "description": "مشروع معالجة فاتورة PDF اصطناعية عبر جدول نصي أو مسار OCR محلي، مع مطابقة المبالغ وإحالة القيم المعيبة للمراجعة.",
     "milestones": [
       {
@@ -464,5 +469,369 @@
     "sample": "datasets/invoice-processing/invoice-table.pdf",
     "command": "python3 projects/ai-invoice-processing/invoice.py datasets/invoice-processing/invoice-table.pdf",
     "test_command": "python3 -m unittest discover -s projects/ai-invoice-processing"
+  },
+  {
+    "id": "semantic-document-search",
+    "title": "Semantic Document Search",
+    "stack": "python",
+    "description": "مشروع فهرسة واسترجاع على PostgreSQL مع pgvector: مقارنة البحث الدقيق بفهرس HNSW، وبحث هجين، وخيار تضمين محلي. يحتاج قاعدة مختبر فيها امتداد vector.",
+    "milestones": [
+      {
+        "lesson": "pgvector-ann-indexes",
+        "task": "افهرس العينة ضمن نطاق محلي وافحص هل اختار PostgreSQL فهرس HNSW.",
+        "files": [
+          {
+            "url": "projects/semantic-document-search/README.md",
+            "label": "خطوات تشغيل المشروع"
+          },
+          {
+            "url": "projects/semantic-document-search/requirements.txt",
+            "label": "تبعيات المشروع"
+          }
+        ],
+        "command": "python3 -m pip install -r projects/semantic-document-search/requirements.txt"
+      },
+      {
+        "lesson": "vector-ann-recall",
+        "task": "قارن البحث الدقيق بالبحث التقريبي بالأمر `compare` على النطاق نفسه والحد نفسه، واقرأ قيمة Recall في جدول النتائج."
+      },
+      {
+        "lesson": "vector-metadata-filtering",
+        "task": "أعد الفهرسة لنطاق واحد، وتحقق أن نتائج النطاقات الأخرى بقيت مستقلة."
+      },
+      {
+        "lesson": "rag-hybrid-fusion",
+        "task": "جرّب البحث الهجين بالأمر `search`، وقارن ترتيبه بترتيب `compare` للسؤال نفسه."
+      }
+    ],
+    "implementation": "projects/semantic-document-search/search.py",
+    "tests": "projects/semantic-document-search/test_search.py",
+    "sample": "datasets/semantic-search/handbook.json",
+    "command": "python3 projects/semantic-document-search/search.py office index datasets/semantic-search/handbook.json",
+    "test_command": "python3 -m unittest discover -s projects/semantic-document-search"
+  },
+  {
+    "id": "guarded-refund-agent",
+    "title": "Guarded Refund Agent",
+    "stack": "python",
+    "description": "وكيل دعم لمتجر يقرأ الطلب ويصرف استرداداً عبر نموذج مسجّل. تحرسه ضوابط أمان وميزانية، ويسجّل trace لكل تشغيل، وتقرر مجموعة تقييم صغيرة هل يصدر.",
+    "brief": "ابنِ وكيل دعم يقرأ طلباً ويصرف استرداداً. يقرّر الكود وحده ما يُنفَّذ. النموذج يقترح فقط، ويمرّ كل اقتراح بالتحقق ثم قائمة السماح ثم الموافقة البشرية قبل أن يمسّ المتجر.\n\nيجمع المشروع مهارات مستويات الوكلاء والأمان والجودة: حلقة أدوات محدودة، ووسائط مفحوصة، وأقل صلاحية لكل دور، وفصل التعليمات عن البيانات، وتعقيم المخرجات، وحجب البيانات الشخصية، وميزانية لكل مستخدم، و trace من spans مع سجل تكلفة، وبوابة إصدار.\n\nيعمل المشروع دون شبكة، ويقود `ScriptedModel` ردود النموذج من سيناريوهات في `datasets/guarded-refund-agent/scenarios.json`. لا يوجد وضع حي. تغطي الاختبارات مسارات الفشل كلها، ومنها ملاحظة طلب تحاول حقن تعليمة وتفشل.",
+    "milestones": [
+      {
+        "lesson": "agent-tool-loop",
+        "task": "ابنِ `Agent.run` حلقةً تستدعي `ScriptedModel` وتنفّذ الأدوات وتتوقف عند جواب نهائي أو عند `max_steps`. شغّل الاختبار `ToolLoopTest`. يعيد `test_loop_is_bounded` الحالة `step_limit` بعد 3 خطوات.",
+        "command": "python3 projects/guarded-refund-agent/agent.py datasets/guarded-refund-agent/orders.json",
+        "files": [
+          {
+            "url": "projects/guarded-refund-agent/starter.py",
+            "label": "الملف التمهيدي"
+          },
+          {
+            "url": "datasets/guarded-refund-agent/orders.json",
+            "label": "طلبات اصطناعية"
+          },
+          {
+            "url": "datasets/guarded-refund-agent/scenarios.json",
+            "label": "سيناريوهات النموذج المسجّل"
+          }
+        ]
+      },
+      {
+        "lesson": "agent-tool-schema",
+        "task": "اكتب `validate_args` بحيث تقبل المفاتيح المعرّفة بالضبط وبالأنواع الصحيحة، وترفض JSON المعطوب والمفتاح الزائد و`true` مكان رقم. تتحول الأخطاء إلى نتيجة `invalid` يقرؤها النموذج. شغّل `ValidationTest`.",
+        "command": "python3 -m unittest discover -s projects/guarded-refund-agent -k ValidationTest"
+      },
+      {
+        "lesson": "sec-tool-least-privilege",
+        "task": "اكتب `authorize` وقائمة `ROLE_TOOLS`. يأتي المستأجر من `Session` لا من النموذج. يُرفض طلب مستأجر آخر ودور `viewer` الذي يطلب استرداداً ومبلغ فوق الرصيد القابل للاسترداد. شغّل `PrivilegeTest`.",
+        "command": "python3 -m unittest discover -s projects/guarded-refund-agent -k PrivilegeTest"
+      },
+      {
+        "lesson": "agent-human-approval",
+        "task": "أضف `Agent.ask_human` و`args_hash` قبل كل استرداد. تنفّذ الأداة فقط عند موافقة بتجزئة تطابق الوسائط، ويحتاج المبلغ فوق `ESCALATION_LIMIT` إلى مدير. شغّل `ApprovalTest`، وتأكد أن غياب المراجع يعني عدم الاسترداد.",
+        "command": "python3 -m unittest discover -s projects/guarded-refund-agent -k ApprovalTest"
+      },
+      {
+        "lesson": "sec-instruction-data-boundary",
+        "task": "اكتب `untrusted` و`outside_blocks`، وضع رسالة العميل وكل نتيجة أداة داخل كتل بيانات معقَّمة. يحاول `test_order_note_injection_fails` حقن تعليمة عبر ملاحظة الطلب `A-300`. يثبت الاختبار أن الملاحظة وصلت بوصفها بيانات وأن الاسترداد لم يحدث.",
+        "command": "python3 -m unittest discover -s projects/guarded-refund-agent -k DataBoundaryTest"
+      },
+      {
+        "lesson": "sec-output-handling",
+        "task": "اكتب `render`: عقّم نص النموذج بـ `html.escape` أولاً، ثم احذف الروابط والصور خارج `help.shop.test`. شغّل `test_render_escapes_and_removes_foreign_links` وتأكد أن `<script>` لا يخرج كما هو.",
+        "command": "python3 -m unittest discover -s projects/guarded-refund-agent -k test_render_escapes_and_removes_foreign_links"
+      },
+      {
+        "lesson": "sec-pii-redaction",
+        "task": "اكتب `redact` لتستبدل البريد والبطاقة والهاتف بـ `<EMAIL>` و`<CARD>` و`<PHONE>`، واستعملها في `Agent.log` وفي سمات الـ spans. يثبت `test_logs_and_traces_hold_no_personal_data` أن السجل خالٍ من بيانات العميل.",
+        "command": "python3 -m unittest discover -s projects/guarded-refund-agent -k OutputAndPrivacyTest"
+      },
+      {
+        "lesson": "sec-denial-of-wallet",
+        "task": "اكتب `Budget` لكل مستخدم تحسب الخطوات والرموز، وتوقف `Agent.run` بالحالة `budget_exceeded` قبل نداء النموذج التالي. شغّل `BudgetTest`، وتأكد أن الميزانية نفسها تُستهلك عبر تشغيلين لمستخدم واحد.",
+        "command": "python3 -m unittest discover -s projects/guarded-refund-agent -k BudgetTest"
+      },
+      {
+        "lesson": "prod-tracing-spans",
+        "task": "اكتب `Tracer.span` لينشئ spans متداخلة باسم `run` و`model` و`tool` و`approval`، وسجّل في `Ledger` تكلفة كل نداء نموذج بـ `Decimal`. شغّل الوكيل وافحص الشجرة وسطر `cost` في آخر الخرج.",
+        "command": "python3 -m unittest discover -s projects/guarded-refund-agent -k TraceAndCostTest"
+      },
+      {
+        "lesson": "eval-release-gates",
+        "task": "اكتب `grade` و`gate` في `evaluate.py`. تفحص الحالات المسار النهائي والأدوات المطلوبة والممنوعة والميزانية وغياب التسريب. تتحكم نسبة النجاح في رمز الخروج. شغّل `evaluate.py` وانتظر `RELEASE OK` والرمز 0، ثم افحص `test_suite_blocks_release_when_a_control_is_removed`.",
+        "command": "python3 projects/guarded-refund-agent/evaluate.py",
+        "files": [
+          {
+            "url": "projects/guarded-refund-agent/evaluate.py",
+            "label": "مجموعة التقييم وبوابة الإصدار"
+          }
+        ]
+      }
+    ],
+    "starter": "projects/guarded-refund-agent/starter.py",
+    "implementation": "projects/guarded-refund-agent/agent.py",
+    "tests": "projects/guarded-refund-agent/test_agent.py",
+    "sample": "datasets/guarded-refund-agent/orders.json",
+    "files": [
+      {
+        "path": "projects/guarded-refund-agent/evaluate.py",
+        "label": "مجموعة التقييم وبوابة الإصدار"
+      },
+      {
+        "path": "datasets/guarded-refund-agent/scenarios.json",
+        "label": "سيناريوهات النموذج المسجّل وحالات الهجوم"
+      },
+      {
+        "path": "projects/guarded-refund-agent/README.md",
+        "label": "خطوات تشغيل المشروع"
+      }
+    ],
+    "command": "python3 projects/guarded-refund-agent/agent.py datasets/guarded-refund-agent/orders.json",
+    "test_command": "python3 -m unittest discover -s projects/guarded-refund-agent"
+  },
+  {
+    "id": "php-support-desk",
+    "title": "PHP AI Support Desk",
+    "stack": "php",
+    "description": "ابنِ مكتب دعم لمتجر بلغة PHP وحدها دون أي حزمة: تصنيف مُتحقَّق منه، وأداة واحدة مسموحة، وبحث دلالي يمتنع عن الإجابة عند ضعف التشابه. يعمل بلا شبكة على ردود مسجّلة، ويدعم وضعاً حياً.",
+    "brief": "تبني سطر أوامر يستقبل رسالة عميل ويصنّفها إلى كائن `Ticket` فيه الفئة والاستعجال ورقم الطلب الاختياري. إذا ذكرت الرسالة طلباً استدعى النموذج الأداة `lookup_order` ليعرف حالته. بعدها يختار البرنامج أقرب سياسة بتشابه جيب التمام، ويمتنع عن الإجابة إن لم تتجاوز النتيجة العتبة، ثم يطبع الرد.\n\nتتدرب فيه على الإخراج المنظّم، وبث SSE، وعميل مزوّد بناقل قابل للحقن وأخطاء من أنواع محددة ومحاولات محدودة، واستدعاء الأدوات، والتضمينات، والبدائل المزيّفة في الاختبار. كل طلب إلى النموذج يمر عبر `LlmClient` واحد.\n\nالوضع الافتراضي يعمل بلا شبكة ولا مفتاح على ردود مسجّلة ومتجهات مخزّنة، وهو ما تفحصه الاختبارات. الوضع الحي يقرأ `LLM_BASE_URL` و`LLM_API_KEY` و`LLM_MODEL`، ويحتاج `LLM_EMBEDDING_MODEL` للبحث الدلالي.",
+    "milestones": [
+      {
+        "lesson": "php-first-live-call",
+        "task": "اكتب `Config::fromEnv` و`curlTransport` و`summarize`. شغّل الأمر بلا متغيرات بيئة وتأكد أنه يطبع سطراً واحداً يسمّي المتغير الناقص. عند ضبط المتغيرات يطبع الأمر الإجابة وسبب الانتهاء وعدد الرموز.",
+        "command": "php projects/php-support-desk/desk.php --ask \"What is a due date on an invoice?\"",
+        "files": [
+          {
+            "url": "projects/php-support-desk/starter.php",
+            "label": "ملف البداية"
+          },
+          {
+            "url": "projects/php-support-desk/README.md",
+            "label": "خطوات التشغيل"
+          }
+        ]
+      },
+      {
+        "lesson": "php-structured-output",
+        "task": "اكتب `Ticket::schema` و`Ticket::fromJson` و`classify`. ارفض JSON غير صالح والمفاتيح الزائدة والنوع الخاطئ والفئة المجهولة ورقم الطلب المشوّه. شغّل الأمر وتأكد أنه يطبع `ticket: billing, high, order=none`.",
+        "command": "php projects/php-support-desk/desk.php \"I was charged twice, please refund me.\""
+      },
+      {
+        "lesson": "php-stream-sse",
+        "task": "اكتب `SseParser::feed` و`LlmClient::stream`. أعد بناء النص من قطع بحجم 7 بايتات، وتجاهل التعليقات، وارفض البث الذي ينتهي بلا `[DONE]`. تأكد أن الرد يصل قطعةً قطعةً إلى دالة الطباعة وأن اختبارات البث تنجح.",
+        "command": "php projects/php-support-desk/tests.php"
+      },
+      {
+        "lesson": "php-provider-client",
+        "task": "اكتب `LlmClient::send` والأخطاء `RateLimited` و`ProviderFailed` و`InvalidRequest` و`InvalidResponse`. أعد المحاولة مع `retry-after` أو بتأخير يتضاعف، وتوقف عند الحد الأقصى، ولا تعد محاولة الطلب الخاطئ أبداً. تأكد من نجاح اختبار `retries 429 and 500 then succeeds` واختبار `long retry-after is not waited for`.",
+        "command": "php projects/php-support-desk/tests.php"
+      },
+      {
+        "lesson": "php-tool-calling",
+        "task": "اكتب `ToolRegistry` و`orderTools` و`runAgent`. الأداة `lookup_order` هي الأداة الوحيدة وتعيد ثلاثة حقول فقط، وكل أداة أخرى تعود إلى النموذج كخطأ. شغّل الطلب المجهول وتأكد من ظهور `order not found`، ثم افحص اختبار `agent stops when the step budget runs out`.",
+        "command": "php projects/php-support-desk/desk.php \"Where is order A-9999?\"",
+        "files": [
+          {
+            "url": "datasets/php-support-desk/orders.json",
+            "label": "طلبات اصطناعية"
+          }
+        ]
+      },
+      {
+        "lesson": "php-embeddings-search",
+        "task": "اكتب `cosine` و`topK` و`bestPolicy` و`SupportDesk::handle`. ارفض المتجه الصفري واختلاف الأبعاد، وامتنع عن الإجابة عندما تقل أفضل نتيجة عن `0.75` دون أي طلب إضافي إلى النموذج. شغّل سؤالاً خارج نطاق المتجر وتأكد أنه يطبع جملة الامتناع.",
+        "command": "php projects/php-support-desk/desk.php \"What is the meaning of life?\"",
+        "files": [
+          {
+            "url": "datasets/php-support-desk/policies.json",
+            "label": "السياسات ومتجهاتها المخزّنة"
+          }
+        ]
+      },
+      {
+        "lesson": "php-test-doubles",
+        "task": "اكتب `recordedReplies` و`ScriptedTransport`، وهو ناقل مزيّف يفشل عند أي طلب لم يرد في السيناريو. شغّل الاختبارات كلها وتأكد أن كل تسجيل يُستهلك بالكامل وأن بريد العميل لا يظهر في أي طلب. اختبر ملفك بتمرير مساره في المتغير `DESK_FILE`.",
+        "command": "php projects/php-support-desk/tests.php",
+        "files": [
+          {
+            "url": "projects/php-support-desk/tests.php",
+            "label": "الاختبارات"
+          },
+          {
+            "url": "datasets/php-support-desk/recordings.json",
+            "label": "الردود المسجّلة"
+          }
+        ]
+      }
+    ],
+    "starter": "projects/php-support-desk/starter.php",
+    "implementation": "projects/php-support-desk/desk.php",
+    "tests": "projects/php-support-desk/tests.php",
+    "sample": "datasets/php-support-desk/recordings.json",
+    "files": [
+      {
+        "path": "projects/php-support-desk/README.md",
+        "label": "خطوات التشغيل"
+      },
+      {
+        "path": "datasets/php-support-desk/orders.json",
+        "label": "طلبات اصطناعية"
+      },
+      {
+        "path": "datasets/php-support-desk/policies.json",
+        "label": "السياسات ومتجهاتها المخزّنة"
+      }
+    ],
+    "command": "php projects/php-support-desk/desk.php \"Where is my order A-1001?\"",
+    "test_command": "php projects/php-support-desk/tests.php"
+  },
+  {
+    "id": "laravel-support-copilot",
+    "title": "Laravel Support Copilot",
+    "stack": "laravel",
+    "description": "ابنِ ميزة تذاكر دعم داخل تطبيق Laravel: تذكرة تُحفظ ثم يصنّفها Job في الطابور بخرج منظّم مُتحقَّق منه، ويكتب مسودة رد مسندة إلى قاعدة المعرفة مع مصادرها أو يمتنع. تعمل الضوابط قبل الاستدعاء.",
+    "brief": "تبني فوق كود الدروس ميزة واحدة متكاملة. عميل يرسل تذكرة إلى `POST /ai/copilot/tickets`، فتُتحقق وتُحفظ ويُرسل Job. الـ Job يصنّف التذكرة إلى فئة واستعجال ورقم طلب اختياري، ثم يجلب مقاطع قاعدة المعرفة ويكتب مسودة مع مصادرها، أو يمتنع ويحوّل التذكرة إلى موظف. المسار `GET /ai/copilot/tickets/{id}` يعيد التذكرة مع التصنيف والمسودة.\n\nتتدرب فيه على وكيل `laravel/ai` بخرج منظّم، والتحقق بـ Validator، والـ Jobs ومنع التكرار، والمسارات المحمية بملكية التذكرة، والبحث بالتضمين المقيّد بالمالك، وخدمة RAG التي تمتنع، وضوابط الإدخال والمعدل والميزانية وتسجيل الاستهلاك. يعيد استعمال أصناف الدروس: `KnowledgeBase` و`AnswerFromKnowledgeBase` و`MeterTokenUsage` و`SupportTicket` وملف `config/ai-lab.php`.\n\nالاختبارات تعمل بلا شبكة: تزيّف الوكلاء والتضمين، والطابور `sync`. التشغيل الحي يحتاج `AI_LAB_PROVIDER` و`AI_LAB_MODEL` ومتغيرات التضمين، ومعه `php artisan queue:work`.",
+    "milestones": [
+      {
+        "lesson": "laravel-ai-lab-setup",
+        "task": "اكتب الوكيل `TicketTriageAgent` على نمط `SupportAgent`: تعليمات تعامل التذكرة كبيانات، والمزوّد والنموذج من `config('ai-lab...')` لا من الكود. تأكد أن الاختبار `test_a_ticket_is_triaged_and_drafted_with_its_sources` يزيّف الوكيل ولا يخرج أي طلب حقيقي.",
+        "files": [
+          {
+            "url": "projects/laravel-support-copilot/laravel/app/Ai/Agents/TicketTriageAgent.php",
+            "label": "وكيل التصنيف"
+          }
+        ]
+      },
+      {
+        "lesson": "laravel-structured-extraction",
+        "task": "أعطِ الوكيل مخططاً من ثلاثة حقول، وتحقق من خرجه في `TriageTicket::handle` بـ Validator: الفئة والاستعجال من قوائم ثابتة، ورقم الطلب بصيغة `ORD-` وأرقام أو فارغ. ارمِ `InvalidTriage` عند المخالفة. الاختبار `test_invalid_model_output_sends_the_ticket_to_a_human_without_a_draft` يثبت أن المخرجات الخاطئة لا تدخل الجدول.",
+        "files": [
+          {
+            "url": "projects/laravel-support-copilot/laravel/app/Ai/Copilot/TriageTicket.php",
+            "label": "التصنيف والتحقق"
+          },
+          {
+            "url": "projects/laravel-support-copilot/laravel/app/Ai/Copilot/InvalidTriage.php",
+            "label": "استثناء التصنيف المرفوض"
+          },
+          {
+            "url": "projects/laravel-support-copilot/laravel/app/Ai/Copilot/TicketTriage.php",
+            "label": "نموذج نتيجة التصنيف"
+          },
+          {
+            "url": "projects/laravel-support-copilot/laravel/database/migrations/2026_12_16_100400_create_ticket_triages_table.php",
+            "label": "ترحيل جدول التصنيفات"
+          }
+        ]
+      },
+      {
+        "lesson": "laravel-queued-llm-job",
+        "task": "اكتب الـ Job `ProcessSupportTicket` بمحاولات وانتظار ومهلة وتفرّد، ولا يكرر العمل إذا وُجد تصنيف للتذكرة. اجعل `failed()` يحوّل التذكرة إلى `needs_human`. الاختباران `test_a_retry_does_not_triage_the_ticket_twice` و`test_the_ticket_goes_to_a_human_when_all_attempts_fail` يثبتان ذلك.",
+        "files": [
+          {
+            "url": "projects/laravel-support-copilot/laravel/app/Ai/Copilot/ProcessSupportTicket.php",
+            "label": "الـ Job"
+          }
+        ]
+      },
+      {
+        "lesson": "laravel-streaming-response",
+        "task": "أضف مساري الإرسال والقراءة في `routes/ai/copilot.php` خلف `auth`. أعد `202` من `store` لأن العمل في الطابور، وارفض في `show` تذكرة غير مملوكة بـ `403`. الاختبار `test_only_the_owner_can_read_a_ticket` يثبت الرفض.",
+        "files": [
+          {
+            "url": "projects/laravel-support-copilot/laravel/routes/ai/copilot.php",
+            "label": "مسارات المشروع"
+          },
+          {
+            "url": "projects/laravel-support-copilot/laravel/app/Ai/Copilot/CopilotTicketController.php",
+            "label": "المتحكم"
+          }
+        ]
+      },
+      {
+        "lesson": "laravel-pgvector-search",
+        "task": "اجعل الـ Job يبحث عن مقاطع المعرفة عبر `KnowledgeBase` المقيّد بمالك التذكرة. أضف مقطعاً في `setUp` بتضمين مزيف. الاختبار `test_an_unrelated_ticket_abstains_without_calling_the_answer_model` يثبت أن تذكرة بلا مقطع قريب لا تجلب شيئاً."
+      },
+      {
+        "lesson": "laravel-rag-service",
+        "task": "استدعِ `AnswerFromKnowledgeBase::ask` داخل الـ Job وخزّن المسودة ومصادرها، واحفظ سبب الامتناع عند عدم وجود إجابة. التذكرة تصير `draft_ready` أو `needs_human`. الاختبار `test_a_ticket_is_triaged_and_drafted_with_its_sources` يتحقق من النص والمصادر في رد `show`."
+      },
+      {
+        "lesson": "laravel-ai-guardrails",
+        "task": "اكتب `CopilotGuard`: حد لطول الموضوع والنص، وحد لعدد التذاكر في الدقيقة، وميزانية يومية تُفحص قبل حفظ التذكرة وعند تشغيل الـ Job. اجعل `TicketTriageAgent` يسجّل الاستهلاك بـ `MeterTokenUsage`. الاختبارات `test_a_user_over_budget_is_rejected_before_any_model_call` و`test_a_user_cannot_flood_the_endpoint` و`test_invalid_input_is_rejected_with_422` تثبت الرفض قبل أي استدعاء. استدعاء المسودة لا يدخل في هذا العدّ، وإتمامه تمرين موصوف في ملف الشرح.",
+        "command": "php artisan test --no-ansi tests/Feature/Ai/SupportCopilotTest.php",
+        "files": [
+          {
+            "url": "projects/laravel-support-copilot/laravel/app/Ai/Copilot/CopilotGuard.php",
+            "label": "الضوابط"
+          },
+          {
+            "url": "projects/laravel-support-copilot/laravel/tests/Feature/Ai/SupportCopilotTest.php",
+            "label": "اختبارات المشروع"
+          }
+        ]
+      }
+    ],
+    "implementation": "projects/laravel-support-copilot/laravel/app/Ai/Copilot/TriageTicket.php",
+    "tests": "projects/laravel-support-copilot/laravel/tests/Feature/Ai/SupportCopilotTest.php",
+    "files": [
+      {
+        "path": "projects/laravel-support-copilot/laravel/app/Ai/Agents/TicketTriageAgent.php",
+        "label": "app/Ai/Agents/TicketTriageAgent.php"
+      },
+      {
+        "path": "projects/laravel-support-copilot/laravel/app/Ai/Copilot/InvalidTriage.php",
+        "label": "app/Ai/Copilot/InvalidTriage.php"
+      },
+      {
+        "path": "projects/laravel-support-copilot/laravel/app/Ai/Copilot/TicketTriage.php",
+        "label": "app/Ai/Copilot/TicketTriage.php"
+      },
+      {
+        "path": "projects/laravel-support-copilot/laravel/app/Ai/Copilot/CopilotGuard.php",
+        "label": "app/Ai/Copilot/CopilotGuard.php"
+      },
+      {
+        "path": "projects/laravel-support-copilot/laravel/app/Ai/Copilot/ProcessSupportTicket.php",
+        "label": "app/Ai/Copilot/ProcessSupportTicket.php"
+      },
+      {
+        "path": "projects/laravel-support-copilot/laravel/app/Ai/Copilot/CopilotTicketController.php",
+        "label": "app/Ai/Copilot/CopilotTicketController.php"
+      },
+      {
+        "path": "projects/laravel-support-copilot/laravel/routes/ai/copilot.php",
+        "label": "routes/ai/copilot.php"
+      },
+      {
+        "path": "projects/laravel-support-copilot/laravel/database/migrations/2026_12_16_100400_create_ticket_triages_table.php",
+        "label": "database/migrations/2026_12_16_100400_create_ticket_triages_table.php"
+      },
+      {
+        "path": "projects/laravel-support-copilot/README.md",
+        "label": "شرح المشروع بالعربية"
+      }
+    ],
+    "test_command": "php artisan test --no-ansi tests/Feature/Ai/SupportCopilotTest.php"
   }
 ]

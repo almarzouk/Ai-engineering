@@ -1,4 +1,4 @@
-"""Check the roadmap: records, prerequisites, lab files, runnable examples and the built index.html.
+"""Check the roadmap: records, prerequisites, lab files, runnable examples, project tests and the built index.html.
 
     python3 scripts/validate.py                      full check of the published roadmap
     python3 scripts/validate.py --draft              the same, while listed lessons are still unwritten
@@ -7,12 +7,14 @@
 Environment:
     ACADEMY_EXAMPLE_PYTHON  interpreter with the examples' third-party packages installed
     ACADEMY_LARAVEL_APP     path of a Laravel application used to run the Laravel lessons
+    ACADEMY_PGVECTOR_DSN    PostgreSQL database with the vector extension, for the PostgreSQL examples
     ACADEMY_LIVE=1          also run the live commands of lessons whose provider variables are set
 """
 import ast
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -70,9 +72,12 @@ def compare(lesson, output):
     assert matches, f'Unexpected output from {lesson["id"]}:\n--- expected\n{expected}\n--- actual\n{actual}'
 
 
-def execute(command, **options):
-    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180, **options)
-    assert result.returncode == 0, f'{" ".join(map(str, command))} exited with {result.returncode}:\n{result.stderr.strip()[-2000:]}'
+def execute(command, merge=False, **options):
+    """Run a command that must succeed and return its output. merge adds the error stream to that output."""
+    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, timeout=180,
+                            stderr=subprocess.STDOUT if merge else subprocess.PIPE, **options)
+    problem = (result.stdout if merge else result.stderr).strip()[-2000:]
+    assert result.returncode == 0, f'{" ".join(map(str, command))} exited with {result.returncode}:\n{problem}'
     return result.stdout
 
 
@@ -129,6 +134,39 @@ def run_lesson(lesson, folder):
     return None
 
 
+def run_project(project):
+    """Run the project's tests from the repository root. Returns the reason they were skipped, or None when they ran."""
+    words = shlex.split(project['test_command'])
+    if project['stack'] == 'laravel':
+        # The files under projects/<id>/laravel/ mirror the application tree. They build on the Laravel lessons,
+        # which the lesson checks have already copied into the same application.
+        app = os.environ.get('ACADEMY_LARAVEL_APP')
+        if not app or not shutil.which('php'):
+            return 'ACADEMY_LARAVEL_APP' if not app else 'php'
+        source = ROOT / 'projects' / project['id'] / 'laravel'
+        for path in source.rglob('*'):
+            if path.is_file():
+                target = Path(app) / path.relative_to(source)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, target)
+        execute(words, cwd=app, env={**os.environ, 'PAO_DISABLE': '1'})
+        return None
+    if words[0] == 'php':
+        words[0] = shutil.which('php')
+        if not words[0]:
+            return 'php'
+    elif words[0] == 'python3':
+        # The interpreter that has the lesson libraries also runs the project tests, so fewer of them skip themselves.
+        words[0] = os.environ.get('ACADEMY_EXAMPLE_PYTHON') or sys.executable
+        if words[0] == sys.executable and (route(project['tests']).parent / 'requirements.txt').is_file():
+            return 'ACADEMY_EXAMPLE_PYTHON'
+    report = execute(words, merge=True, cwd=ROOT)
+    ran, skipped = re.search(r'^Ran (\d+) tests?', report, re.M), re.search(r'skipped=(\d+)', report)
+    if ran and skipped and ran.group(1) == skipped.group(1):
+        return 'a service its tests look for, every test skipped itself'
+    return None
+
+
 def check_record(lesson):
     for key in TEXT_KEYS:
         assert lesson[key].strip(), f'Empty {key}: {lesson["id"]}'
@@ -138,12 +176,12 @@ def check_record(lesson):
         assert question['label'].strip() and question['explanation'].strip()
 
 
-def check_files(paths, strict):
+def check_files(paths):
     """Check lesson files on their own. Nothing in the repository is written."""
     failed = 0
     for name in paths:
         try:
-            lesson = content.parse_lesson(name, strict=strict)
+            lesson = content.parse_lesson(name)
             check_record(lesson)
             with TemporaryDirectory() as temp:
                 for relative, text in lesson['_files'].items():
@@ -195,10 +233,18 @@ def check(strict=True):
         if reason:
             skipped.setdefault(reason, []).append(lesson['id'])
     ran = len(lessons) - sum(map(len, skipped.values()))
+    untested = {}
+    for project in projects:
+        reason = run_project(project) if 'test_command' in project else 'a test command'
+        if reason:
+            untested.setdefault(reason, []).append(project['id'])
+    tested = len(projects) - sum(map(len, untested.values()))
     print(f'index.html is current: {len(levels)} levels, {len(stages)} stages, {len(lessons)} lessons, {len(projects)} projects, '
-          f'{len(referenced_files(data))} embedded files, {ran} executed examples passed')
+          f'{len(referenced_files(data))} embedded files, {ran} executed examples passed, {tested} project test suites passed')
     for reason, ids in skipped.items():
         print(f'Not run, needs {reason} ({len(ids)}):', ', '.join(ids))
+    for reason, ids in untested.items():
+        print(f'Project tests not run, needs {reason} ({len(ids)}):', ', '.join(ids))
     if missing:
         print(f'Draft: {len(missing)} listed lessons are not written yet')
 
@@ -207,7 +253,7 @@ if __name__ == '__main__':
     arguments_ = sys.argv[1:]
     if '--lesson' in arguments_:
         names = [name for name in arguments_ if not name.startswith('--')]
-        sys.exit(1 if check_files(names, strict='--legacy' not in arguments_) else 0)
+        sys.exit(1 if check_files(names) else 0)
     try:
         check(strict='--draft' not in arguments_)
     except (AssertionError, content.ContentError) as error:
